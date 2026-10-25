@@ -48,6 +48,7 @@ function baseHeaders(request) {
   const origin = allowedOrigin(request);
   const headers = {
     "content-type": "application/json; charset=utf-8",
+    "access-control-allow-private-network": "true",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
@@ -75,6 +76,7 @@ function cors(request, response) {
     ...baseHeaders(request),
     "access-control-allow-methods": "GET, POST, OPTIONS",
     "access-control-allow-headers": "content-type, x-session-token",
+    "access-control-allow-private-network": "true",
     "access-control-max-age": "600",
   });
   response.end();

@@ -27,7 +27,6 @@
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
     "dialog:default",
-    "shell:default",
     "shell:allow-open"
   ]
 }

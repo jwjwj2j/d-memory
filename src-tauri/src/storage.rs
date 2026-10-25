@@ -212,7 +212,11 @@ pub fn export_backup(app: AppHandle, target: String) -> Result<String, String> {
 
 #[tauri::command]
 pub fn auto_backup(app: AppHandle, folder: String, date: String) -> Result<Option<String>, String> {
-    let dir = PathBuf::from(folder.trim());
+    let dir = if folder.trim().is_empty() {
+        current_data_dir(&app)?.join("auto-backups")
+    } else {
+        PathBuf::from(folder.trim())
+    };
     if !dir.is_absolute() {
         return Err("自动备份文件夹必须是绝对路径".into());
     }

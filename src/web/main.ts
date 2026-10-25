@@ -237,7 +237,6 @@ const lanSyncDialog = byId<HTMLDialogElement>("lan-sync-dialog");
 const lanSyncQr = byId<HTMLImageElement>("lan-sync-qr");
 const lanSyncStatusElement = byId<HTMLElement>("lan-sync-status");
 const lanSyncSummary = byId<HTMLElement>("lan-sync-summary");
-const lanSyncUrl = byId<HTMLElement>("lan-sync-url");
 const lanSyncStopButton = byId<HTMLButtonElement>("lan-sync-stop");
 const mobileMenuButton = byId<HTMLButtonElement>("mobile-menu-button");
 const mobileBackButton = byId<HTMLButtonElement>("mobile-back-button");
@@ -792,7 +791,6 @@ function renderMeta(): void {
       <span><strong>${datasetMessageCount(dataset).toLocaleString()}</strong> 消息</span>
       <span><strong>${categories.size}</strong> 分类</span>
       ${size ? `<span>${(size / 1024 / 1024).toFixed(1)} MB</span>` : ""}
-      <button type="button" class="link-button" data-action="clear-data">清除本地数据</button>
     </div>
   `;
 }
@@ -2193,7 +2191,7 @@ async function handleRemoveSource(sourceId: string): Promise<void> {
   const dataset = state.dataset;
   if (!dataset) return;
   if (dataset.sources.length <= 1) {
-    toast("至少保留一个来源；如需全部清空，请用「清除本地数据」。", "error");
+    toast("至少保留一个来源。", "error");
     return;
   }
   const source = dataset.sources.find((item) => item.id === sourceId);
@@ -2214,8 +2212,8 @@ async function handleRemoveSource(sourceId: string): Promise<void> {
   else toast(`已移除「${source.fileName}」；剩余 ${next.sources.length} 个来源 / ${next.conversations.length} 条对话。`);
 }
 
-async function handleClearData(): Promise<void> {
-  if (!window.confirm("确定清除本地缓存的对话数据吗？星标、标签、隐藏和分类调整也会一起清除。")) return;
+
+async function clearLocalState(): Promise<void> {
   await clearDataset();
   if (isTauriRuntime()) await writeNativeDataset(null);
   state.library = clearLibrary();
@@ -2313,7 +2311,7 @@ function deleteConversations(ids: string[]): void {
     }))
     .filter((source) => source.conversations.length > 0);
   if (sources.length === 0) {
-    void handleClearData();
+    void clearLocalState();
     return;
   }
   const next = makeDataset(sources, { preferredSources: state.library.preferredSources });
@@ -2965,7 +2963,6 @@ async function openLanSyncDialog(): Promise<void> {
 
   lanSyncStarting = true;
   lanSyncQr.removeAttribute("src");
-  lanSyncUrl.textContent = "";
   lanSyncSummary.textContent = "";
   setLanSyncStatus("正在启动局域网服务…");
   if (!lanSyncDialog.open) lanSyncDialog.showModal();
@@ -2992,7 +2989,6 @@ async function openLanSyncDialog(): Promise<void> {
       color: { dark: "#111827", light: "#ffffff" },
     });
     lanSyncQr.src = dataUrl;
-    lanSyncUrl.textContent = session.info.url;
     lanSyncSummary.textContent = `将同步 ${conversations.length.toLocaleString()} 条对话 · 原始 ${formatSyncBytes(session.info.bytes)} · 压缩后 ${formatSyncBytes(session.info.compressedBytes)}`;
     setLanSyncStatus("等待手机扫码…");
   } catch (error) {
@@ -3277,7 +3273,7 @@ async function handleMobileScan(): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 const SETTINGS_COPY: Record<SettingsSection, { title: string; subtitle: string }> = {
-  security: { title: "数据安全", subtitle: "本地存储位置、自动备份与清除数据" },
+  security: { title: "数据安全", subtitle: "本地存储位置、自动备份与恢复" },
   preferences: { title: "偏好与平台", subtitle: "主题、词云词表与平台启用管理" },
 };
 
@@ -3356,16 +3352,20 @@ function settingsSecurityHtml(): string {
       <label class="settings-switch-row"><span><strong>每日自动备份</strong><small>启动时每天生成一次备份，自动保留最近 7 份</small></span><input id="settings-auto-backup" type="checkbox" ${
         state.autoBackup ? "checked" : ""
       } /><span class="settings-switch"></span></label>
-      <div class="settings-copy-row"><code id="auto-backup-folder" style="font-size:12px">${escapeHtml(state.autoBackupFolder || "尚未选择自动备份文件夹")}</code><button type="button" class="button small secondary" data-settings-action="choose-backup-folder">选择文件夹</button></div>
+      <div class="settings-copy-row"><code id="auto-backup-folder" style="font-size:12px">${escapeHtml(
+        isMobileRuntime() ? "应用专属备份目录 · auto-backups" : state.autoBackupFolder || "尚未选择自动备份文件夹",
+      )}</code>${
+        isMobileRuntime()
+          ? ""
+          : `<button type="button" class="button small secondary" data-settings-action="choose-backup-folder">选择文件夹</button>`
+      }</div>
       <div class="settings-inline">
         <button type="button" class="button secondary" data-settings-action="backup-now">立即导出备份</button>
         <button type="button" class="button secondary" data-settings-action="restore-backup">从备份恢复</button>
         <button type="button" class="button secondary" data-settings-action="copy-diagnostics">复制诊断信息</button>
-        <span class="muted settings-inline-note">备份写入 output 文件夹；恢复会替换当前资料库。</span>
-      </div>
-      <div class="settings-danger-zone">
-        <div><strong>清空本地数据</strong><p class="muted">删除当前浏览器/桌面端缓存，不删除已导出的文件。</p></div>
-        <button type="button" class="button danger" data-settings-action="clear-data">清空本地数据</button>
+        <span class="muted settings-inline-note">${
+        isMobileRuntime() ? "备份写入应用专属 auto-backups 目录；恢复会替换当前资料库。" : "备份写入 output 文件夹；恢复会替换当前资料库。"
+      }</span>
       </div>
     </section>`;
 }
@@ -3499,6 +3499,13 @@ async function chooseAutoBackupFolder(): Promise<void> {
     renderSettings();
     toast("自动备份文件夹已更新。");
   } catch (error) {
+    if (isMobileRuntime()) {
+      state.autoBackupFolder = "";
+      localStorage.removeItem("ai-memory-auto-backup-folder");
+      renderSettings();
+      toast("已使用应用专属备份目录 auto-backups。");
+      return;
+    }
     toast(error instanceof Error ? error.message : "选择文件夹失败。", "error");
   }
 }
@@ -3526,12 +3533,12 @@ async function changeStoragePathFlow(): Promise<void> {
   }
 }
 
-async function maybeAutoBackup(): Promise<void> {
+async function maybeAutoBackup(force = false): Promise<void> {
   if (!isTauriRuntime() || !state.autoBackup || !state.dataset) return;
   const folder = state.autoBackupFolder.trim();
-  if (!folder) return;
+  if (!folder && !isMobileRuntime()) return;
   const today = localDateStamp();
-  if (localStorage.getItem("ai-memory-last-backup") === today) return;
+  if (!force && localStorage.getItem("ai-memory-last-backup") === today) return;
   try {
     await writeNativeDataset(state.dataset);
     const saved = await backupDaily(folder, today);
@@ -3762,8 +3769,6 @@ function bindEvents(): void {
       pickBackupFile();
     } else if (action === "copy-diagnostics") {
       void copyDiagnostics();
-    } else if (action === "clear-data") {
-      void handleClearData();
     } else if (action === "add-protected") {
       const input = document.getElementById("settings-protected-input") as HTMLInputElement | null;
       if (input && addProtectedWord(input.value)) renderSettings();
@@ -3782,10 +3787,11 @@ function bindEvents(): void {
     if (target.id === "settings-auto-backup") {
       state.autoBackup = target.checked;
       persistAppSettings();
-      if (target.checked && !state.autoBackupFolder && isTauriRuntime()) {
+      if (target.checked && !state.autoBackupFolder && isTauriRuntime() && !isMobileRuntime()) {
         void chooseAutoBackupFolder();
       } else {
         toast(target.checked ? "已开启每日自动备份。" : "已关闭每日自动备份。");
+        if (target.checked && isMobileRuntime()) void maybeAutoBackup(true);
       }
       return;
     }
@@ -4201,7 +4207,6 @@ function bindEvents(): void {
 
   metaBar.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;
-    if (target.closest('[data-action="clear-data"]')) void handleClearData();
     if (target.closest('[data-action="versions"]')) openVersionsDialog();
   });
 

@@ -1,6 +1,10 @@
 import type { DeepSeekConversation } from "../types";
 
-export const COMPANION_ORIGIN = "http://127.0.0.1:34567";
+export const COMPANION_ORIGINS = [
+  "http://127.0.0.1:34567",
+  "http://localhost:34567",
+] as const;
+export const COMPANION_ORIGIN = COMPANION_ORIGINS[0];
 
 interface CompanionSession {
   token: string;
@@ -40,10 +44,21 @@ export async function sendConversationsToCompanion(
   options: { origin?: string; fileName?: string } = {},
 ): Promise<CompanionSendResult> {
   try {
-    const origin = options.origin ?? COMPANION_ORIGIN;
-    const sessionResponse = await fetch(`${origin}/api/session`, { cache: "no-store" });
-    if (!sessionResponse.ok) throw new Error("请先启动桌面客户端");
-    const session = (await sessionResponse.json()) as CompanionSession;
+    const candidates = options.origin ? [options.origin] : [...COMPANION_ORIGINS];
+    let origin = candidates[0];
+    let session: CompanionSession | undefined;
+    for (const candidate of candidates) {
+      try {
+        const sessionResponse = await fetch(`${candidate}/api/session`, { cache: "no-store" });
+        if (!sessionResponse.ok) continue;
+        session = (await sessionResponse.json()) as CompanionSession;
+        origin = candidate;
+        break;
+      } catch {
+        // 换下一个本机地址（localhost / 127.0.0.1）。
+      }
+    }
+    if (!session) throw new Error("请先启动桌面客户端");
     const key = await crypto.subtle.importKey(
       "raw",
       base64ToBytes(session.key) as unknown as BufferSource,

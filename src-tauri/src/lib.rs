@@ -93,6 +93,7 @@ fn cors_response(request: Request) {
         .with_header(header("vary", "Origin"))
         .with_header(header("access-control-allow-methods", "GET, POST, OPTIONS"))
         .with_header(header("access-control-allow-headers", "content-type, x-session-token"))
+        .with_header(header("access-control-allow-private-network", "true"))
         .with_header(header("access-control-max-age", "600"));
     let _ = request.respond(response);
 }

@@ -19,7 +19,7 @@
 | **网页版（主推）** | 导入、阅读、全文搜索、分类整理、统计、导出 | 已完成，真实 45.76MB 数据验证 |
 | **桌面中转（Node）** | 扩展 → 本机 → 网页的数据中转 | 已完成 AES-256-GCM 加密与同步 |
 | **浏览器扩展（可选）** | 直接从 `chat.deepseek.com` 的 IndexedDB 读取 | 1.13.0，全量游标 / 分支 / SPA / 自动增量同步 |
-| **Tauri 壳** | Windows 安装包 + Android APK | 1.13.0；源码可构建；Windows 发布物需在 MSVC 环境重新打包，Android debug APK 已真机验证三 Tab/阅读流 |
+| **Tauri 壳** | Windows 安装包 + Android APK | 1.13.0；Windows NSIS/便携版已重打包；Android release APK 已签名并真机验证三 Tab/阅读流 |
 | **CLI 转换器** | 批量把官方导出转成分好类的 Markdown ZIP | 已完成 |
 
 ## 快速开始（网页版）
@@ -58,7 +58,7 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 
 - **侧栏精简**：平台图标矩阵已收纳进顶栏齿轮「设置」；侧栏只保留 Logo、连接状态、分类、来源、时间与整理；
 - **左侧栏**：Logo、桌面端连接状态、跨平台分类目录、来源、时间、星标/标签/更多筛选；不再常驻巨大的平台图标阵列；
-- **本地数据与备份**：桌面端默认写入 `文档/AIMemory/data.json`（启动时优先读取，原子写 `data.json.tmp → rename`）；设置 →「数据安全」显示绝对路径，可在文件夹中打开、更换目录（逐文件迁移），手动导出 ZIP 到任意路径；自动备份开关可选目录，启动时按日期生成 `backup_YYYY-MM-DD.zip` 并保留最近 7 份；完整备份支持「从备份恢复」，可一键复制运行诊断信息；
+- **本地数据与备份**：桌面端默认写入 `文档/AIMemory/data.json`（启动时优先读取，原子写 `data.json.tmp → rename`）；设置 →「数据安全」显示绝对路径，可在文件夹中打开、更换目录（逐文件迁移），手动导出 ZIP 到任意路径；自动备份开关在桌面端可选目录，Android 使用应用专属目录 `auto-backups`（系统选择器在 Android 上不可用）；启动时按日期生成 `backup_YYYY-MM-DD.zip` 并保留最近 7 份；完整备份支持「从备份恢复」，可一键复制运行诊断信息；
 - **来源合并**：左栏只显示「全部来源」，导入/扫码按 `sessionId` 合并覆盖主库；全部来源旁齿轮打开「物理文件」弹窗，查看/移除物理来源文件；
 - **平台启用与胶囊筛选**：设置 →「偏好与平台」→「平台管理」勾选启用平台（默认仅 DeepSeek，保存在 `localStorage`）；中间栏顶部渲染「全部 + 已启用平台」的轻量胶囊，点击后列表、搜索结果、热力图与 TF-IDF 词云一起收窄；未启用平台的数据不参与任何统计；全部关闭时提示“请在设置中启用至少一个平台”；
 - **中间栏**：按月份分组的对话列表，顶部可排序、进入批量整理、从桌面同步；批量模式支持全选/取消全选、批量改分类、导出所选、删除；
@@ -161,7 +161,7 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 |------|------|
 | 单元测试 | 17 个文件 / **112 个用例** 全通过 |
 | 类型检查 | `npm run typecheck` 通过 |
-| 网页构建 | `dist-web/index.html` 5,256.15 kB（gzip 1,884.73 kB），单文件内联 ECharts + segmentit |
+| 网页构建 | `dist-web/index.html` 5,254.29 kB（gzip 1,884.21 kB），单文件内联 ECharts + segmentit |
 | 真实导入 | 994 对话 / 12,112 消息 / 8 分类，导入约 1–1.5 秒 |
 | 搜索 | 「代码」491 条对话 / 2,133 条消息，约 50ms |
 | 词云联动 | 切到「编程开发」544 条后词表变化；点击 `java` 自动写入搜索框并生成 Chip，命中 181 条对话；清除 Chip 恢复列表 |
@@ -169,7 +169,7 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 | 多来源 | 再次导入 ZIP 后 2 个来源，去重 994，来源可切换 |
 | 导出 | ZIP 约 23.2MB，回读仍为 994 / 12,112 |
 | 桌面中转 | AES 加密导入 200；网页「同步」把新文件作为新来源导入 |
-| 手机局域网同步 | Edge + mock Tauri 验证：选中 1 条对话后生成二维码 URL `http://192.168.1.105:8081/api/sync/export?token=482913`，状态“等待手机扫码”，原始 47.1 KB / 压缩 12.3 KB；Rust `cargo check` 通过，实际 Tauri 启动需允许防火墙 |
+| 手机局域网同步 | Edge + 真实 Tauri 验证：选中后展示二维码，连接 URL 与 token 只编码在二维码中、不在界面文本展示；状态“等待手机扫码”；原始/压缩体积正常显示；Rust `cargo check` 通过，实际 Tauri 启动需允许防火墙 |
 | 扩展 smoke | 默认 fixture PASS（含 SPA RESET、MutationObserver 3 秒自动同步、Popup AES POST）；真实记录 53 对话 / 1,105 消息 / 46 条含思考或来源 PASS |
 | 折叠 UI | Edge 实测：胶囊收在面板内部右缘中点（`right: 2px`、14×48px），栏宽 0.3s 收至 0；侧栏 250→0、列表 420→0，24px 窄轨可重新展开 |
 | 设置/平台过滤 | 默认只有全部 + DeepSeek 胶囊；设置中启用 ChatGPT 后胶囊变为全部/DeepSeek/ChatGPT；全部关闭时列表与词云提示启用平台 |
@@ -177,7 +177,7 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 | 图标 | 左栏分类使用 Lucide 内联 SVG；平台管理网格使用提供的品牌图（含 Gemini/元宝/豆包），无 Emoji |
 | 文档大纲 | 固定 200px、编号 001–039、IntersectionObserver 高亮当前消息，点击平滑跳转 |
 | 代码复制 | 阅读页 154 个代码块生成 154 个“复制”按钮 |
-| Tauri/Rust | `cargo check` 通过（1.13.0）；无边框/可缩放/原生通知/32×32 窗口按钮已接入；历史版本 Windows NSIS/便携 exe 已实测启动；当前源码需在 MSVC 环境重新打包；Android 提供 debug 签名 APK |
+| Tauri/Rust | `cargo check` 通过（1.13.0）；无边框/可缩放/原生通知/32×32 窗口按钮已接入；Windows NSIS/便携 exe 已重打包并启动验证；`withGlobalTauri=false`、显式 API 导入、CSP 已启用；Android 提供 release 签名 APK |
 | file:// | Edge 155 实测可导入、搜索、统计、导出 |
 | Firefox lint | 0 errors / 1 warning（JSZip 的 `new Function`，已知） |
 
@@ -203,7 +203,7 @@ docs/           截图
 
 - **官方导出不含图片本体**：`FILE.files` 只有 `file_id/file_name/file_size`，无法离线还原上传图；正文外链图需显式允许联网。
 - **仅保留 Markdown/Word 导出**：PDF 导出与隐藏功能已按需求移除。
-- **Tauri 打包状态**：历史上 Windows NSIS 安装包/便携 exe 已实测启动，当前安全改动后需重新打包；Android debug APK 已安装到 Xiaomi Android 16 真机验证底部三 Tab、书架、全屏阅读与设置；扫码入口、相机权限与原生扫码页已接入；完整二维码实扫仍需电脑端开启局域网服务后验收。可运行的 Node 同协议替代仍见 `companion/server.mjs`。
+- **Tauri 打包状态**：Windows NSIS 安装包/便携 exe 已按 1.13.0 重打包并启动；Android release APK 已签名并安装到 Xiaomi Android 16 真机验证底部三 Tab、书架、全屏阅读与设置；扫码入口、相机权限与原生扫码页已接入；完整二维码实扫仍需电脑端开启局域网服务后验收。可运行的 Node 同协议替代仍见 `companion/server.mjs`。
 - **WASM 未编译**：`wasm-tfidf` 是 Rust 示例 crate，需要 `rustup target add wasm32-unknown-unknown` 后自行构建；网页版默认使用纯 TypeScript TF-IDF。
 - **自动同步需桌面客户端运行**：扩展会静默 POST 到 `127.0.0.1:34567`；客户端未启动时自动同步静默失败，不弹窗打扰。
 - **单文件体积**：ECharts + segmentit 词典内联后约 5MB，首次打开需 1–2 秒；这是离线可用的代价。
@@ -217,7 +217,7 @@ docs/           截图
 ```bash
 rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
 npm run android:dev               # 真机热更新
-npm run android:build -- --debug --target aarch64 --split-per-abi  # arm64 debug APK（约 207MB）
+npm run android:build -- --apk --target aarch64  # release 签名 APK（需 keystore.properties）
 ```
 
 手机端能力已接入：
@@ -246,8 +246,8 @@ npm run android:build -- --debug --target aarch64 --split-per-abi  # arm64 debug
 `docs/android-settings.png`（全屏设置）。
 
 > Android 工程目录 `src-tauri/gen/android/` 已生成并入库；环境为 SDK `E:\Sdk`、NDK 26.2.11394342、
-> JDK 21。当前 arm64 debug APK（207MB）与 universal debug APK（404MB）均已构建；arm64 版已安装到 Xiaomi Android 16；
-> release 签名包在补正式 keystore 后按同一命令生成。
+> JDK 21。当前 Windows 1.13.0 安装包/便携版与 Android release 签名 APK 均已构建；Android 版已安装到 Xiaomi Android 16。
+> Android 正式包使用本地 release keystore（路径/密码仅在 `src-tauri/gen/android/keystore.properties`，已 gitignore）。
 
 
 ## Android Release 签名

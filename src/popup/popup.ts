@@ -230,14 +230,22 @@ async function requestReadWithFreshness(previous: DeepSeekConversation[]): Promi
 }
 
 async function saveCache(data: DeepSeekConversation[], diagnostic: DiagnosticInfo): Promise<void> {
+  // storage.local 默认配额约 10MB；超限时只缓存最近一部分，避免整次写入失败。
+  const MAX_CACHE_CHARS = 3_000_000;
+  let cacheable = data;
+  if (JSON.stringify(data).length > MAX_CACHE_CHARS) {
+    cacheable = [...data]
+      .sort((a, b) => (b.updatedAt ?? b.createdAt ?? 0) - (a.updatedAt ?? a.createdAt ?? 0))
+      .slice(0, 300);
+  }
   try {
     await browser.storage.local.set({
-      cachedConversations: data,
+      cachedConversations: cacheable,
       cachedDiagnostic: diagnostic,
       cachedAt: Date.now(),
     });
   } catch {
-    // 大历史可能超过 storage.local 配额；缓存失败不影响本次同步。
+    // 仍可能因浏览器配额失败；缓存失败不影响本次同步。
   }
 }
 

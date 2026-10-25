@@ -5127,11 +5127,7 @@ textarea {
 }
 .settings-switch-row input:checked + .settings-switch { background: #4d6bfe; }
 .settings-switch-row input:checked + .settings-switch::after { transform: translateX(16px); }
-.settings-danger-zone {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  margin-top: 24px; padding: 14px 16px; border: 1px solid rgba(239, 68, 68, .28);
-  border-radius: 10px; background: rgba(239, 68, 68, .04);
-}
+
 .settings-danger-zone p { margin: 3px 0 0; font-size: 11px; }
 .settings-guide ol { margin: 10px 0 12px; padding-left: 20px; color: var(--text-muted); font-size: 12px; line-height: 1.8; }
 .settings-guide code { color: var(--text-main); }
