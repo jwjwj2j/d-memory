@@ -108,9 +108,9 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/health` | 存活检查 |
-| GET | `/api/session` | 返回会话 `token` 与 AES-256-GCM `key` |
-| POST | `/api/import` | 扩展发送 `{ token, fileName, iv, data }`，密文为 base64 |
-| GET | `/api/latest` | 网页版读取最近一次导入 |
+| GET | `/api/session` | 返回会话 `token` 与 AES-256-GCM `key`；仅允许 `https://chat.deepseek.com`、`chrome-extension://*`、`moz-extension://*` 与 Tauri 本机 Origin |
+| POST | `/api/import` | 扩展发送 `{ token, fileName, iv, data }`，密文为 base64；Origin 规则同上 |
+| GET | `/api/latest` | 网页版读取最近一次导入；必须携带 `token` |
 
 扩展 Content Script 手动读取前会先在左侧历史容器模拟向上滚动（WheelEvent + scrollTop，每步 500ms、最多 20 步/30 秒）触发懒加载，再做**全量游标遍历** `deepseek-chat/history-message`，不设 limit；从 `current_message_id` 沿 `parent_id` 回溯当前分支；MutationObserver 监听聊天区变化：发送按钮点击时重置快照，AI 回复完成、DOM 稳定 3 秒后自动静默读取当前会话并 POST，不弹 Popup。Popup 只保留一个「读取并发送」按钮，每次先发 `RESET_READ`，读取结果用 WebCrypto AES-256-GCM 加密后发送到本机。
 
@@ -121,7 +121,7 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 点击顶栏「手机同步」后，桌面端会把当前**批量选择**的对话（未进入批量模式时取当前选中的对话）交给 Rust，在内存中 gzip 压缩，并监听局域网；未选择时只提示先选择，不会默认同步整个资料库：
 
 - 地址：`0.0.0.0:8081`；若 8081 被占用，依次尝试 8082–8091，二维码里使用实际端口。
-- Token：每次启动随机生成 16 字节随机值（URL-safe base64），只存在于本次会话；每 IP 每分钟最多 8 次失败请求。
+- Token：每次启动随机生成 16 字节随机值（32 位十六进制），只存在于本次会话；每 IP 每分钟最多 8 次失败请求。
 - 二维码内容：`http://<局域网IP>:<实际端口>/api/sync/export?token=<随机Token>`。
 - 手机 GET 该地址即可下载 `application/gzip` 文件，解压后是 UTF-8 JSON。
 

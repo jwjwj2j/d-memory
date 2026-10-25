@@ -22,9 +22,9 @@ const MAX_BODY = 96 * 1024 * 1024;
 
 const sessionKey = crypto.randomBytes(32);
 const sessionToken = crypto.randomBytes(24).toString("hex");
-const EXTENSION_ORIGIN = "https://chat.deepseek.com";
+const DEEPSEEK_ORIGIN = "https://chat.deepseek.com";
 const ALLOWED_ORIGINS = new Set([
-  EXTENSION_ORIGIN,
+  DEEPSEEK_ORIGIN,
   "tauri://localhost",
   "http://tauri.localhost",
   "https://tauri.localhost",
@@ -39,9 +39,13 @@ function requestOrigin(request) {
   return typeof origin === "string" ? origin : "";
 }
 
+function isExtensionOrigin(origin) {
+  return origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://");
+}
+
 function allowedOrigin(request) {
   const origin = requestOrigin(request);
-  return ALLOWED_ORIGINS.has(origin) ? origin : "";
+  return ALLOWED_ORIGINS.has(origin) || isExtensionOrigin(origin) ? origin : "";
 }
 
 function baseHeaders(request) {
@@ -169,7 +173,7 @@ const server = http.createServer(async (request, response) => {
       return json(request, response, 200, { ok: true, name: "deepseek-organizer-companion", port: PORT });
     }
     if (url.pathname === "/api/session") {
-      if (origin !== EXTENSION_ORIGIN) {
+      if (origin !== DEEPSEEK_ORIGIN && !isExtensionOrigin(origin)) {
         return json(request, response, 403, { ok: false, error: "origin not allowed" });
       }
       return json(request, response, 200, {
@@ -186,7 +190,7 @@ const server = http.createServer(async (request, response) => {
       return json(request, response, 200, { ok: true, token: sessionToken });
     }
     if (url.pathname === "/api/import") {
-      if (origin !== EXTENSION_ORIGIN) {
+      if (origin !== DEEPSEEK_ORIGIN && !isExtensionOrigin(origin)) {
         return json(request, response, 403, { ok: false, error: "origin not allowed" });
       }
       return await handleImport(request, response);

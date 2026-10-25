@@ -47,7 +47,7 @@ fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid header")
 }
 
-const EXTENSION_ORIGIN: &str = "https://chat.deepseek.com";
+const DEEPSEEK_ORIGIN: &str = "https://chat.deepseek.com";
 
 fn request_origin(request: &Request) -> Option<String> {
     request
@@ -63,8 +63,12 @@ fn is_tauri_origin(origin: &str) -> bool {
         || origin.starts_with("http://127.0.0.1:")
 }
 
+fn is_extension_origin(origin: &str) -> bool {
+    origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
+}
+
 fn is_allowed_origin(origin: &str) -> bool {
-    origin == EXTENSION_ORIGIN || is_tauri_origin(origin)
+    origin == DEEPSEEK_ORIGIN || is_extension_origin(origin) || is_tauri_origin(origin)
 }
 
 fn json_response(request: Request, status: u16, body: String) {
@@ -228,7 +232,11 @@ fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) 
             r#"{"ok":true,"service":"deepseek-organizer-tauri"}"#.into(),
         ),
         (&Method::Get, "/api/session") => {
-            if origin.as_deref() != Some(EXTENSION_ORIGIN) {
+            if !origin
+                .as_deref()
+                .map(|value| value == DEEPSEEK_ORIGIN || is_extension_origin(value))
+                .unwrap_or(false)
+            {
                 json_response(request, 403, r#"{"ok":false,"error":"origin not allowed"}"#.into());
                 return;
             }
@@ -251,7 +259,8 @@ fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) 
             );
         }
         (&Method::Get, "/api/latest") => {
-            if query_param(&url, "token") != Some(state.token.as_str()) {
+            let query = url.split_once('?').map(|(_, value)| value).unwrap_or("");
+            if query_param(query, "token") != Some(state.token.as_str()) {
                 json_response(request, 403, r#"{"ok":false,"error":"token required"}"#.into());
                 return;
             }
@@ -266,7 +275,11 @@ fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) 
             }
         }
         (&Method::Post, "/api/import") => {
-            if origin.as_deref() != Some(EXTENSION_ORIGIN) {
+            if !origin
+                .as_deref()
+                .map(|value| value == DEEPSEEK_ORIGIN || is_extension_origin(value))
+                .unwrap_or(false)
+            {
                 json_response(request, 403, r#"{"ok":false,"error":"origin not allowed"}"#.into());
                 return;
             }
@@ -653,7 +666,7 @@ pub fn run() {
     let token = {
         let mut bytes = [0u8; 24];
         rand::thread_rng().fill_bytes(&mut bytes);
-        STANDARD.encode(bytes)
+        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
     };
 
     let builder = tauri::Builder::default()
