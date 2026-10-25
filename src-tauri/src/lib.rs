@@ -68,39 +68,35 @@ fn is_extension_origin(origin: &str) -> bool {
     origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
 }
 
-fn is_allowed_origin(origin: &str) -> bool {
-    origin == DEEPSEEK_ORIGIN || is_extension_origin(origin) || is_tauri_origin(origin)
+fn with_public_cors(mut response: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cursor<Vec<u8>>> {
+    response.add_header(header("access-control-allow-origin", "*"));
+    response.add_header(header("access-control-allow-methods", "GET, POST, OPTIONS"));
+    response.add_header(header(
+        "access-control-allow-headers",
+        "content-type, authorization, x-session-token",
+    ));
+    response.add_header(header("access-control-allow-private-network", "true"));
+    response.add_header(header("access-control-max-age", "600"));
+    response
 }
 
 fn json_response(request: Request, status: u16, body: String) {
-    let origin = request_origin(&request).filter(|value| is_allowed_origin(value));
-    let mut response = Response::from_string(body)
+    let response = Response::from_string(body)
         .with_status_code(StatusCode(status))
         .with_header(header("content-type", "application/json; charset=utf-8"))
         .with_header(header("cache-control", "no-store"))
         .with_header(header("x-content-type-options", "nosniff"));
-    if let Some(origin) = origin {
-        response.add_header(header("access-control-allow-origin", &origin));
-        response.add_header(header("vary", "Origin"));
-    }
-    let _ = request.respond(response);
+    let _ = request.respond(with_public_cors(response));
 }
 
 fn cors_response(request: Request) {
-    let Some(origin) = request_origin(&request).filter(|value| is_allowed_origin(value)) else {
-        let response = Response::empty(StatusCode(403))
-            .with_header(header("content-type", "application/json; charset=utf-8"));
-        let _ = request.respond(response);
-        return;
-    };
-    let response = Response::empty(StatusCode(204))
-        .with_header(header("access-control-allow-origin", &origin))
-        .with_header(header("vary", "Origin"))
-        .with_header(header("access-control-allow-methods", "GET, POST, OPTIONS"))
-        .with_header(header("access-control-allow-headers", "content-type, x-session-token"))
-        .with_header(header("access-control-allow-private-network", "true"))
-        .with_header(header("access-control-max-age", "600"));
-    let _ = request.respond(response);
+    // The extension origin is chrome-extension://... and can vary between
+    // installs, so this endpoint intentionally allows every Origin. The
+    // import endpoint still requires the per-process bearer token.
+    let response = Response::from_string("")
+        .with_status_code(StatusCode(200))
+        .with_header(header("content-type", "text/plain; charset=utf-8"));
+    let _ = request.respond(with_public_cors(response));
 }
 
 fn decode_base64(value: &str) -> Result<Vec<u8>, String> {
@@ -294,14 +290,9 @@ fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) 
             }
         }
         (&Method::Post, "/api/import") => {
-            if !origin
-                .as_deref()
-                .map(|value| value == DEEPSEEK_ORIGIN || is_extension_origin(value))
-                .unwrap_or(false)
-            {
-                json_response(request, 403, r#"{"ok":false,"error":"origin not allowed"}"#.into());
-                return;
-            }
+            // The token below is the authorization boundary. Do not reject by
+            // Origin here: Chrome may send chrome-extension://, localhost, or
+            // an opaque origin depending on the extension page/version.
             handle_import(request, &app, &state);
         }
         _ => json_response(request, 404, r#"{"ok":false,"error":"not found"}"#.into()),

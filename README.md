@@ -108,8 +108,8 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/health` | 存活检查 |
-| GET | `/api/session` | 返回会话 `token`（旧客户端兼容 `key` 字段）；仅允许 `https://chat.deepseek.com`、`chrome-extension://*`、`moz-extension://*` 与 Tauri 本机 Origin |
-| POST | `/api/import` | 扩展发送 `{ token, fileName, conversations }` 明文 JSON；兼容旧 `{ token, fileName, iv, data }` 密文。Origin 规则同上 |
+| GET | `/api/session` | 返回会话 `token`（旧客户端兼容 `key` 字段）；允许 `https://chat.deepseek.com`、`chrome-extension://*`、`moz-extension://*` 与 Tauri 本机 Origin |
+| POST | `/api/import` | 扩展发送 `{ token, fileName, conversations }` 明文 JSON；兼容旧 `{ token, fileName, iv, data }` 密文。CORS 允许所有来源，但必须携带有效 `token`；`OPTIONS` 返回 200 |
 | GET | `/api/latest` | 网页版读取最近一次导入；必须携带 `token` |
 
 扩展 Content Script 手动读取前会先在左侧历史容器模拟向上滚动（WheelEvent + scrollTop，每步 500ms、最多 20 步/30 秒）触发懒加载，再做**全量游标遍历** `deepseek-chat/history-message`，不设 limit；从 `current_message_id` 沿 `parent_id` 回溯当前分支；MutationObserver 监听聊天区变化：发送按钮点击时重置快照，AI 回复完成、DOM 稳定 3 秒后自动静默读取当前会话并 POST，不弹 Popup。Popup 只保留一个「读取并发送」按钮，每次先发 `RESET_READ`，读取结果直接以明文 JSON 发送到本机。

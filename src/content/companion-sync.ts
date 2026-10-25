@@ -20,6 +20,13 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function statusMessage(status: number): string {
+  if (status === 403) {
+    return "桌面客户端拒绝了连接，请确认客户端是最新版本且已开启本地服务";
+  }
+  return `桌面客户端返回 ${status}`;
+}
+
 /**
  * 把对话以明文 JSON POST 到本机桌面端（仅回环地址）。
  *
@@ -37,9 +44,14 @@ export async function sendConversationsToCompanion(
     let lastError = "";
     for (const candidate of candidates) {
       try {
-        const sessionResponse = await fetch(`${candidate}/api/session`, { cache: "no-store" });
+        const sessionResponse = await fetch(`${candidate}/api/session`, {
+          cache: "no-store",
+          mode: "cors",
+          credentials: "omit",
+          headers: { accept: "application/json" },
+        });
         if (!sessionResponse.ok) {
-          lastError = `${candidate} 返回 ${sessionResponse.status}`;
+          lastError = `${candidate}：${statusMessage(sessionResponse.status)}`;
           continue;
         }
         session = (await sessionResponse.json()) as CompanionSession;
@@ -55,7 +67,9 @@ export async function sendConversationsToCompanion(
       `deepseek-extension-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-")}.json`;
     const response = await fetch(`${origin}/api/import`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      mode: "cors",
+      credentials: "omit",
+      headers: { "content-type": "application/json", accept: "application/json" },
       body: JSON.stringify({
         token: session.token,
         fileName,
@@ -64,7 +78,7 @@ export async function sendConversationsToCompanion(
     });
     if (!response.ok) {
       const detail = (await response.json().catch(() => ({}))) as { error?: string };
-      throw new Error(detail.error ?? `桌面客户端返回 ${response.status}`);
+      throw new Error(detail.error ?? statusMessage(response.status));
     }
     return { ok: true };
   } catch (error) {

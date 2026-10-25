@@ -48,20 +48,18 @@ function allowedOrigin(request) {
   return ALLOWED_ORIGINS.has(origin) || isExtensionOrigin(origin) ? origin : "";
 }
 
-function baseHeaders(request) {
-  const origin = allowedOrigin(request);
-  const headers = {
+function baseHeaders(_request) {
+  return {
     "content-type": "application/json; charset=utf-8",
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type, authorization, x-session-token",
     "access-control-allow-private-network": "true",
+    "access-control-max-age": "600",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
   };
-  if (origin) {
-    headers["access-control-allow-origin"] = origin;
-    headers.vary = "Origin";
-  }
-  return headers;
 }
 
 function json(request, response, status, payload) {
@@ -71,18 +69,9 @@ function json(request, response, status, payload) {
 }
 
 function cors(request, response) {
-  if (!allowedOrigin(request)) {
-    response.writeHead(403, baseHeaders(request));
-    response.end();
-    return;
-  }
-  response.writeHead(204, {
-    ...baseHeaders(request),
-    "access-control-allow-methods": "GET, POST, OPTIONS",
-    "access-control-allow-headers": "content-type, x-session-token",
-    "access-control-allow-private-network": "true",
-    "access-control-max-age": "600",
-  });
+  // Extension-origin is chrome-extension://... and varies by install.
+  // Import still requires the per-process bearer token.
+  response.writeHead(200, baseHeaders(request));
   response.end();
 }
 
@@ -194,9 +183,7 @@ const server = http.createServer(async (request, response) => {
       return json(request, response, 200, { ok: true, token: sessionToken });
     }
     if (url.pathname === "/api/import") {
-      if (origin !== DEEPSEEK_ORIGIN && !isExtensionOrigin(origin)) {
-        return json(request, response, 403, { ok: false, error: "origin not allowed" });
-      }
+      // Token in the body is the authorization boundary; Origin is not.
       return await handleImport(request, response);
     }
     if (url.pathname === "/api/latest") {
