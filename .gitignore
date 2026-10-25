@@ -1,0 +1,27 @@
+node_modules/
+dist/
+dist-web/
+out/
+*.zip
+.DS_Store
+*.log
+.env
+.tmp-smoke/
+
+# Secrets and generated/user data
+*.keystore
+*.jks
+keystore.properties
+keystore.properties.*
+companion/data/
+output/
+release/*.exe
+release/*.apk
+release/*.aab
+release/SHA256SUMS.txt
+*.seed.yaml
+
+src-tauri/target/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/

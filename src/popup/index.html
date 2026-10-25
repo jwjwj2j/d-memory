@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 记忆中枢 · DeepSeek 采集器</title>
+  <link rel="stylesheet" href="./popup.css" />
+</head>
+<body>
+  <div class="container">
+    <header class="header">
+      <h1 class="title">AI 记忆中枢</h1>
+      <p class="subtitle">DeepSeek 对话采集 · 阅读后发送到桌面端</p>
+    </header>
+
+    <section class="actions">
+      <button id="btn-read-send" class="btn btn-primary">
+        <span class="btn-icon" aria-hidden="true">⇅</span>
+        <span id="btn-label">读取并发送</span>
+      </button>
+      <p class="actions-hint">全量读取当前 IndexedDB，加密后自动发送到桌面客户端</p>
+    </section>
+
+    <section id="status-area" class="status-area hidden">
+      <div class="progress-bar">
+        <div id="progress-fill" class="progress-fill" style="width: 0%"></div>
+      </div>
+      <p id="status-text" class="status-text">就绪</p>
+    </section>
+
+    <section id="result-area" class="result-area hidden">
+      <h2 class="section-title">读取结果</h2>
+      <div id="summary" class="summary"></div>
+      <ul id="category-list" class="category-list"></ul>
+    </section>
+
+    <section id="diag-area" class="diag-area hidden">
+      <h2 class="section-title">诊断信息（未读到对话时显示）</h2>
+      <pre id="diag-text" class="diag-text"></pre>
+    </section>
+
+    <section id="error-area" class="error-area hidden">
+      <p id="error-text" class="error-text"></p>
+    </section>
+
+    <footer class="footer">
+      <p class="tip">请先切换到 chat.deepseek.com；读取时保持此窗口打开</p>
+    </footer>
+  </div>
+  <script type="module" src="./popup.ts"></script>
+</body>
+</html>

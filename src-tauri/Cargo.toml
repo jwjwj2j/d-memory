@@ -1,0 +1,30 @@
+[package]
+name = "deepseek-organizer"
+version = "1.13.0"
+description = "AI 记忆中枢桌面端"
+authors = ["DeepSeek Organizer"]
+edition = "2021"
+
+[lib]
+name = "deepseek_organizer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+tiny_http = "0.12"
+flate2 = "1"
+tauri-plugin-barcode-scanner = "2"
+tauri-plugin-http = "2"
+tauri-plugin-fs = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-shell = "2"
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
