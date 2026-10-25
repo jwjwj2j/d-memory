@@ -247,14 +247,8 @@ fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) 
             r#"{"ok":true,"service":"deepseek-organizer-tauri"}"#.into(),
         ),
         (&Method::Get, "/api/session") => {
-            if !origin
-                .as_deref()
-                .map(|value| value == DEEPSEEK_ORIGIN || is_extension_origin(value))
-                .unwrap_or(false)
-            {
-                json_response(request, 403, r#"{"ok":false,"error":"origin not allowed"}"#.into());
-                return;
-            }
+            // 本地回环服务：/api/session 不做 Origin 校验。
+            // 浏览器调试、Chrome 扩展（chrome-extension://）和 Tauri 页面均可直接获取 token。
             let key = STANDARD.encode(state.key);
             json_response(
                 request,
