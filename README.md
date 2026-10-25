@@ -177,7 +177,7 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 | 图标 | 左栏分类使用 Lucide 内联 SVG；平台管理网格使用提供的品牌图（含 Gemini/元宝/豆包），无 Emoji |
 | 文档大纲 | 固定 200px、编号 001–039、IntersectionObserver 高亮当前消息，点击平滑跳转 |
 | 代码复制 | 阅读页 154 个代码块生成 154 个“复制”按钮 |
-| Tauri/Rust | `cargo check` 通过（1.13.0）；无边框/可缩放/原生通知/32×32 窗口按钮已接入；Windows NSIS/便携 exe 已实测启动；Android APK 已签名 |
+| Tauri/Rust | `cargo check` 通过（1.13.0）；无边框/可缩放/原生通知/32×32 窗口按钮已接入；历史版本 Windows NSIS/便携 exe 已实测启动；当前源码需在 MSVC 环境重新打包；Android 提供 debug 签名 APK |
 | file:// | Edge 155 实测可导入、搜索、统计、导出 |
 | Firefox lint | 0 errors / 1 warning（JSZip 的 `new Function`，已知） |
 
@@ -203,7 +203,7 @@ docs/           截图
 
 - **官方导出不含图片本体**：`FILE.files` 只有 `file_id/file_name/file_size`，无法离线还原上传图；正文外链图需显式允许联网。
 - **仅保留 Markdown/Word 导出**：PDF 导出与隐藏功能已按需求移除。
-- **Tauri 打包状态**：Windows NSIS 安装包/便携 exe 已实测启动；Android debug APK 已安装到 Xiaomi Android 16 真机验证底部三 Tab、书架、全屏阅读与设置；扫码入口、相机权限与原生扫码页已接入；完整二维码实扫仍需电脑端开启局域网服务后验收。可运行的 Node 同协议替代仍见 `companion/server.mjs`。
+- **Tauri 打包状态**：历史上 Windows NSIS 安装包/便携 exe 已实测启动，当前安全改动后需重新打包；Android debug APK 已安装到 Xiaomi Android 16 真机验证底部三 Tab、书架、全屏阅读与设置；扫码入口、相机权限与原生扫码页已接入；完整二维码实扫仍需电脑端开启局域网服务后验收。可运行的 Node 同协议替代仍见 `companion/server.mjs`。
 - **WASM 未编译**：`wasm-tfidf` 是 Rust 示例 crate，需要 `rustup target add wasm32-unknown-unknown` 后自行构建；网页版默认使用纯 TypeScript TF-IDF。
 - **自动同步需桌面客户端运行**：扩展会静默 POST 到 `127.0.0.1:34567`；客户端未启动时自动同步静默失败，不弹窗打扰。
 - **单文件体积**：ECharts + segmentit 词典内联后约 5MB，首次打开需 1–2 秒；这是离线可用的代价。
