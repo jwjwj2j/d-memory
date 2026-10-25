@@ -75,19 +75,17 @@ Android 权限由 `src-tauri/capabilities/mobile.json` 与插件自动合并：
 
 HTTP 插件的 LAN 地址在 `mobile.json` 的 `http:default` scope 中放行
 `http://*:*`。若生产环境要收紧，可改成只允许局域网网段；Android 的
-`http://192.168.x.x` 属于明文 HTTP，WebView 默认允许局域网明文请求，但
-Android 9+ 的网络安全配置可能拦截；如被拦截，在
-`AndroidManifest.xml` 的 `<application>` 上加：
-
-```xml
-<application android:usesCleartextTraffic="true" ...>
-```
+Android release 已设置 `android:usesCleartextTraffic="false"` 并使用
+`res/xml/network_security_config.xml` 全局禁用明文。局域网同步通过
+`@tauri-apps/plugin-http` 的 Rust 传输完成，不经过 WebView/Java 的
+`NetworkSecurityPolicy`；若将来改为 WebView 直连，必须为具体局域网
+域名/IP 在 network security config 中显式放行。
 
 ## 4. 扫码同步流程
 
 1. 电脑端点「手机同步」，Rust 在 `0.0.0.0:8081`（占用则 8082…8091）启动临时服务，
-   生成 6 位 token 与二维码：
-   `http://<电脑局域网 IP>:8081/api/sync/export?token=xxxxxx`。
+   生成 16 字节随机 token（32 位十六进制）与二维码：
+   `http://<电脑局域网 IP>:8081/api/sync/export?token=<32-hex>`。
 2. 手机端点「扫码同步」，`@tauri-apps/plugin-barcode-scanner` 打开原生全屏扫码页（`windowed: false`）。
 3. `src/web/mobile-sync.ts` 用 `@tauri-apps/plugin-http` 下载，兼容 gzip，
    写入 `BaseDirectory.AppData/data.json`。
@@ -95,6 +93,12 @@ Android 9+ 的网络安全配置可能拦截；如被拦截，在
    Rust 侧原子读写（临时文件 + fsync + rename），可作为插件 fs 的替代方案。
 5. 前端启动时读取 `data.json`，JSON 解析放到 Blob Worker，图表/索引安装放到
    `requestIdleCallback`（无则 setTimeout）。
+
+## 4.1 本地备份
+
+设置 → 数据安全中的“每日自动备份”在 Android 上不使用系统文件夹选择器，
+固定写入应用专属目录 `auto-backups`（`<Documents/AIMemory>/auto-backups`），
+启动时每日生成 `backup_YYYY-MM-DD.zip` 并保留最近 7 份。
 
 ## 5. 移动端 UI
 
@@ -146,8 +150,7 @@ npm run android:dev
 <uses-permission android:name="android.permission.INTERNET" />
 <uses-permission android:name="android.permission.CAMERA" />
 <uses-feature android:name="android.hardware.camera" android:required="false" />
-<application android:usesCleartextTraffic="true" ...>
-```
+
 
 扫描前会调用 `checkPermissions()` / `requestPermissions()`；拒绝时弹出「无法扫码同步」对话框，不会静默失败。Android 使用原生全屏扫码页（`windowed: false`），避免 WebView 透明窗口在 MIUI 上被启动页遮挡。
 

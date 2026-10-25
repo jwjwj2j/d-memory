@@ -161,7 +161,7 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 |------|------|
 | 单元测试 | 17 个文件 / **112 个用例** 全通过 |
 | 类型检查 | `npm run typecheck` 通过 |
-| 网页构建 | `dist-web/index.html` 5,254.29 kB（gzip 1,884.21 kB），单文件内联 ECharts + segmentit |
+| 网页构建 | `dist-web/index.html` 5,254.52 kB（gzip 1,884.30 kB），单文件内联 ECharts + segmentit |
 | 真实导入 | 994 对话 / 12,112 消息 / 8 分类，导入约 1–1.5 秒 |
 | 搜索 | 「代码」491 条对话 / 2,133 条消息，约 50ms |
 | 词云联动 | 切到「编程开发」544 条后词表变化；点击 `java` 自动写入搜索框并生成 Chip，命中 181 条对话；清除 Chip 恢复列表 |

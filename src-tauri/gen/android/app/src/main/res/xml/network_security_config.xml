@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- 默认禁用明文。局域网同步由 @tauri-apps/plugin-http 的 Rust 传输完成，
+         不走 WebView/Java 的 NetworkSecurityPolicy；若未来改为 WebView 直连，
+         必须在此为具体局域网域名/IP 显式放行。 -->
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

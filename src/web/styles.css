@@ -5841,3 +5841,15 @@ html.tauri-runtime body.mobile-reader-active #mobile-reader-menu {
 
 /* 空数据时不再提供导出入口，避免用户误导出空备份。 */
 body.no-data #export-button { display: none !important; }
+
+/* 无障碍：尊重系统减少动态效果设置 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
