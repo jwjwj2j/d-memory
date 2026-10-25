@@ -17,7 +17,7 @@
 | 形态 | 用途 | 状态 |
 |------|------|------|
 | **网页版（主推）** | 导入、阅读、全文搜索、分类整理、统计、导出 | 已完成，真实 45.76MB 数据验证 |
-| **桌面中转（Node）** | 扩展 → 本机 → 网页的数据中转 | 已完成 AES-256-GCM 加密与同步 |
+| **桌面中转（Node）** | 扩展 → 本机 → 网页的数据中转 | 已完成本机明文 JSON 中转与同步 |
 | **浏览器扩展（可选）** | 直接从 `chat.deepseek.com` 的 IndexedDB 读取 | 1.13.0，全量游标 / 分支 / SPA / 自动增量同步 |
 | **Tauri 壳** | Windows 安装包 + Android APK | 1.13.0；Windows NSIS/便携版已重打包；Android release APK 已签名并真机验证三 Tab/阅读流 |
 | **CLI 转换器** | 批量把官方导出转成分好类的 Markdown ZIP | 已完成 |
@@ -46,7 +46,7 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 1. `npm run build:chrome`；
 2. 打开 `chrome://extensions` → 开发者模式 → 加载已解压的扩展程序 → 选择 `dist/chrome`；
 3. 打开 `chat.deepseek.com`，刷新页面；
-4. 点扩展图标，只有一个「读取并发送」按钮：全量遍历 IndexedDB、AES 加密后发给桌面客户端；AI 回复完成 3 秒后也会静默增量发送。
+4. 点扩展图标，只有一个「读取并发送」按钮：全量遍历 IndexedDB、直接发给桌面客户端；AI 回复完成 3 秒后也会静默增量发送。
 
 > 扩展升级后，必须在 `chrome://extensions` 点一次刷新，再刷新 DeepSeek 页面；旧 Content Script 不会自动替换。
 
@@ -108,11 +108,11 @@ Tauri 版使用同一协议，见 `src-tauri/README.md` 与 `companion/TAURI.md`
 | 方法 | 路径 | 说明 |
 |------|------|------|
 | GET | `/api/health` | 存活检查 |
-| GET | `/api/session` | 返回会话 `token` 与 AES-256-GCM `key`；仅允许 `https://chat.deepseek.com`、`chrome-extension://*`、`moz-extension://*` 与 Tauri 本机 Origin |
-| POST | `/api/import` | 扩展发送 `{ token, fileName, iv, data }`，密文为 base64；Origin 规则同上 |
+| GET | `/api/session` | 返回会话 `token`（旧客户端兼容 `key` 字段）；仅允许 `https://chat.deepseek.com`、`chrome-extension://*`、`moz-extension://*` 与 Tauri 本机 Origin |
+| POST | `/api/import` | 扩展发送 `{ token, fileName, conversations }` 明文 JSON；兼容旧 `{ token, fileName, iv, data }` 密文。Origin 规则同上 |
 | GET | `/api/latest` | 网页版读取最近一次导入；必须携带 `token` |
 
-扩展 Content Script 手动读取前会先在左侧历史容器模拟向上滚动（WheelEvent + scrollTop，每步 500ms、最多 20 步/30 秒）触发懒加载，再做**全量游标遍历** `deepseek-chat/history-message`，不设 limit；从 `current_message_id` 沿 `parent_id` 回溯当前分支；MutationObserver 监听聊天区变化：发送按钮点击时重置快照，AI 回复完成、DOM 稳定 3 秒后自动静默读取当前会话并 POST，不弹 Popup。Popup 只保留一个「读取并发送」按钮，每次先发 `RESET_READ`，读取结果用 WebCrypto AES-256-GCM 加密后发送到本机。
+扩展 Content Script 手动读取前会先在左侧历史容器模拟向上滚动（WheelEvent + scrollTop，每步 500ms、最多 20 步/30 秒）触发懒加载，再做**全量游标遍历** `deepseek-chat/history-message`，不设 limit；从 `current_message_id` 沿 `parent_id` 回溯当前分支；MutationObserver 监听聊天区变化：发送按钮点击时重置快照，AI 回复完成、DOM 稳定 3 秒后自动静默读取当前会话并 POST，不弹 Popup。Popup 只保留一个「读取并发送」按钮，每次先发 `RESET_READ`，读取结果直接以明文 JSON 发送到本机。
 
 关键词分数按 `TF = min(单篇出现次数, 3) / 单篇总词数`、`IDF = log((N+1)/(df+1)) + 1`、`score = TF × IDF × 100` 计算。
 
@@ -168,9 +168,9 @@ Rust 事件 `lan-sync-status` 依次推送 `listening`、`connected`、`sent`（
 | 批量导出 | 选中 2 条后弹窗显示“已选择 2 个对话”；仅保留 Markdown ZIP / Word 两种格式；Word 下载 `.doc`（UTF-8 BOM + 标题）；ZIP `manifest.totalConversations=2`、2 个 Markdown；关闭弹窗重置为 Markdown/含思考/含时间戳 |
 | 多来源 | 再次导入 ZIP 后 2 个来源，去重 994，来源可切换 |
 | 导出 | ZIP 约 23.2MB，回读仍为 994 / 12,112 |
-| 桌面中转 | AES 加密导入 200；网页「同步」把新文件作为新来源导入 |
+| 桌面中转 | 明文导入 200；网页「同步」把新文件作为新来源导入 |
 | 手机局域网同步 | Edge + 真实 Tauri 验证：选中后展示二维码，连接 URL 与 token 只编码在二维码中、不在界面文本展示；状态“等待手机扫码”；原始/压缩体积正常显示；Rust `cargo check` 通过，实际 Tauri 启动需允许防火墙 |
-| 扩展 smoke | 默认 fixture PASS（含 SPA RESET、MutationObserver 3 秒自动同步、Popup AES POST）；真实记录 53 对话 / 1,105 消息 / 46 条含思考或来源 PASS |
+| 扩展 smoke | 默认 fixture PASS（含 SPA RESET、MutationObserver 3 秒自动同步、Popup 明文 POST）；真实记录 53 对话 / 1,105 消息 / 46 条含思考或来源 PASS |
 | 折叠 UI | Edge 实测：胶囊收在面板内部右缘中点（`right: 2px`、14×48px），栏宽 0.3s 收至 0；侧栏 250→0、列表 420→0，24px 窄轨可重新展开 |
 | 设置/平台过滤 | 默认只有全部 + DeepSeek 胶囊；设置中启用 ChatGPT 后胶囊变为全部/DeepSeek/ChatGPT；全部关闭时列表与词云提示启用平台 |
 | 主题与材质 | `system-ui` 字体栈；激活项背景 `rgba(77,107,254,.08)` + 3px 指示条；搜索 focus 光晕；6px 滚动条；sticky 毛玻璃 `backdrop-filter: blur(12px)`；暗色 `body` `#0b1019/#e8eef8`、代码块 `#0d1117/#c9d1d9` |
@@ -189,9 +189,9 @@ src/
   core/         官方导出解析、IndexedDB 适配、分类、ZIP
   content/      扩展 Content Script（IndexedDB 读取 + SPA 监听 + 自动同步）
   popup/        扩展 Popup（一键读取并发送）
-src-tauri/      Tauri 2.0 壳与 Rust 本地 HTTP/AES 服务
+src-tauri/      Tauri 2.0 壳与 Rust 本地 HTTP 服务
 wasm-tfidf/     Rust/WASM TF-IDF 示例 crate
-companion/      本机中转服务（Node，AES-256-GCM）
+companion/      本机中转服务（Node，明文 JSON）
 scripts/        e2e、扩展 smoke、转换器、混淆脚本
 tests/          Vitest 单测
 dist-web/       构建后的单文件网页
@@ -235,7 +235,9 @@ npm run android:build -- --apk --target aarch64  # release 签名 APK（需 keys
 - 阅读页新增「目录」底部面板（按用户提问生成目录、点击跳转）与阅读进度百分比；Android 物理返回键由
   `MainActivity` 注入 WebView，按「设置 → 阅读更多菜单 → 抽屉 → 阅读 → 列表 → 首页」逐级返回，
   只有首页才退出应用。
-- 书架长列表首屏只渲染 300 条，底部「加载更多」递增，避免一次插入数千个 DOM 节点。
+- 书架长列表首屏只渲染 300 条，底部「加载更多」/触底自动递增，避免一次插入数千个 DOM 节点；长按对话 520ms 打开「设置分类」复选面板，一个对话可同时属于多个分类。
+- 新建分类统一使用应用内文本对话框（桌面/Android），不再依赖 `window.prompt`；阅读页左上角星标按钮点击后提示「已收藏对话」。
+- 设置页在 Android 为单页滚动（数据安全 → 偏好与平台），不再使用顶部 tabs；清空本地数据入口已移除。
 - 设置 →「数据安全」在 Android 上显示沙盒路径，不再显示桌面端「打开文件夹 / 更换路径」；同步服务使用
   16 字节随机 token 与失败限速（每 IP 每分钟 8 次）。
 

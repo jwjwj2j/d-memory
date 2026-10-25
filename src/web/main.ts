@@ -228,6 +228,13 @@ const statsDialog = byId<HTMLDialogElement>("stats-dialog");
 const statsBody = byId<HTMLElement>("stats-body");
 const versionsDialog = byId<HTMLDialogElement>("versions-dialog");
 const versionsBody = byId<HTMLElement>("versions-body");
+const textPromptDialog = byId<HTMLDialogElement>("text-prompt-dialog");
+const textPromptTitle = byId<HTMLElement>("text-prompt-title");
+const textPromptHint = byId<HTMLElement>("text-prompt-hint");
+const textPromptInput = byId<HTMLInputElement>("text-prompt-input");
+const categoryDialog = byId<HTMLDialogElement>("category-dialog");
+const categoryDialogList = byId<HTMLElement>("category-dialog-list");
+const mobileReaderStar = byId<HTMLButtonElement>("mobile-reader-star");
 const searchChipBar = byId<HTMLElement>("search-chip-bar");
 const searchChipLabel = byId<HTMLElement>("search-chip-label");
 const batchExportDialog = byId<HTMLDialogElement>("batch-export-dialog");
@@ -275,8 +282,14 @@ let mobileSyncBusy = false;
 /* 基础工具                                                            */
 /* ------------------------------------------------------------------ */
 
+function categoriesOf(conversation: DeepSeekConversation): string[] {
+  const list = (conversation.categories ?? []).map((item) => item.trim()).filter(Boolean);
+  if (list.length) return Array.from(new Set(list));
+  return [conversation.category?.trim() || "未分类"];
+}
+
 function categoryOf(conversation: DeepSeekConversation): string {
-  return conversation.category?.trim() || "未分类";
+  return categoriesOf(conversation)[0] ?? "未分类";
 }
 
 function categoryClass(category: string): string {
@@ -321,6 +334,61 @@ function toast(message: string, tone: "info" | "error" = "info"): void {
       toastElement.classList.remove("toast-hide");
     }, 260);
   }, 3000);
+}
+
+let textPromptResolve: ((value: string | null) => void) | null = null;
+
+function askText(options: { title: string; hint?: string; initial?: string; maxLength?: number }): Promise<string | null> {
+  if (textPromptResolve) textPromptResolve(null);
+  textPromptTitle.textContent = options.title;
+  textPromptHint.textContent = options.hint ?? "";
+  textPromptInput.value = options.initial ?? "";
+  textPromptInput.maxLength = options.maxLength ?? 24;
+  textPromptDialog.showModal();
+  window.setTimeout(() => textPromptInput.focus(), 30);
+  return new Promise((resolve) => {
+    textPromptResolve = resolve;
+  });
+}
+
+function finishTextPrompt(value: string | null): void {
+  if (textPromptDialog.open) textPromptDialog.close();
+  const resolve = textPromptResolve;
+  textPromptResolve = null;
+  resolve?.(value);
+}
+
+let categoryDialogSession = "";
+let mobileLongPressTimer = 0;
+let mobileLongPressStart = { x: 0, y: 0 };
+let suppressConversationClickUntil = 0;
+
+function openCategoryDialog(sessionId: string): void {
+  const conversation = state.dataset?.conversations.find((item) => item.sessionId === sessionId);
+  if (!conversation) return;
+  categoryDialogSession = sessionId;
+  const selected = new Set(categoriesOf(conversation));
+  categoryDialogList.innerHTML = categoryNames()
+    .map(
+      (category) => `<label class="category-pick"><input type="checkbox" value="${escapeHtml(category)}" ${
+        selected.has(category) ? "checked" : ""
+      } /><span>${escapeHtml(category)}</span></label>`,
+    )
+    .join("");
+  categoryDialog.showModal();
+}
+
+function saveCategoryDialog(): void {
+  if (!categoryDialogSession) return;
+  const checked = Array.from(
+    categoryDialogList.querySelectorAll<HTMLInputElement>('input[type="checkbox"]:checked'),
+  ).map((input) => input.value);
+  setCategoriesEverywhere(categoryDialogSession, checked.length ? checked : ["未分类"]);
+  categoryDialogSession = "";
+  suppressConversationClickUntil = 0;
+  categoryDialog.close();
+  refreshAfterMetaChange();
+  toast("分类已更新");
 }
 
 function showOverlay(text: string, ratio = 0): void {
@@ -409,7 +477,13 @@ function updateConversationMeta(sessionId: string, patch: Parameters<typeof setL
 
 /** 修改分类时同步所有来源中的同一对话，避免切换来源后又变回旧分类。 */
 function setCategoryEverywhere(sessionId: string, category: string): void {
-  updateConversationMeta(sessionId, { category });
+  updateConversationMeta(sessionId, { category, categories: [category] });
+}
+
+function setCategoriesEverywhere(sessionId: string, categories: string[]): void {
+  const unique = Array.from(new Set(categories.map((item) => item.trim()).filter(Boolean)));
+  const primary = unique[0] ?? "未分类";
+  updateConversationMeta(sessionId, { category: primary, categories: unique.length ? unique : [primary] });
 }
 
 async function persistDataset(dataset: WebDataset | null): Promise<boolean> {
@@ -683,6 +757,15 @@ declare global {
 function installAndroidBackHandler(): void {
   window.__handleAndroidBack = () => {
     if (!isMobileLayout()) return false;
+    if (textPromptDialog.open) {
+      finishTextPrompt(null);
+      return true;
+    }
+    if (categoryDialog.open) {
+      categoryDialogSession = "";
+      categoryDialog.close();
+      return true;
+    }
     if (settingsDialog.open) {
       settingsDialog.close();
       applyMobileView(mobileView);
@@ -902,14 +985,18 @@ function renderSidebar(): void {
   const base = baseConversations();
   const counts = new Map<string, number>();
   for (const conversation of base) {
-    const category = categoryOf(conversation);
-    counts.set(category, (counts.get(category) ?? 0) + 1);
+    for (const category of categoriesOf(conversation)) {
+      counts.set(category, (counts.get(category) ?? 0) + 1);
+    }
   }
   const known = CATEGORY_ORDER.filter((category) => counts.has(category));
   const custom = Array.from(counts.keys())
     .filter((category) => !CATEGORY_ORDER.includes(category))
     .sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0));
-  const categories = [...known, ...custom];
+  const unusedCustom = state.library.customCategories
+    .filter((category) => !known.includes(category) && !custom.includes(category))
+    .sort((a, b) => a.localeCompare(b, "zh-CN"));
+  const categories = [...known, ...custom, ...unusedCustom];
   const allActive = state.categoryFilter.size === 0;
   const timeCounts = countTimeFilters(base);
   const starredCount = base.filter((conversation) => conversation.starred).length;
@@ -1119,7 +1206,7 @@ function conversationFilterDate(conversation: DeepSeekConversation): number | un
 function matchesAdvancedFilters(conversation: DeepSeekConversation): boolean {
   if (state.starOnly && !conversation.starred) return false;
   if (state.tagFilter && !(conversation.tags ?? []).includes(state.tagFilter)) return false;
-  if (state.categoryFilter.size > 0 && !state.categoryFilter.has(categoryOf(conversation))) return false;
+  if (state.categoryFilter.size > 0 && !categoriesOf(conversation).some((item) => state.categoryFilter.has(item))) return false;
   if (!matchesTimeFilter(conversation, state.timeFilter)) return false;
   if (state.filterImage && !conversationHasImage(conversation)) return false;
   if (state.filterSources && !conversationHasSources(conversation)) return false;
@@ -1163,6 +1250,20 @@ function platformBadgeHtml(conversation: DeepSeekConversation): string {
 function renderConversationItem(conversation: DeepSeekConversation): string {
   const checked = state.batchSelected.has(conversation.sessionId);
   const mergeLabel = mergeBadge(conversation);
+  const conversationCategories = categoriesOf(conversation);
+  const categoryBadges = conversationCategories
+    .slice(0, 2)
+    .map(
+      (category) =>
+        `<span class="badge ${categoryClass(category)}">${escapeHtml(category)}</span>`,
+    )
+    .join("");
+  const moreCategories =
+    conversationCategories.length > 2
+      ? `<span class="badge cat-more" title="${escapeHtml(conversationCategories.join("、"))}">+${
+          conversationCategories.length - 2
+        }</span>`
+      : "";
   return `
         <div class="conv-row ${checked ? "batch-checked" : ""}">
           ${
@@ -1181,9 +1282,7 @@ function renderConversationItem(conversation: DeepSeekConversation): string {
                   ? `<span class="merged-badge" title="${escapeHtml(mergeLabel)}">[合并 ×${conversation.mergedFrom}]</span>`
                   : ""
               }</span>
-              <span class="conv-badges">${platformBadgeHtml(conversation)}<span class="badge ${categoryClass(
-                categoryOf(conversation),
-              )}">${escapeHtml(categoryOf(conversation))}</span></span>
+              <span class="conv-badges">${platformBadgeHtml(conversation)}${categoryBadges}${moreCategories}</span>
             </div>
             <p class="conv-excerpt">${escapeHtml(conversationExcerpt(conversation))}</p>
             ${
@@ -1235,7 +1334,9 @@ function conversationListBody(list: DeepSeekConversation[]): string {
 function categoryNames(): string[] {
   const names = new Set<string>(CATEGORY_ORDER);
   for (const category of state.library.customCategories) names.add(category);
-  for (const conversation of state.dataset?.conversations ?? []) names.add(categoryOf(conversation));
+  for (const conversation of state.dataset?.conversations ?? []) {
+    for (const category of categoriesOf(conversation)) names.add(category);
+  }
   return Array.from(names);
 }
 
@@ -2272,8 +2373,10 @@ function refreshAfterMetaChange(): void {
 function toggleStar(): void {
   const conversation = selectedConversation();
   if (!conversation) return;
-  updateConversationMeta(conversation.sessionId, { starred: !conversation.starred });
+  const next = !conversation.starred;
+  updateConversationMeta(conversation.sessionId, { starred: next });
   refreshAfterMetaChange();
+  toast(next ? "已收藏对话" : "已取消收藏");
 }
 
 
@@ -2899,7 +3002,7 @@ function batchApplyCategory(category: string): void {
     return;
   }
   const ids = Array.from(state.batchSelected);
-  for (const id of ids) updateConversationMeta(id, { category });
+  for (const id of ids) updateConversationMeta(id, { category, categories: [category] });
   state.batchSelected.clear();
   refreshAfterMetaChange();
   toast(`已把 ${ids.length.toLocaleString()} 条对话改为 ${category}`);
@@ -3041,6 +3144,10 @@ function syncMobileChrome(view: MobileView): void {
   if (mobile && view === "reader") {
     const conversation = selectedConversation();
     mobileReaderTitle.textContent = conversation?.title || "阅读";
+    const starred = Boolean(conversation?.starred);
+    mobileReaderStar.classList.toggle("starred", starred);
+    mobileReaderStar.setAttribute("aria-label", starred ? "取消收藏" : "收藏对话");
+    mobileReaderStar.setAttribute("title", starred ? "取消收藏" : "收藏对话");
   } else {
     mobileReaderMenu.classList.add("hidden");
   }
@@ -3855,13 +3962,14 @@ function bindEvents(): void {
     }
 
     if (target.closest('[data-action="new-category"]')) {
-      const name = window.prompt("新分类名称（会同时用于导出目录）");
-      const category = name?.trim();
-      if (!category) return;
-      addCustomCategory(state.library, category);
-      saveLibrary(state.library);
-      renderSidebar();
-      toast(`已新建分类「${category}」，可在详情里给对话设置`);
+      void askText({ title: "新建分类", hint: "分类名称会同时用于导出目录。", maxLength: 20 }).then((name) => {
+        const category = name?.trim();
+        if (!category) return;
+        addCustomCategory(state.library, category);
+        saveLibrary(state.library);
+        renderSidebar();
+        toast(`已新建分类「${category}」，可在详情里给对话设置`);
+      });
       return;
     }
 
@@ -3993,7 +4101,38 @@ function bindEvents(): void {
     }
   });
 
+  listPane.addEventListener("pointerdown", (event) => {
+    if (!isMobileLayout()) return;
+    const item = (event.target as HTMLElement).closest<HTMLElement>(".conv-item[data-conv-id]");
+    if (!item) return;
+    const id = item.dataset.convId;
+    if (!id) return;
+    mobileLongPressStart = { x: event.clientX, y: event.clientY };
+    window.clearTimeout(mobileLongPressTimer);
+    mobileLongPressTimer = window.setTimeout(() => {
+      suppressConversationClickUntil = Date.now() + 1200;
+      openCategoryDialog(id);
+      navigator.vibrate?.(12);
+    }, 520);
+  });
+  listPane.addEventListener("pointermove", (event) => {
+    if (!mobileLongPressTimer) return;
+    const distance = Math.hypot(event.clientX - mobileLongPressStart.x, event.clientY - mobileLongPressStart.y);
+    if (distance > 10) window.clearTimeout(mobileLongPressTimer);
+  });
+  listPane.addEventListener("pointerup", () => window.clearTimeout(mobileLongPressTimer));
+  listPane.addEventListener("pointercancel", () => window.clearTimeout(mobileLongPressTimer));
+  listPane.addEventListener("contextmenu", (event) => {
+    if (!isMobileLayout()) return;
+    if ((event.target as HTMLElement).closest(".conv-item")) event.preventDefault();
+  });
+
   listPane.addEventListener("click", (event) => {
+    if (suppressConversationClickUntil && Date.now() < suppressConversationClickUntil) {
+      suppressConversationClickUntil = 0;
+      event.preventDefault();
+      return;
+    }
     const target = event.target as HTMLElement;
     const pill = target.closest<HTMLElement>("[data-pill-platform]");
     if (pill) {
@@ -4111,13 +4250,15 @@ function bindEvents(): void {
       return;
     }
     if (target.id === "batch-category" && target.value === "__new__") {
-      const name = window.prompt("新建分类名称（最多 20 个字）：", "")?.trim() ?? "";
-      if (name) {
-        addCustomCategory(state.library, name.slice(0, 20));
-        target.value = name.slice(0, 20);
-      } else {
-        target.value = "";
-      }
+      void askText({ title: "新建分类", hint: "最多 20 个字。", maxLength: 20 }).then((name) => {
+        const value = name?.trim().slice(0, 20) ?? "";
+        if (value) {
+          addCustomCategory(state.library, value);
+          target.value = value;
+        } else {
+          target.value = "";
+        }
+      });
     }
   });
 
@@ -4128,13 +4269,18 @@ function bindEvents(): void {
     if (!conversation) return;
     let category = target.value.trim() || "未分类";
     if (category === "__new__") {
-      const name = window.prompt("新建分类名称（最多 20 个字）：", "")?.trim() ?? "";
-      if (!name) {
-        renderDetail();
-        return;
-      }
-      category = name.slice(0, 20);
-      addCustomCategory(state.library, category);
+      void askText({ title: "新建分类", hint: "最多 20 个字。", maxLength: 20 }).then((name) => {
+        const value = name?.trim().slice(0, 20);
+        if (!value) {
+          renderDetail();
+          return;
+        }
+        addCustomCategory(state.library, value);
+        setCategoryEverywhere(conversation.sessionId, value);
+        if (state.query.trim()) runSearch();
+        refreshAfterMetaChange();
+      });
+      return;
     }
     setCategoryEverywhere(conversation.sessionId, category);
     if (state.query.trim()) runSearch();
@@ -4280,6 +4426,36 @@ function bindEvents(): void {
     renderVersions();
     toast("已切换该对话的优先来源。");
   });
+
+  textPromptDialog.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-prompt-cancel]")) finishTextPrompt(null);
+  });
+  textPromptDialog.addEventListener("close", () => {
+    const resolve = textPromptResolve;
+    textPromptResolve = null;
+    resolve?.(null);
+  });
+  textPromptInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      finishTextPrompt(textPromptInput.value.trim() || null);
+    }
+  });
+  byId<HTMLButtonElement>("text-prompt-confirm").addEventListener("click", () => {
+    finishTextPrompt(textPromptInput.value.trim() || null);
+  });
+
+  categoryDialog.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-category-close]") || target.closest("[data-category-cancel]")) {
+      categoryDialogSession = "";
+      suppressConversationClickUntil = 0;
+      categoryDialog.close();
+    }
+  });
+  byId<HTMLButtonElement>("category-dialog-save").addEventListener("click", saveCategoryDialog);
+  mobileReaderStar.addEventListener("click", () => toggleStar());
 
   statsDialog.addEventListener("click", (event) => {
     const target = event.target as HTMLElement;

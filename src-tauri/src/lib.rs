@@ -39,8 +39,9 @@ struct ImportPayload {
     token: String,
     #[serde(rename = "fileName")]
     file_name: Option<String>,
-    iv: String,
-    data: String,
+    iv: Option<String>,
+    data: Option<String>,
+    conversations: Option<serde_json::Value>,
 }
 
 fn header(name: &str, value: &str) -> Header {
@@ -110,16 +111,14 @@ fn decode_base64(value: &str) -> Result<Vec<u8>, String> {
 
 fn decrypt_payload(
     state: &CompanionState,
-    body: &ImportPayload,
+    iv: &str,
+    data: &str,
 ) -> Result<serde_json::Value, String> {
-    if body.token != state.token {
-        return Err("会话令牌不匹配，请在扩展里重新发送".into());
-    }
-    let iv = decode_base64(&body.iv)?;
+    let iv = decode_base64(iv)?;
     if iv.len() != 12 {
         return Err("AES-GCM nonce 必须为 12 字节".into());
     }
-    let ciphertext = decode_base64(&body.data)?;
+    let ciphertext = decode_base64(data)?;
     let cipher = Aes256Gcm::new_from_slice(&state.key).map_err(|_| "AES 密钥初始化失败")?;
     let nonce = Nonce::from_slice(&iv);
     let plaintext = cipher
@@ -150,15 +149,35 @@ fn handle_import(mut request: Request, app: &AppHandle, state: &CompanionState) 
             return;
         }
     };
-    let value = match decrypt_payload(state, &payload) {
-        Ok(value) => value,
-        Err(error) => {
+    if payload.token != state.token {
+        json_response(
+            request,
+            400,
+            serde_json::json!({ "ok": false, "error": "会话令牌不匹配，请在扩展里重新发送" }).to_string(),
+        );
+        return;
+    }
+    let value = if let Some(conversations) = payload.conversations {
+        conversations
+    } else {
+        let (Some(iv), Some(data)) = (payload.iv.as_deref(), payload.data.as_deref()) else {
             json_response(
                 request,
                 400,
-                serde_json::json!({ "ok": false, "error": error }).to_string(),
+                serde_json::json!({ "ok": false, "error": "请求缺少 conversations 或 iv/data" }).to_string(),
             );
             return;
+        };
+        match decrypt_payload(state, iv, data) {
+            Ok(value) => value,
+            Err(error) => {
+                json_response(
+                    request,
+                    400,
+                    serde_json::json!({ "ok": false, "error": error }).to_string(),
+                );
+                return;
+            }
         }
     };
     let conversations = value

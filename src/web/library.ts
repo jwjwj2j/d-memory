@@ -7,6 +7,7 @@ import type { DeepSeekConversation } from "../types";
  */
 export interface LibraryMeta {
   category?: string;
+  categories?: string[];
   starred?: boolean;
   tags?: string[];
 }
@@ -71,6 +72,12 @@ function normalizeMeta(value: unknown): LibraryMeta | null {
   const raw = value as Record<string, unknown>;
   const meta: LibraryMeta = {};
   if (typeof raw.category === "string" && raw.category.trim()) meta.category = raw.category.trim();
+  if (Array.isArray(raw.categories)) {
+    const categories = raw.categories
+      .filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+      .map((item) => item.trim());
+    if (categories.length) meta.categories = Array.from(new Set(categories));
+  }
   if (raw.starred === true) meta.starred = true;
   if (Array.isArray(raw.tags)) {
     const tags = raw.tags.filter((tag): tag is string => typeof tag === "string" && Boolean(tag.trim())).map((tag) => tag.trim());
@@ -193,6 +200,8 @@ export function applyLibrary(conversations: DeepSeekConversation[], library: Lib
     const meta = library.meta[conversation.sessionId];
     if (!meta) continue;
     if (meta.category) conversation.category = meta.category;
+    if (meta.categories?.length) conversation.categories = [...meta.categories];
+    else delete conversation.categories;
     if (meta.starred) conversation.starred = true;
     else delete conversation.starred;
     if (meta.tags?.length) conversation.tags = [...meta.tags];
@@ -208,6 +217,11 @@ export function setLibraryMeta(
   const current = library.meta[sessionId] ?? {};
   const next: LibraryMeta = { ...current, ...patch };
   if (next.category === "") delete next.category;
+  if (next.categories) {
+    const categories = Array.from(new Set(next.categories.map((item) => item.trim()).filter(Boolean)));
+    if (categories.length) next.categories = categories;
+    else delete next.categories;
+  }
   if (next.starred === false) delete next.starred;
   if (next.tags) {
     const tags = Array.from(new Set(next.tags.map((tag) => tag.trim()).filter(Boolean)));

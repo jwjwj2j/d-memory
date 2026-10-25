@@ -57,6 +57,8 @@ export interface DeepSeekConversation {
    * 并在导出时优先使用它，从而保留用户手动调整的结果。
    */
   category?: string;
+  /** 多分类：一个对话可以同时属于多个分类；category 保留首个分类以兼容旧逻辑。 */
+  categories?: string[];
   /** 用户整理信息：星标、隐藏、自定义标签。网页端写入，导出时一并保留。 */
   starred?: boolean;
   tags?: string[];

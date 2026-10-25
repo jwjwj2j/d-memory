@@ -85,6 +85,9 @@
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>
           <span>返回</span>
         </button>
+        <button id="mobile-reader-star" type="button" class="mobile-reader-star" aria-label="收藏对话" title="收藏对话">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.4l6.1-.9L12 3Z"/></svg>
+        </button>
         <strong id="mobile-reader-title">阅读</strong>
         <span id="mobile-read-progress" class="mobile-read-progress" aria-label="阅读进度">0%</span>
         <div class="mobile-reader-tools">
@@ -306,6 +309,32 @@
             </header>
             <div id="settings-body" class="settings-body"></div>
           </section>
+        </div>
+      </dialog>
+
+      <dialog id="text-prompt-dialog" class="export-dialog text-prompt-dialog">
+        <div class="dialog-head">
+          <h3 id="text-prompt-title">新建分类</h3>
+          <button type="button" class="icon-button" data-prompt-cancel aria-label="关闭">×</button>
+        </div>
+        <p class="muted" id="text-prompt-hint">分类名称会同时用于导出目录。</p>
+        <input id="text-prompt-input" class="prompt-input" type="text" maxlength="24" autocomplete="off" />
+        <div class="dialog-actions">
+          <button type="button" class="button ghost" data-prompt-cancel>取消</button>
+          <button type="button" class="button primary" id="text-prompt-confirm">确定</button>
+        </div>
+      </dialog>
+
+      <dialog id="category-dialog" class="export-dialog category-dialog">
+        <div class="dialog-head">
+          <h3>设置对话分类</h3>
+          <button type="button" class="icon-button" data-category-close aria-label="关闭">×</button>
+        </div>
+        <p class="muted">可多选。一个对话可以同时出现在多个分类中。</p>
+        <div id="category-dialog-list" class="category-dialog-list"></div>
+        <div class="dialog-actions">
+          <button type="button" class="button ghost" data-category-cancel>取消</button>
+          <button type="button" class="button primary" id="category-dialog-save">保存分类</button>
         </div>
       </dialog>
 

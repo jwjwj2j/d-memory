@@ -96,8 +96,8 @@ setup complete
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/session` | 返回本次启动生成的 AES-256-GCM key 与 token |
-| POST | `/api/import` | 接收扩展加密数据，解密后写 `latest.json` |
+| GET | `/api/session` | 返回本次启动生成的 token（旧客户端兼容 key 字段） |
+| POST | `/api/import` | 接收扩展明文 `conversations`（兼容旧加密 `iv/data`），写 `latest.json` |
 | GET | `/api/latest` | 供网页版“一键同步”读取 |
 
 `/api/import` 成功后通过 Tauri Event `companion-import` 通知前端；网页端在

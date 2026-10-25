@@ -276,7 +276,7 @@ async function readAndSend(): Promise<void> {
       return;
     }
 
-    setStatus(0.55, `成功抓取 ${response.conversations.length} 条对话，正在加密发送…`);
+    setStatus(0.55, `成功抓取 ${response.conversations.length} 条对话，正在发送…`);
     const sent = await sendConversationsToCompanion(response.conversations);
     if (!sent.ok) {
       throw new Error(

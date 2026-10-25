@@ -129,10 +129,14 @@ async function handleImport(request, response) {
     return json(request, response, 403, { ok: false, error: "会话令牌不匹配，请在扩展里重新发送" });
   }
   let payload;
-  try {
-    payload = decrypt(body);
-  } catch {
-    return json(request, response, 400, { ok: false, error: "AES-GCM 解密失败" });
+  if (Array.isArray(body.conversations)) {
+    payload = body.conversations;
+  } else {
+    try {
+      payload = decrypt(body);
+    } catch {
+      return json(request, response, 400, { ok: false, error: "AES-GCM 解密失败" });
+    }
   }
   if (!Array.isArray(payload) && !Array.isArray(payload?.conversations)) {
     return json(request, response, 400, { ok: false, error: "数据格式不正确" });
