@@ -19,7 +19,7 @@
 | **网页版（主推）** | 导入、阅读、全文搜索、分类整理、统计、导出 | 已完成，真实 45.76MB 数据验证 |
 | **桌面中转（Node）** | 扩展 → 本机 → 网页的数据中转 | 已完成 AES-256-GCM 加密与同步 |
 | **浏览器扩展（可选）** | 直接从 `chat.deepseek.com` 的 IndexedDB 读取 | 1.13.0，全量游标 / 分支 / SPA / 自动增量同步 |
-| **Tauri 壳** | Windows 安装包 + Android APK | 1.13.0；Windows NSIS/便携 exe 与 Android debug APK 已生成；Android 真机已安装验证三 Tab/阅读流 |
+| **Tauri 壳** | Windows 安装包 + Android APK | 1.13.0；源码可构建；Windows 发布物需在 MSVC 环境重新打包，Android debug APK 已真机验证三 Tab/阅读流 |
 | **CLI 转换器** | 批量把官方导出转成分好类的 Markdown ZIP | 已完成 |
 
 ## 快速开始（网页版）
