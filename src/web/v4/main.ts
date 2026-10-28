@@ -1,0 +1,1172 @@
+import * as echarts from "echarts";
+import "echarts-wordcloud";
+import { escapeHtml } from "../html";
+import { setupWindowChrome } from "../tauri";
+import { extractKeywords } from "../keywords";
+import { hardenCodeBlocks, renderMarkdown } from "../markdown";
+import { buildHeatmap } from "../stats";
+import { testConnection, completeOnce, streamCompletion, type ChatMessage } from "./api";
+import { listConversations, putConversation, putConversations } from "./db";
+import { importHistoryFile } from "./import";
+import {
+  DEFAULT_SETTINGS,
+  type AppSettings,
+  type TabState,
+  type UniversalConversation,
+  type UniversalMessage,
+} from "./types";
+
+const SETTINGS_KEY = "ai-memory-v4-settings";
+const DASHBOARD_TAB = "dashboard";
+const MAX_WORDS = 60;
+
+const app = document.getElementById("app") as HTMLElement;
+const historyEl = document.getElementById("history") as HTMLElement;
+const tabsEl = document.getElementById("tabs") as HTMLElement;
+const panelsEl = document.getElementById("panels") as HTMLElement;
+const searchEl = document.getElementById("global-search") as HTMLInputElement;
+const modelBadge = document.getElementById("model-badge") as HTMLElement;
+const settingsModal = document.getElementById("settings-modal") as HTMLElement;
+const fileInput = document.getElementById("file-input") as HTMLInputElement;
+const settingsBase = document.getElementById("settings-base") as HTMLInputElement;
+const settingsKey = document.getElementById("settings-key") as HTMLInputElement;
+const settingsModel = document.getElementById("settings-model") as HTMLInputElement;
+const settingsStatus = document.getElementById("settings-status") as HTMLElement;
+const settingsStorage = document.getElementById("settings-storage") as HTMLElement;
+const toastEl = document.getElementById("toast") as HTMLElement;
+
+let conversations: UniversalConversation[] = [];
+let settings = loadSettings();
+let tabs: TabState[] = [
+  { id: DASHBOARD_TAB, kind: "dashboard", title: "全局洞察" },
+];
+let activeTabId = DASHBOARD_TAB;
+let activeAbort: AbortController | null = null;
+let streamingTabId: string | null = null;
+let dragTabId: string | null = null;
+let toastTimer = 0;
+
+interface PanelState {
+  element: HTMLElement;
+  charts?: {
+    heat: echarts.ECharts;
+    word: echarts.ECharts;
+  };
+}
+const panelState = new Map<string, PanelState>();
+const summaryMode = new Set<string>();
+const draftAssistant = new Map<string, { element: HTMLElement; text: string }>();
+const keywordCache = new Map<string, Array<{ word: string; score: number }>>();
+
+function $(id: string): HTMLElement {
+  const element = document.getElementById(id);
+  if (!element) throw new Error(`缺少元素 #${id}`);
+  return element;
+}
+
+function loadSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    return { ...DEFAULT_SETTINGS, ...parsed };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings(): void {
+  const configured = Boolean(settings.apiKey.trim());
+  settings = {
+    ...settings,
+    baseUrl: settings.baseUrl.trim() || DEFAULT_SETTINGS.baseUrl,
+    model: settings.model.trim() || DEFAULT_SETTINGS.model,
+    configured,
+  };
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  updateModelBadge();
+}
+
+function updateModelBadge(): void {
+  const configured = Boolean(settings.apiKey.trim());
+  modelBadge.textContent = configured ? settings.model || "deepseek-chat" : "未配置 API";
+  modelBadge.classList.toggle("is-config-needed", !configured);
+}
+
+function showToast(message: string): void {
+  window.clearTimeout(toastTimer);
+  toastEl.textContent = message;
+  toastEl.classList.add("is-visible");
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("is-visible"), 2600);
+}
+
+function uid(prefix: string): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID().slice(0, 10)
+      : Math.random().toString(36).slice(2, 12);
+  return `${prefix}:${Date.now().toString(36)}:${random}`;
+}
+
+function formatDate(timestamp: number): string {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return "未知时间";
+  return new Intl.DateTimeFormat("zh-CN", {
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(timestamp));
+}
+
+function dateKey(timestamp: number): string {
+  const date = new Date(timestamp);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function monthKey(timestamp: number): string {
+  const date = new Date(timestamp);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+}
+
+function monthLabel(key: string): string {
+  const [year, month] = key.split("-");
+  return `${year} 年 ${Number(month)} 月`;
+}
+
+function totalChars(conversation: UniversalConversation): number {
+  return conversation.messages.reduce((sum, message) => sum + message.content.length, 0);
+}
+
+function conversationTitle(conversation: UniversalConversation): string {
+  return conversation.title.trim() || "未命名对话";
+}
+
+function sortedConversations(): UniversalConversation[] {
+  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+function getActiveTab(): TabState {
+  return tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+}
+
+function getConversation(tab: TabState): UniversalConversation | undefined {
+  return tab.conversationId
+    ? conversations.find((conversation) => conversation.id === tab.conversationId)
+    : undefined;
+}
+
+/* ------------------------------------------------------------------ */
+/* 历史目录 / 侧边栏                                                    */
+/* ------------------------------------------------------------------ */
+
+function matchConversation(conversation: UniversalConversation, query: string): boolean {
+  if (!query) return true;
+  const haystack = `${conversation.title}\n${conversation.messages
+    .map((message) => message.content)
+    .join("\n")}`.toLowerCase();
+  return haystack.includes(query);
+}
+
+function renderSidebar(): void {
+  const query = searchEl.value.trim().toLowerCase();
+  const filtered = sortedConversations().filter((conversation) => matchConversation(conversation, query));
+  if (filtered.length === 0) {
+    historyEl.innerHTML = `<div class="history-empty">
+      <span class="history-empty-icon">⌁</span>
+      <p>${query ? "没有匹配的记忆" : "还没有对话"}</p>
+      <span>${query ? "试试更短的关键词" : "新建对话，或导入历史 JSON"}</span>
+    </div>`;
+    return;
+  }
+
+  const groups = new Map<string, UniversalConversation[]>();
+  for (const conversation of filtered) {
+    const key = monthKey(conversation.updatedAt || conversation.createdAt);
+    const bucket = groups.get(key) ?? [];
+    bucket.push(conversation);
+    groups.set(key, bucket);
+  }
+
+  historyEl.innerHTML = [...groups.entries()]
+    .sort(([a], [b]) => b.localeCompare(a))
+    .map(([key, items], index) => {
+      const open = index === 0 || Boolean(query);
+      return `<details class="month-group" ${open ? "open" : ""}>
+        <summary>
+          <span class="month-chevron">›</span>
+          <span>${escapeHtml(monthLabel(key))}</span>
+          <span class="month-count">${items.length}</span>
+        </summary>
+        <div class="month-items">
+          ${items
+            .map(
+              (conversation) => `<button class="history-item ${
+                getActiveTab().conversationId === conversation.id ? "is-current" : ""
+              }" type="button" data-conversation-id="${escapeHtml(conversation.id)}">
+                <span class="history-item-title">${escapeHtml(conversationTitle(conversation))}</span>
+                <span class="history-item-meta">
+                  <span>${conversation.messages.length} 条</span>
+                  <span>${formatDate(conversation.updatedAt)}</span>
+                </span>
+                <span class="history-item-source">${conversation.source === "api" ? "API" : "IMPORT"}</span>
+              </button>`,
+            )
+            .join("")}
+        </div>
+      </details>`;
+    })
+    .join("");
+}
+
+/* ------------------------------------------------------------------ */
+/* 标签页                                                              */
+/* ------------------------------------------------------------------ */
+
+function tabTitle(tab: TabState): string {
+  if (tab.kind === "dashboard") return "全局洞察";
+  const conversation = getConversation(tab);
+  return conversation ? conversationTitle(conversation) : tab.title || "新对话";
+}
+
+function renderTabs(): void {
+  tabsEl.innerHTML = tabs
+    .map(
+      (tab) => `<div
+        class="tab ${tab.id === activeTabId ? "is-active" : ""} ${tab.kind === "dashboard" ? "is-dashboard" : ""}"
+        data-tab-id="${escapeHtml(tab.id)}"
+        role="tab"
+        aria-selected="${tab.id === activeTabId}"
+        draggable="true"
+        title="${escapeHtml(tabTitle(tab))}"
+      >
+        <span class="tab-dot"></span>
+        <span class="tab-label">${escapeHtml(tabTitle(tab))}</span>
+        ${
+          tab.kind === "dashboard"
+            ? `<span class="tab-lock">◫</span>`
+            : `<button class="tab-close" type="button" data-close-tab="${escapeHtml(tab.id)}" aria-label="关闭标签">×</button>`
+        }
+      </div>`,
+    )
+    .join("");
+}
+
+function setActiveTab(id: string): void {
+  if (!tabs.some((tab) => tab.id === id)) return;
+  const previous = getActiveTab();
+  if (previous.id !== id) {
+    const previousPanel = panelState.get(previous.id)?.element;
+    const previousScroller = previousPanel?.querySelector<HTMLElement>(".conv-scroll");
+    if (previousScroller) previous.scrollTop = previousScroller.scrollTop;
+  }
+  activeTabId = id;
+  renderTabs();
+  renderSidebar();
+  for (const [panelId, state] of panelState) {
+    state.element.classList.toggle("is-active", panelId === id);
+    state.element.hidden = panelId !== id;
+  }
+  const tab = getActiveTab();
+  if (tab.kind === "dashboard") ensureDashboardPanel();
+  else ensureConversationPanel(tab);
+  const panel = panelState.get(id)?.element;
+  if (panel) {
+    const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
+    if (scroller && tab.scrollTop) scroller.scrollTop = tab.scrollTop;
+    if (tab.kind === "dashboard") {
+      window.requestAnimationFrame(() => {
+        const charts = panelState.get(DASHBOARD_TAB)?.charts;
+        charts?.heat.resize();
+        charts?.word.resize();
+      });
+    }
+  }
+  updateFooterState();
+}
+
+function updateFooterState(): void {
+  const active = getActiveTab();
+  document.getElementById("open-dashboard")?.classList.toggle("is-active", active.kind === "dashboard");
+}
+
+function openConversation(conversationId: string): void {
+  const conversation = conversations.find((item) => item.id === conversationId);
+  if (!conversation) return;
+  let tab = tabs.find((item) => item.conversationId === conversationId);
+  if (!tab) {
+    tab = {
+      id: `tab:${conversationId}`,
+      kind: "conversation",
+      title: conversationTitle(conversation),
+      conversationId,
+    };
+    tabs.push(tab);
+  }
+  setActiveTab(tab.id);
+}
+
+function createDraftTab(): void {
+  const existing = tabs.find((tab) => tab.kind === "conversation" && tab.draft);
+  if (existing) {
+    setActiveTab(existing.id);
+    const input = panelState.get(existing.id)?.element.querySelector<HTMLTextAreaElement>(".composer-input");
+    input?.focus();
+    return;
+  }
+  const tab: TabState = {
+    id: uid("draft"),
+    kind: "conversation",
+    title: "新对话",
+    draft: true,
+    inputDraft: "",
+  };
+  tabs.push(tab);
+  setActiveTab(tab.id);
+  window.requestAnimationFrame(() => {
+    panelState.get(tab.id)?.element.querySelector<HTMLTextAreaElement>(".composer-input")?.focus();
+  });
+}
+
+function closeTab(tabId: string): void {
+  const index = tabs.findIndex((tab) => tab.id === tabId);
+  if (index < 0) return;
+  const removed = tabs[index];
+  if (removed.kind === "dashboard") return;
+  if (streamingTabId === tabId && activeAbort) activeAbort.abort();
+  tabs.splice(index, 1);
+  panelState.get(tabId)?.element.remove();
+  panelState.delete(tabId);
+  summaryMode.delete(tabId);
+  draftAssistant.delete(tabId);
+  if (activeTabId === tabId) {
+    const next = tabs[Math.max(0, index - 1)] ?? tabs[0];
+    setActiveTab(next.id);
+  } else {
+    renderTabs();
+  }
+}
+
+function ensureTabForConversation(conversation: UniversalConversation): TabState {
+  let tab = tabs.find((item) => item.conversationId === conversation.id);
+  if (!tab) {
+    tab = {
+      id: `tab:${conversation.id}`,
+      kind: "conversation",
+      title: conversationTitle(conversation),
+      conversationId: conversation.id,
+    };
+    tabs.push(tab);
+  }
+  return tab;
+}
+
+/* ------------------------------------------------------------------ */
+/* 洞察面板                                                            */
+/* ------------------------------------------------------------------ */
+
+interface DashboardStats {
+  conversations: number;
+  messages: number;
+  characters: number;
+  activeDays: number;
+}
+
+function buildDashboardStats(): DashboardStats {
+  const days = new Set<string>();
+  let messages = 0;
+  let characters = 0;
+  for (const conversation of conversations) {
+    for (const message of conversation.messages) {
+      messages += 1;
+      characters += message.content.length;
+      days.add(dateKey(message.createdAt || conversation.updatedAt));
+    }
+  }
+  return {
+    conversations: conversations.length,
+    messages,
+    characters,
+    activeDays: days.size,
+  };
+}
+
+function formatNumber(value: number): string {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
+function buildHeatmapOption(): echarts.EChartsOption {
+  const dayCounts = new Map<string, number>();
+  for (const conversation of conversations) {
+    for (const message of conversation.messages) {
+      const key = dateKey(message.createdAt || conversation.updatedAt);
+      dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+    }
+  }
+  const days = buildHeatmap(dayCounts, new Date(), 365);
+  const data = days.map((day) => [day.key, day.count]);
+  const start = days[0]?.key ?? dateKey(Date.now());
+  const end = days[days.length - 1]?.key ?? start;
+  return {
+    backgroundColor: "transparent",
+    tooltip: {
+      backgroundColor: "#161b22",
+      borderColor: "#30363d",
+      textStyle: { color: "#c9d1d9", fontSize: 12 },
+      formatter: (params: unknown) => {
+        const value = params as { value?: [string, number] };
+        return `${value.value?.[0] ?? ""} · ${value.value?.[1] ?? 0} 条消息`;
+      },
+    },
+    visualMap: {
+      show: false,
+      min: 0,
+      max: Math.max(4, ...dayCounts.values()),
+      inRange: { color: ["#161b22", "#1f3a5f", "#2f81f7"] },
+    },
+    calendar: {
+      range: [start, end],
+      left: 42,
+      right: 14,
+      top: 28,
+      bottom: 8,
+      cellSize: ["auto", 12],
+      splitLine: { show: false },
+      itemStyle: { color: "#0d1117", borderColor: "#21262d", borderWidth: 1 },
+      dayLabel: { color: "#6e7681", fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
+      monthLabel: { color: "#6e7681", fontSize: 10 },
+      yearLabel: { show: false },
+    },
+    series: [
+      {
+        type: "heatmap",
+        coordinateSystem: "calendar",
+        data,
+        itemStyle: { borderRadius: 2 },
+        emphasis: { itemStyle: { borderColor: "#f0f6fc", borderWidth: 1 } },
+      },
+    ],
+  };
+}
+
+function buildWordCloudOption(): echarts.EChartsOption {
+  const cacheKey = conversations
+    .map((conversation) => `${conversation.id}:${conversation.updatedAt}`)
+    .join("|");
+  let words = keywordCache.get(cacheKey);
+  if (!words) {
+    words = extractKeywords(
+      conversations.map((conversation) => ({
+        title: conversation.title,
+        platform: conversation.platform,
+        messages: conversation.messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          thinking: message.thinking,
+        })),
+      })),
+      { maxKeywords: MAX_WORDS, includeAssistant: false },
+    ).map((item) => ({ word: item.word, score: item.score }));
+    keywordCache.set(cacheKey, words);
+  }
+  if (words.length === 0) {
+    return {
+      graphic: [
+        {
+          type: "text",
+          left: "center",
+          top: "middle",
+          style: { text: "还没有可分析的关键词", fill: "#57606a", fontSize: 12 },
+        },
+      ],
+      series: [],
+    };
+  }
+  return {
+    backgroundColor: "transparent",
+    tooltip: {
+      backgroundColor: "#161b22",
+      borderColor: "#30363d",
+      textStyle: { color: "#c9d1d9", fontSize: 12 },
+      formatter: (params: unknown) => {
+        const value = params as { name?: string; value?: number };
+        return `${value.name ?? ""} · ${(value.value ?? 0).toFixed(1)}`;
+      },
+    },
+    series: [
+      {
+        type: "wordCloud",
+        shape: "circle",
+        left: "center",
+        top: "center",
+        width: "94%",
+        height: "94%",
+        sizeRange: [12, 46],
+        rotationRange: [0, 0],
+        gridSize: 8,
+        drawOutOfBound: false,
+        textStyle: {
+          fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace",
+          color: () =>
+            ["#58a6ff", "#79c0ff", "#a5d6ff", "#3fb950", "#d2a8ff", "#ffa657", "#f0883e"][
+              Math.floor(Math.random() * 7)
+            ],
+        },
+        data: words.map((word) => ({ name: word.word, value: word.score })),
+      },
+    ],
+  };
+}
+
+function ensureDashboardPanel(): HTMLElement {
+  const existing = panelState.get(DASHBOARD_TAB);
+  if (existing) return existing.element;
+  const section = document.createElement("section");
+  section.className = "tab-panel dashboard-panel";
+  section.dataset.tabId = DASHBOARD_TAB;
+  section.innerHTML = `
+    <div class="dashboard-scroll">
+      <header class="dashboard-head">
+        <div>
+          <p class="eyebrow">INSIGHT / LOCAL MEMORY</p>
+          <h1>你的记忆地图</h1>
+          <p class="dashboard-subtitle">API 对话与导入历史在同一张本地地图上持续生长。</p>
+        </div>
+        <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
+      </header>
+      <div class="stats-grid">
+        <article class="stat-card"><span class="stat-label">对话</span><strong data-stat="conversations">0</strong><span class="stat-foot">全部记忆</span></article>
+        <article class="stat-card"><span class="stat-label">消息</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
+        <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">本地索引</span></article>
+        <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有对话记录</span></article>
+      </div>
+      <section class="chart-card">
+        <header class="chart-head"><div><h2>活跃度热力图</h2><p>每一天留下的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
+        <div class="heatmap-chart" data-chart="heatmap"></div>
+      </section>
+      <section class="chart-card">
+        <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
+        <div class="wordcloud-chart" data-chart="wordcloud"></div>
+      </section>
+    </div>`;
+  panelsEl.append(section);
+  const heatEl = section.querySelector<HTMLElement>('[data-chart="heatmap"]');
+  const wordEl = section.querySelector<HTMLElement>('[data-chart="wordcloud"]');
+  if (!heatEl || !wordEl) throw new Error("洞察图表容器缺失");
+  const heat = echarts.init(heatEl, undefined, { renderer: "canvas" });
+  const word = echarts.init(wordEl, undefined, { renderer: "canvas" });
+  panelState.set(DASHBOARD_TAB, { element: section, charts: { heat, word } });
+  refreshDashboard();
+  return section;
+}
+
+function refreshDashboard(): void {
+  const state = panelState.get(DASHBOARD_TAB);
+  if (!state?.charts) return;
+  const stats = buildDashboardStats();
+  state.element.querySelectorAll<HTMLElement>("[data-stat]").forEach((element) => {
+    const key = element.dataset.stat as keyof DashboardStats;
+    const value = stats[key] ?? 0;
+    element.textContent = key === "characters" ? formatNumber(value) : String(value);
+  });
+  state.charts.heat.setOption(buildHeatmapOption(), true);
+  state.charts.word.setOption(buildWordCloudOption(), true);
+}
+
+/* ------------------------------------------------------------------ */
+/* 对话面板                                                            */
+/* ------------------------------------------------------------------ */
+
+function messageHtml(message: UniversalMessage, index: number): string {
+  const isUser = message.role === "user";
+  const isSystem = message.role === "system";
+  return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}">
+    <header class="message-meta">
+      <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
+      <time>${formatDate(message.createdAt)}</time>
+    </header>
+    <div class="message-content">${renderMarkdown(message.content)}</div>
+  </article>`;
+}
+
+function ensureConversationPanel(tab: TabState): HTMLElement {
+  const existing = panelState.get(tab.id);
+  if (existing) {
+    refreshConversationPanel(tab);
+    return existing.element;
+  }
+  const section = document.createElement("section");
+  section.className = "tab-panel conversation-panel";
+  section.dataset.tabId = tab.id;
+  section.innerHTML = `
+    <header class="conversation-head">
+      <div class="conversation-title-wrap">
+        <p class="eyebrow">LOCAL CONTEXT / CONVERSATION</p>
+        <h1 data-conv-title>新对话</h1>
+        <p class="conversation-meta" data-conv-meta>尚未开始</p>
+      </div>
+      <span class="context-badge" data-context-badge>CONTEXT · 10 MSG</span>
+    </header>
+    <div class="conv-scroll">
+      <div class="messages" data-messages></div>
+    </div>
+    <div class="composer-wrap">
+      <div class="context-hint" data-context-hint hidden>
+        <span>内容较长，是否先提炼摘要以节省 API 费？</span>
+        <button type="button" class="text-button" data-action="summary">提炼摘要</button>
+      </div>
+      <div class="composer">
+        <div class="composer-top">
+          <textarea class="composer-input" data-composer rows="2" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
+          <div class="composer-send-wrap">
+            <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tab.id)}">
+              <span class="send-label">发送</span><span class="send-key">↵</span>
+            </button>
+            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tab.id)}" hidden>停止</button>
+          </div>
+        </div>
+        <div class="composer-bottom">
+          <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
+          <span class="composer-model">${escapeHtml(settings.model || "deepseek-chat")}</span>
+        </div>
+      </div>
+    </div>`;
+  panelsEl.append(section);
+  panelState.set(tab.id, { element: section });
+  refreshConversationPanel(tab);
+  return section;
+}
+
+function refreshConversationPanel(tab: TabState): void {
+  const state = panelState.get(tab.id);
+  if (!state) return;
+  const conversation = getConversation(tab);
+  const titleEl = state.element.querySelector<HTMLElement>("[data-conv-title]");
+  const metaEl = state.element.querySelector<HTMLElement>("[data-conv-meta]");
+  const messagesEl = state.element.querySelector<HTMLElement>("[data-messages]");
+  const hintEl = state.element.querySelector<HTMLElement>("[data-context-hint]");
+  const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
+  const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+  if (!titleEl || !metaEl || !messagesEl || !hintEl || !badgeEl || !input) return;
+
+  titleEl.textContent = conversation ? conversationTitle(conversation) : "新对话";
+  metaEl.textContent = conversation
+    ? `${conversation.messages.length} 条消息 · ${conversation.source === "api" ? "API 生成" : "导入历史"} · 更新于 ${formatDate(conversation.updatedAt)}`
+    : "从一个问题开始，回答会自动沉淀为本地记忆。";
+  badgeEl.textContent = summaryMode.has(tab.id) ? "SUMMARY MODE" : "CONTEXT · 10 MSG";
+  badgeEl.classList.toggle("is-summary", summaryMode.has(tab.id));
+
+  if (conversation && conversation.messages.length > 0) {
+    if (streamingTabId !== tab.id) {
+      messagesEl.innerHTML = conversation.messages.map(messageHtml).join("");
+      hardenCodeBlocks(messagesEl);
+    }
+  } else if (!draftAssistant.has(tab.id)) {
+    messagesEl.innerHTML = `<div class="conversation-empty">
+      <span class="empty-orbit">◎</span>
+      <h2>把一个问题留给记忆</h2>
+      <p>回答会与当前对话的历史上下文一起发给模型；结束后自动写入本地记忆库。</p>
+      <div class="prompt-suggestions">
+        <button type="button" data-suggestion="帮我总结这份资料里最值得记住的三件事">总结资料</button>
+        <button type="button" data-suggestion="基于我们之前的讨论，继续深入分析">继续分析</button>
+        <button type="button" data-suggestion="把这个问题拆成可执行的下一步">拆解任务</button>
+      </div>
+    </div>`;
+  }
+
+  const chars = conversation ? totalChars(conversation) : 0;
+  hintEl.hidden = chars <= 8000 || summaryMode.has(tab.id);
+  const status = state.element.querySelector<HTMLElement>("[data-stream-status]");
+  if (status && streamingTabId !== tab.id) {
+    status.textContent = chars > 8000 ? "上下文较长 · 已启用滑动窗口 · 可选摘要" : "Enter 发送 · Shift+Enter 换行";
+  }
+  if (tab.inputDraft && input.value !== tab.inputDraft && streamingTabId !== tab.id) {
+    input.value = tab.inputDraft;
+  }
+  input.disabled = streamingTabId === tab.id;
+}
+
+function updateStreamingUi(tabId: string, streaming: boolean, status = ""): void {
+  const state = panelState.get(tabId);
+  if (!state) return;
+  const send = state.element.querySelector<HTMLButtonElement>('[data-action="send"]');
+  const stop = state.element.querySelector<HTMLButtonElement>('[data-action="stop"]');
+  const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+  const statusEl = state.element.querySelector<HTMLElement>("[data-stream-status]");
+  if (send) send.hidden = streaming;
+  if (stop) stop.hidden = !streaming;
+  if (input) input.disabled = streaming;
+  if (statusEl) statusEl.textContent = status || (streaming ? "正在生成…" : "Enter 发送 · Shift+Enter 换行");
+}
+
+function scrollToBottom(tabId: string): void {
+  const scroller = panelState.get(tabId)?.element.querySelector<HTMLElement>(".conv-scroll");
+  if (scroller) scroller.scrollTop = scroller.scrollHeight;
+}
+
+/* ------------------------------------------------------------------ */
+/* 发送 / 上下文继承                                                   */
+/* ------------------------------------------------------------------ */
+
+function toApiMessages(conversation: UniversalConversation): ChatMessage[] {
+  return conversation.messages
+    .filter((message) => message.role !== "system")
+    .slice(-10)
+    .map((message) => ({
+      role: message.role === "assistant" ? "assistant" : "user",
+      content: message.content,
+    }));
+}
+
+async function summarizeHistory(conversation: UniversalConversation): Promise<string> {
+  const text = conversation.messages
+    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
+    .join("\n\n")
+    .slice(-30_000);
+  return completeOnce(settings, [
+    {
+      role: "system",
+      content:
+        "你是对话记忆压缩器。请把下面的历史对话压缩成一段高信息密度摘要，保留用户目标、关键事实、已做决定、未完成事项和重要实体。不要编造。只输出摘要正文。",
+    },
+    { role: "user", content: text },
+  ]);
+}
+
+async function sendMessage(tabId: string): Promise<void> {
+  const tab = tabs.find((item) => item.id === tabId);
+  if (!tab || streamingTabId) return;
+  if (!settings.apiKey.trim()) {
+    showToast("请先在设置中配置 API Key");
+    openSettings();
+    return;
+  }
+  const state = panelState.get(tabId);
+  const input = state?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+  const text = (input?.value ?? tab.inputDraft ?? "").trim();
+  if (!text) return;
+
+  let conversation = getConversation(tab);
+  const isNew = !conversation;
+  if (!conversation) {
+    const now = Date.now();
+    conversation = {
+      id: uid("api"),
+      title: text.slice(0, 34) || "新对话",
+      platform: "deepseek",
+      source: "api",
+      model: settings.model,
+      messages: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    conversations.push(conversation);
+    tab.conversationId = conversation.id;
+    tab.draft = false;
+    tab.title = conversationTitle(conversation);
+  }
+
+  const prior = [...conversation.messages];
+  const chars = prior.reduce((sum, message) => sum + message.content.length, 0);
+  const useSummary = chars > 8000 && summaryMode.has(tabId);
+  const now = Date.now();
+  const userMessage: UniversalMessage = {
+    id: uid("msg"),
+    role: "user",
+    content: text,
+    createdAt: now,
+    source: "api",
+    model: settings.model,
+  };
+  conversation.messages.push(userMessage);
+  conversation.updatedAt = now;
+  if (isNew) conversation.title = text.slice(0, 34) || "新对话";
+
+  if (input) input.value = "";
+  tab.inputDraft = "";
+  const tabState = panelState.get(tabId);
+  if (tabState) {
+    const messagesEl = tabState.element.querySelector<HTMLElement>("[data-messages]");
+    if (messagesEl) {
+      const empty = messagesEl.querySelector(".conversation-empty");
+      if (empty) messagesEl.innerHTML = "";
+      messagesEl.insertAdjacentHTML("beforeend", messageHtml(userMessage, conversation.messages.length - 1));
+      hardenCodeBlocks(messagesEl);
+    }
+  }
+  renderTabs();
+  refreshConversationPanel(tab);
+  scrollToBottom(tabId);
+
+  let contextMessages: ChatMessage[] = toApiMessages(conversation).slice(0, -1);
+  let assistantMessage: UniversalMessage | null = null;
+  try {
+    if (useSummary) {
+      updateStreamingUi(tabId, true, "正在提炼历史摘要…");
+      const summary = await summarizeHistory({
+        ...conversation,
+        messages: prior,
+      });
+      contextMessages = [
+        {
+          role: "system",
+          content: `以下是当前长对话的历史摘要，请基于它保持连续性，不要向用户复述摘要：\n\n${summary}`,
+        },
+        { role: "user", content: text },
+      ];
+    } else {
+      contextMessages = [...contextMessages, { role: "user", content: text }];
+    }
+
+    assistantMessage = {
+      id: uid("msg"),
+      role: "assistant",
+      content: "",
+      createdAt: Date.now(),
+      source: "api",
+      model: settings.model,
+    };
+    conversation.messages.push(assistantMessage);
+    const assistantIndex = conversation.messages.length - 1;
+    const messagesEl = tabState?.element.querySelector<HTMLElement>("[data-messages]");
+    if (messagesEl) {
+      messagesEl.insertAdjacentHTML(
+        "beforeend",
+        `<article class="message is-assistant is-streaming" data-message-index="${assistantIndex}">
+          <header class="message-meta"><span class="message-role">MEMORY AI</span><time>正在生成</time></header>
+          <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
+        </article>`,
+      );
+      scrollToBottom(tabId);
+    }
+
+    streamingTabId = tabId;
+    activeAbort = new AbortController();
+    updateStreamingUi(tabId, true, "正在生成…");
+    renderTabs();
+
+    let frame = 0;
+    let latest = "";
+    const answer = await streamCompletion(
+      settings,
+      contextMessages,
+      {
+        onDelta: (textNow) => {
+          latest = textNow;
+          if (frame) return;
+          frame = window.requestAnimationFrame(() => {
+            frame = 0;
+            const target = messagesEl?.querySelector<HTMLElement>(
+              `.message[data-message-index="${assistantIndex}"] .message-content`,
+            );
+            if (target) {
+              target.innerHTML = renderMarkdown(latest);
+              hardenCodeBlocks(target);
+            }
+            scrollToBottom(tabId);
+          });
+        },
+      },
+      activeAbort.signal,
+    );
+    if (frame) window.cancelAnimationFrame(frame);
+    assistantMessage.content = answer || latest || "（模型没有返回内容）";
+    assistantMessage.createdAt = Date.now();
+    conversation.updatedAt = Date.now();
+    await putConversation(conversation);
+    streamingTabId = null;
+    activeAbort = null;
+    summaryMode.delete(tabId);
+    await reloadConversations(false);
+    refreshConversationPanel(tab);
+    refreshDashboard();
+    updateStreamingUi(tabId, false);
+    renderSidebar();
+    renderTabs();
+    scrollToBottom(tabId);
+  } catch (error) {
+    streamingTabId = null;
+    activeAbort = null;
+    const message = error instanceof Error ? error.message : String(error);
+    if (assistantMessage && !assistantMessage.content.trim()) {
+      conversation.messages = conversation.messages.filter((item) => item.id !== assistantMessage?.id);
+    }
+    conversation.updatedAt = Date.now();
+    await putConversation(conversation).catch(() => undefined);
+    await reloadConversations(false);
+    refreshConversationPanel(tab);
+    updateStreamingUi(tabId, false, `生成失败：${message}`);
+    showToast(`生成失败：${message}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 设置 / 导入                                                         */
+/* ------------------------------------------------------------------ */
+
+function openSettings(): void {
+  settingsBase.value = settings.baseUrl;
+  settingsKey.value = settings.apiKey;
+  settingsModel.value = settings.model;
+  settingsStatus.textContent = "";
+  settingsStatus.className = "settings-status";
+  settingsStorage.textContent = `${conversations.length} 条对话 · IndexedDB · 本机`;
+  settingsModal.classList.remove("hidden");
+  window.setTimeout(() => settingsBase.focus(), 30);
+}
+
+function closeSettings(): void {
+  settingsModal.classList.add("hidden");
+}
+
+function saveSettingsFromForm(): void {
+  settings = {
+    ...settings,
+    baseUrl: settingsBase.value.trim() || DEFAULT_SETTINGS.baseUrl,
+    apiKey: settingsKey.value.trim(),
+    model: settingsModel.value.trim() || DEFAULT_SETTINGS.model,
+  };
+  saveSettings();
+  closeSettings();
+  showToast("设置已保存");
+  refreshAllConversationPanels();
+}
+
+function refreshAllConversationPanels(): void {
+  for (const tab of tabs) {
+    if (tab.kind === "conversation") refreshConversationPanel(tab);
+  }
+}
+
+async function testApi(): Promise<void> {
+  const previous = settings;
+  settings = {
+    ...settings,
+    baseUrl: settingsBase.value.trim() || DEFAULT_SETTINGS.baseUrl,
+    apiKey: settingsKey.value.trim(),
+    model: settingsModel.value.trim() || DEFAULT_SETTINGS.model,
+  };
+  settingsStatus.textContent = "连接中…";
+  settingsStatus.className = "settings-status";
+  try {
+    await testConnection(settings);
+    settingsStatus.textContent = "连接成功 · API 可用";
+    settingsStatus.classList.add("is-ok");
+  } catch (error) {
+    settingsStatus.textContent = error instanceof Error ? error.message : String(error);
+    settingsStatus.classList.add("is-error");
+  } finally {
+    settings = previous;
+  }
+}
+
+async function importFile(file: File): Promise<void> {
+  showToast(`正在解析 ${file.name}…`);
+  try {
+    const result = await importHistoryFile(file, (text) => showToast(text));
+    if (result.conversations.length === 0) {
+      showToast("文件里没有识别出对话");
+      return;
+    }
+    await putConversations(result.conversations);
+    await reloadConversations();
+    showToast(`已导入 ${result.conversations.length} 条对话${result.skipped ? `，跳过 ${result.skipped} 条` : ""}`);
+    closeSettings();
+  } catch (error) {
+    showToast(`导入失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 数据同步                                                            */
+/* ------------------------------------------------------------------ */
+
+async function reloadConversations(render = true): Promise<void> {
+  conversations = await listConversations();
+  keywordCache.clear();
+  if (render) {
+    renderSidebar();
+    refreshDashboard();
+  }
+}
+
+function updateTabTitles(): void {
+  for (const tab of tabs) {
+    if (tab.kind === "conversation" && tab.conversationId) {
+      const conversation = getConversation(tab);
+      if (conversation) tab.title = conversationTitle(conversation);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 事件                                                                */
+/* ------------------------------------------------------------------ */
+
+function bindEvents(): void {
+  document.getElementById("new-chat")?.addEventListener("click", createDraftTab);
+  document.getElementById("open-dashboard")?.addEventListener("click", () => setActiveTab(DASHBOARD_TAB));
+  document.getElementById("open-settings")?.addEventListener("click", openSettings);
+  document.getElementById("tab-settings")?.addEventListener("click", openSettings);
+  document.getElementById("settings-close")?.addEventListener("click", closeSettings);
+  document.getElementById("settings-save")?.addEventListener("click", saveSettingsFromForm);
+  document.getElementById("settings-test")?.addEventListener("click", () => void testApi());
+  document.getElementById("settings-info")?.addEventListener("click", () =>
+    showToast("数据只保存在本机 IndexedDB；API Key 仅保存在本机，不经过任何中转服务。"),
+  );
+  document.getElementById("import-button")?.addEventListener("click", () => fileInput.click());
+  document.getElementById("settings-import")?.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    if (file) void importFile(file);
+  });
+  settingsModal.addEventListener("click", (event) => {
+    if (event.target === settingsModal) closeSettings();
+  });
+
+  searchEl.addEventListener("input", renderSidebar);
+  document.addEventListener("keydown", (event) => {
+    const modifier = event.ctrlKey || event.metaKey;
+    if (modifier && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      searchEl.focus();
+      searchEl.select();
+    } else if (modifier && event.key.toLowerCase() === "n") {
+      event.preventDefault();
+      createDraftTab();
+    } else if (event.key === "Escape") {
+      if (!settingsModal.classList.contains("hidden")) closeSettings();
+      else if (document.activeElement === searchEl) {
+        searchEl.value = "";
+        renderSidebar();
+        searchEl.blur();
+      }
+    }
+  });
+
+  historyEl.addEventListener("click", (event) => {
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-conversation-id]");
+    if (target?.dataset.conversationId) openConversation(target.dataset.conversationId);
+  });
+
+  tabsEl.addEventListener("click", (event) => {
+    const close = (event.target as HTMLElement).closest<HTMLElement>("[data-close-tab]");
+    if (close?.dataset.closeTab) {
+      event.stopPropagation();
+      closeTab(close.dataset.closeTab);
+      return;
+    }
+    const tab = (event.target as HTMLElement).closest<HTMLElement>("[data-tab-id]");
+    if (tab?.dataset.tabId) setActiveTab(tab.dataset.tabId);
+  });
+  tabsEl.addEventListener("dragstart", (event) => {
+    const tab = (event.target as HTMLElement).closest<HTMLElement>("[data-tab-id]");
+    dragTabId = tab?.dataset.tabId ?? null;
+    tab?.classList.add("is-dragging");
+    event.dataTransfer?.setData("text/plain", dragTabId ?? "");
+  });
+  tabsEl.addEventListener("dragend", () => {
+    dragTabId = null;
+    tabsEl.querySelectorAll(".tab").forEach((tab) => tab.classList.remove("is-dragging", "drag-over"));
+  });
+  tabsEl.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-tab-id]");
+    tabsEl.querySelectorAll(".tab").forEach((tab) => tab.classList.toggle("drag-over", tab === target));
+  });
+  tabsEl.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-tab-id]");
+    const targetId = target?.dataset.tabId;
+    if (!dragTabId || !targetId || targetId === dragTabId) return;
+    const from = tabs.findIndex((tab) => tab.id === dragTabId);
+    const to = tabs.findIndex((tab) => tab.id === targetId);
+    if (from < 0 || to < 0) return;
+    const [moved] = tabs.splice(from, 1);
+    tabs.splice(to, 0, moved);
+    renderTabs();
+  });
+
+  panelsEl.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
+    const active = getActiveTab();
+    if (action === "import-history") fileInput.click();
+    if (action === "summary") {
+      summaryMode.add(active.id);
+      refreshConversationPanel(active);
+      showToast("已启用摘要继承；下一次发送会先提炼历史");
+    }
+    if (action === "send") {
+      void sendMessage(active.id);
+    }
+    if (action === "stop" && activeAbort) {
+      activeAbort.abort();
+    }
+    const suggestion = target.closest<HTMLElement>("[data-suggestion]");
+    if (suggestion?.dataset.suggestion) {
+      const input = panelState.get(active.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+      if (input) {
+        input.value = suggestion.dataset.suggestion;
+        input.focus();
+      }
+    }
+  });
+
+  panelsEl.addEventListener("keydown", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.matches("[data-composer]")) {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        void sendMessage(getActiveTab().id);
+      }
+      const tab = getActiveTab();
+      tab.inputDraft = (target as HTMLTextAreaElement).value;
+    }
+  });
+
+  panelsEl.addEventListener("input", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.matches("[data-composer]")) {
+      const tab = getActiveTab();
+      tab.inputDraft = (target as HTMLTextAreaElement).value;
+    }
+  });
+
+  panelsEl.addEventListener("scroll", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.matches(".conv-scroll")) {
+      const tab = getActiveTab();
+      tab.scrollTop = target.scrollTop;
+    }
+  }, true);
+
+  window.addEventListener("resize", () => {
+    const charts = panelState.get(DASHBOARD_TAB)?.charts;
+    charts?.heat.resize();
+    charts?.word.resize();
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* 启动                                                                */
+/* ------------------------------------------------------------------ */
+
+async function boot(): Promise<void> {
+  bindEvents();
+  updateModelBadge();
+  await reloadConversations(false);
+  renderSidebar();
+  ensureDashboardPanel();
+  setActiveTab(DASHBOARD_TAB);
+  updateTabTitles();
+  renderTabs();
+}
+
+void setupWindowChrome();
+void boot();

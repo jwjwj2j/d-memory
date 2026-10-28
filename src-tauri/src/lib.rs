@@ -683,11 +683,6 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
     let result = builder
         .invoke_handler(tauri::generate_handler![
-            get_lan_ip,
-            start_lan_sync,
-            stop_lan_sync,
-            save_sync_json,
-            load_sync_json,
             storage::get_storage_info,
             storage::set_storage_path,
             storage::read_data_file,
@@ -737,15 +732,7 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                let state = Arc::new(CompanionState {
-                    token: token.clone(),
-                    key,
-                    data_dir: data_dir.clone(),
-                });
-                app.manage(state.clone());
-                app.manage(LanSyncState::default());
-                append_startup_log("starting companion server");
-                start_companion(app.handle().clone(), state);
+                append_startup_log("v4: companion HTTP server disabled");
             }
             append_startup_log("setup complete");
             Ok(())
