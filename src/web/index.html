@@ -72,23 +72,11 @@
         </header>
 
         <div class="settings-body">
-          <div class="field-group">
-            <span class="field-label">API 地址</span>
-            <input id="settings-base" class="field-input" type="url" spellcheck="false" placeholder="https://api.deepseek.com" />
-            <span class="field-hint">支持 OpenAI 兼容的 <code>/chat/completions</code> 服务，可换成自建代理。</span>
-          </div>
-          <div class="field-group">
-            <span class="field-label">API Key</span>
-            <input id="settings-key" class="field-input" type="password" spellcheck="false" placeholder="sk-…" />
-            <span class="field-hint">只保存在本机浏览器 / 应用数据中，不经过任何中转服务器。</span>
-          </div>
-          <div class="field-group">
-            <span class="field-label">模型</span>
-            <input id="settings-model" class="field-input" type="text" spellcheck="false" placeholder="deepseek-chat" />
-          </div>
-          <div class="settings-row">
-            <button id="settings-test" class="button secondary" type="button">测试连接</button>
-            <span id="settings-status" class="settings-status"></span>
+          <div class="settings-block">
+            <h3>模型提供商</h3>
+            <p>多套 API 配置保存在本机；聊天顶部可随时切换，后续请求立即使用新模型。</p>
+            <div id="provider-list" class="provider-list"></div>
+            <button id="provider-add" class="provider-add" type="button">＋ 添加模型提供商</button>
           </div>
 
           <div class="settings-divider"></div>
@@ -105,7 +93,56 @@
         </div>
 
         <footer class="settings-actions">
-          <button id="settings-save" class="button primary" type="button">保存设置</button>
+          <button id="settings-save" class="button primary" type="button">完成</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="modal hidden" id="provider-modal" role="dialog" aria-modal="true" aria-labelledby="provider-modal-title">
+      <section class="modal-card provider-modal-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">PROVIDER</p>
+            <h2 id="provider-modal-title">添加模型提供商</h2>
+            <p>添加一套 OpenAI 兼容连接。配置只保存在本机。</p>
+          </div>
+          <button id="provider-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="settings-body">
+          <div class="field-group">
+            <label class="field-label" for="provider-preset">服务商预设</label>
+            <select id="provider-preset" class="field-input">
+              <option value="deepseek">DeepSeek</option>
+              <option value="kimi">Kimi</option>
+              <option value="custom">自定义</option>
+            </select>
+            <span class="field-hint">选择预设会自动填入官方地址和默认模型，仍可手动修改。</span>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="provider-alias">别名</label>
+            <input id="provider-alias" class="field-input" type="text" spellcheck="false" placeholder="例如：我的主力机" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="provider-base">Base URL</label>
+            <input id="provider-base" class="field-input" type="url" spellcheck="false" placeholder="https://api.deepseek.com" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="provider-key">API Key</label>
+            <input id="provider-key" class="field-input" type="password" spellcheck="false" placeholder="sk-…" />
+            <span class="field-hint">密码框输入；只保存在本机配置，不进入对话，不上传。</span>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="provider-model">默认模型名</label>
+            <input id="provider-model" class="field-input" type="text" spellcheck="false" placeholder="deepseek-chat" />
+          </div>
+          <div class="settings-row">
+            <button id="provider-test" class="button secondary" type="button">测试连接</button>
+            <span id="provider-test-status" class="settings-status"></span>
+          </div>
+        </div>
+        <footer class="settings-actions">
+          <button id="provider-cancel" class="button secondary" type="button">取消</button>
+          <button id="provider-save" class="button primary" type="button">保存</button>
         </footer>
       </section>
     </div>

@@ -19,10 +19,16 @@ import { importHistoryFile } from "./import";
 import { buildMemorySystemPrompt, retrieveMemory } from "./memory";
 import { createDemoConversations } from "./demo";
 import {
+  DEFAULT_API_CONFIG,
   DEFAULT_SETTINGS,
+  PROVIDER_PRESETS,
   type AppSettings,
+  type ApiConfig,
   type MemoryReference,
   type PromptTemplate,
+  type ProviderConfig,
+  type ProviderPreset,
+  type ProviderStatus,
   type TabState,
   type UniversalConversation,
   type UniversalMessage,
@@ -40,10 +46,14 @@ const searchEl = document.getElementById("global-search") as HTMLInputElement;
 const modelBadge = document.getElementById("model-badge") as HTMLElement;
 const settingsModal = document.getElementById("settings-modal") as HTMLElement;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
-const settingsBase = document.getElementById("settings-base") as HTMLInputElement;
-const settingsKey = document.getElementById("settings-key") as HTMLInputElement;
-const settingsModel = document.getElementById("settings-model") as HTMLInputElement;
-const settingsStatus = document.getElementById("settings-status") as HTMLElement;
+const providerList = document.getElementById("provider-list") as HTMLElement;
+const providerModal = document.getElementById("provider-modal") as HTMLElement;
+const providerPreset = document.getElementById("provider-preset") as HTMLSelectElement;
+const providerAlias = document.getElementById("provider-alias") as HTMLInputElement;
+const providerBase = document.getElementById("provider-base") as HTMLInputElement;
+const providerKey = document.getElementById("provider-key") as HTMLInputElement;
+const providerModel = document.getElementById("provider-model") as HTMLInputElement;
+const providerTestStatus = document.getElementById("provider-test-status") as HTMLElement;
 const settingsStorage = document.getElementById("settings-storage") as HTMLElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
 const templateModal = document.getElementById("template-modal") as HTMLElement;
@@ -61,6 +71,8 @@ let streamingTabId: string | null = null;
 let dragTabId: string | null = null;
 let toastTimer = 0;
 let undoTimer = 0;
+let editingProviderId: string | null = null;
+let providerDraftStatus: ProviderStatus = "unknown";
 
 interface PanelState {
   element: HTMLElement;
@@ -80,33 +92,154 @@ function $(id: string): HTMLElement {
   return element;
 }
 
+function normalizeProvider(raw: Partial<ProviderConfig>, index: number): ProviderConfig | null {
+  if (!raw || typeof raw !== "object") return null;
+  const preset: ProviderPreset = raw.preset === "kimi" || raw.preset === "custom" ? raw.preset : "deepseek";
+  const fallback = PROVIDER_PRESETS[preset];
+  const baseUrl = (raw.baseUrl ?? "").trim() || fallback.baseUrl;
+  const model = (raw.model ?? "").trim() || fallback.model;
+  const apiKey = raw.apiKey ?? "";
+  return {
+    id: raw.id?.trim() || `provider-${Date.now()}-${index}`,
+    preset,
+    alias: (raw.alias ?? "").trim() || `${fallback.label} ${index + 1}`,
+    baseUrl,
+    apiKey,
+    model,
+    status: raw.status === "ok" || raw.status === "error" ? raw.status : "unknown",
+    lastTestedAt: typeof raw.lastTestedAt === "number" ? raw.lastTestedAt : undefined,
+  };
+}
+
+function isLegacyMockProvider(provider: ProviderConfig): boolean {
+  return (
+    /mock/i.test(provider.alias) ||
+    provider.model.trim().toLowerCase() === "mock-model"
+  );
+}
+
+function isLegacyMockConversation(conversation: UniversalConversation): boolean {
+  return (
+    /mock/i.test(conversation.title) ||
+    conversation.model?.trim().toLowerCase() === "mock-model" ||
+    conversation.messages.some(
+      (message) =>
+        message.model?.trim().toLowerCase() === "mock-model" ||
+        /mock/i.test(message.providerName ?? ""),
+    )
+  );
+}
+
+async function purgeLegacyMockArtifacts(): Promise<void> {
+  const cleanedProviders = settings.providers.filter((provider) => !isLegacyMockProvider(provider));
+  if (cleanedProviders.length !== settings.providers.length) {
+    settings = { providers: cleanedProviders, activeProviderId: cleanedProviders[0]?.id ?? null };
+    saveSettings();
+  }
+  saveSettings();
+  const mockConversations = conversations.filter(isLegacyMockConversation);
+  if (mockConversations.length > 0) {
+    const mockIds = new Set(mockConversations.map((conversation) => conversation.id));
+    for (const conversation of mockConversations) {
+      await deleteConversationDb(conversation.id).catch(() => undefined);
+    }
+    conversations = conversations.filter((conversation) => !isLegacyMockConversation(conversation));
+    for (const template of templates) {
+      if (template.sourceConversationId && mockIds.has(template.sourceConversationId)) {
+        await deletePromptTemplate(template.id).catch(() => undefined);
+      }
+    }
+    templates = templates.filter(
+      (template) => !template.sourceConversationId || !mockIds.has(template.sourceConversationId),
+    );
+  }
+}
+
+function normalizeSettings(raw: Partial<AppSettings> & { baseUrl?: string; apiKey?: string; model?: string }): AppSettings {
+  let providers: ProviderConfig[] = [];
+  if (Array.isArray(raw.providers)) {
+    providers = raw.providers
+      .map((item, index) => normalizeProvider(item as Partial<ProviderConfig>, index))
+      .filter((item): item is ProviderConfig => Boolean(item));
+  } else if (raw.baseUrl || raw.apiKey || raw.model) {
+    // 旧版单模型设置迁移为一套“默认模型”，不丢失用户已有配置。
+    const migrated: ProviderConfig = {
+      id: "legacy-default",
+      preset: "deepseek",
+      alias: "默认模型",
+      baseUrl: (raw.baseUrl ?? "").trim() || PROVIDER_PRESETS.deepseek.baseUrl,
+      apiKey: raw.apiKey ?? "",
+      model: (raw.model ?? "").trim() || PROVIDER_PRESETS.deepseek.model,
+      status: "unknown",
+    };
+    providers = [migrated];
+  }
+  providers = providers.filter((provider) => !isLegacyMockProvider(provider));
+  const active = providers.some((provider) => provider.id === raw.activeProviderId)
+    ? (raw.activeProviderId as string)
+    : (providers[0]?.id ?? null);
+  return { providers, activeProviderId: active };
+}
+
 function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    return normalizeSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 }
 
+function activeProvider(): ProviderConfig | undefined {
+  return settings.providers.find((provider) => provider.id === settings.activeProviderId) ?? settings.providers[0];
+}
+
+function activeApiConfig(): ApiConfig {
+  const provider = activeProvider();
+  return provider
+    ? { baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: provider.model }
+    : { ...DEFAULT_API_CONFIG, apiKey: "" };
+}
+
+function providerLabel(provider: ProviderConfig): string {
+  return provider.alias.trim() || PROVIDER_PRESETS[provider.preset].label;
+}
+
 function saveSettings(): void {
-  const configured = Boolean(settings.apiKey.trim());
-  settings = {
-    ...settings,
-    baseUrl: settings.baseUrl.trim() || DEFAULT_SETTINGS.baseUrl,
-    model: settings.model.trim() || DEFAULT_SETTINGS.model,
-    configured,
-  };
+  settings = normalizeSettings(settings);
   localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
   updateModelBadge();
+  updateProviderSelects();
 }
 
 function updateModelBadge(): void {
-  const configured = Boolean(settings.apiKey.trim());
-  modelBadge.textContent = configured ? settings.model || "deepseek-chat" : "未配置 API";
-  modelBadge.classList.toggle("is-config-needed", !configured);
+  const provider = activeProvider();
+  modelBadge.textContent = provider
+    ? `${providerLabel(provider)} · ${provider.model}`
+    : "未配置 API";
+  modelBadge.classList.toggle("is-config-needed", !provider?.apiKey.trim());
+}
+
+function updateProviderSelects(): void {
+  const provider = activeProvider();
+  document.querySelectorAll<HTMLSelectElement>("[data-provider-select]").forEach((select) => {
+    select.innerHTML = providerOptionsHtml();
+    if (provider) select.value = provider.id;
+  });
+  document.querySelectorAll<HTMLElement>("[data-composer-model]").forEach((label) => {
+    label.textContent = provider ? `${providerLabel(provider)} · ${provider.model}` : "未配置模型";
+  });
+}
+
+function providerOptionsHtml(): string {
+  if (settings.providers.length === 0) return `<option value="">未配置模型</option>`;
+  return settings.providers
+    .map(
+      (provider) =>
+        `<option value="${escapeHtml(provider.id)}">${escapeHtml(providerLabel(provider))} · ${escapeHtml(provider.model)}</option>`,
+    )
+    .join("");
 }
 
 function showToast(message: string): void {
@@ -573,10 +706,10 @@ function ensureDashboardPanel(): HTMLElement {
       <section class="onboarding-card" data-onboarding hidden>
         <p class="eyebrow">FIRST RUN / 三十秒开始</p>
         <h2>让本地记忆开始生长</h2>
-        <p>你的对话只保存在本机 IndexedDB。先导入自己的历史，或加载一份演示记忆看看它如何工作。</p>
+        <p>你的对话只保存在本机 IndexedDB。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
         <div class="onboarding-actions">
           <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
-          <button class="button secondary" type="button" data-action="load-demo">加载演示数据</button>
+          <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
         </div>
         <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
       </section>
@@ -649,6 +782,7 @@ function messageHtml(message: UniversalMessage, index: number): string {
   return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}">
     <header class="message-meta">
       <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
+      ${!isUser && !isSystem ? `<span class="message-provider">[${escapeHtml(message.providerName || message.model || "local")}]</span>` : ""}
       <time>${formatDate(message.createdAt)}</time>
       ${extract}
     </header>
@@ -683,6 +817,7 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
     </div>
     <div class="composer-wrap">
       <div class="composer-tools">
+        <select class="provider-select" data-provider-select aria-label="切换模型提供商">${providerOptionsHtml()}</select>
         <button type="button" class="memory-toggle is-on" data-action="toggle-memory" aria-pressed="true">🧠 挂载历史记忆</button>
         <button type="button" class="template-button" data-action="open-templates">⚡ 模板</button>
       </div>
@@ -703,7 +838,7 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
         </div>
         <div class="composer-bottom">
           <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
-          <span class="composer-model">${escapeHtml(settings.model || "deepseek-chat")}</span>
+          <span class="composer-model" data-composer-model></span>
         </div>
       </div>
     </div>`;
@@ -724,6 +859,14 @@ function refreshConversationPanel(tab: TabState): void {
   const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
   const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
   if (!titleEl || !metaEl || !messagesEl || !hintEl || !badgeEl || !input) return;
+  const providerSelect = state.element.querySelector<HTMLSelectElement>("[data-provider-select]");
+  const composerModel = state.element.querySelector<HTMLElement>("[data-composer-model]");
+  const active = activeProvider();
+  if (providerSelect) {
+    providerSelect.innerHTML = providerOptionsHtml();
+    if (active) providerSelect.value = active.id;
+  }
+  if (composerModel) composerModel.textContent = active ? `${providerLabel(active)} · ${active.model}` : "未配置模型";
 
   titleEl.textContent = conversation ? conversationTitle(conversation) : "新对话";
   metaEl.textContent = conversation
@@ -806,7 +949,7 @@ async function summarizeHistory(conversation: UniversalConversation): Promise<st
     .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
     .join("\n\n")
     .slice(-30_000);
-  return completeOnce(settings, [
+  return completeOnce(activeApiConfig(), [
     {
       role: "system",
       content:
@@ -819,11 +962,13 @@ async function summarizeHistory(conversation: UniversalConversation): Promise<st
 async function sendMessage(tabId: string): Promise<void> {
   const tab = tabs.find((item) => item.id === tabId);
   if (!tab || streamingTabId) return;
-  if (!settings.apiKey.trim()) {
-    showToast("请先在设置中配置 API Key");
+  const provider = activeProvider();
+  if (!provider?.apiKey.trim()) {
+    showToast("请先在设置中添加并配置模型提供商");
     openSettings();
     return;
   }
+  const apiConfig = activeApiConfig();
   const state = panelState.get(tabId);
   const input = state?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
   const text = (input?.value ?? tab.inputDraft ?? "").trim();
@@ -838,7 +983,7 @@ async function sendMessage(tabId: string): Promise<void> {
       title: text.slice(0, 34) || "新对话",
       platform: "deepseek",
       source: "api",
-      model: settings.model,
+      model: provider.model,
       messages: [],
       createdAt: now,
       updatedAt: now,
@@ -861,7 +1006,7 @@ async function sendMessage(tabId: string): Promise<void> {
     content: text,
     createdAt: now,
     source: "api",
-    model: settings.model,
+    model: provider.model,
   };
   conversation.messages.push(userMessage);
   conversation.updatedAt = now;
@@ -916,7 +1061,8 @@ async function sendMessage(tabId: string): Promise<void> {
       content: "",
       createdAt: Date.now(),
       source: "api",
-      model: settings.model,
+      model: provider.model,
+      providerName: providerLabel(provider),
       memoryRefs,
     };
     conversation.messages.push(assistantMessage);
@@ -941,7 +1087,7 @@ async function sendMessage(tabId: string): Promise<void> {
     let frame = 0;
     let latest = "";
     const answer = await streamCompletion(
-      settings,
+      apiConfig,
       contextMessages,
       {
         onDelta: (textNow) => {
@@ -1025,11 +1171,11 @@ function showApiError(tabId: string, error: unknown): void {
 }
 
 async function loadDemoData(): Promise<void> {
-  if (conversations.length > 0 && !window.confirm("当前已有本地记忆。加载演示数据会追加示例对话，是否继续？")) return;
+  if (conversations.length > 0 && !window.confirm("当前已有本地记忆。加载内置示例记忆会追加示例对话，是否继续？")) return;
   const demo = createDemoConversations();
   await putConversations(demo);
   await reloadConversations();
-  showToast(`已加载 ${demo.length} 条演示记忆`);
+  showToast(`已加载 ${demo.length} 条内置示例记忆`);
 }
 
 async function deleteCurrentConversation(tabId: string): Promise<void> {
@@ -1116,7 +1262,7 @@ async function extractTemplate(tabId: string, messageIndex: number): Promise<voi
     .join("\n\n");
   showToast("正在提取通用模板…");
   try {
-    const content = await completeOnce(settings, [
+    const content = await completeOnce(activeApiConfig(), [
       {
         role: "system",
         content:
@@ -1145,64 +1291,172 @@ async function extractTemplate(tabId: string, messageIndex: number): Promise<voi
 /* 设置 / 导入                                                         */
 /* ------------------------------------------------------------------ */
 
+function presetInfo(preset: ProviderPreset) {
+  return PROVIDER_PRESETS[preset];
+}
+
+function providerStatusText(status: ProviderStatus): string {
+  if (status === "ok") return "连接成功";
+  if (status === "error") return "Key 无效或连接失败";
+  return "尚未测试";
+}
+
+function renderProviderList(): void {
+  if (settings.providers.length === 0) {
+    providerList.innerHTML = `<div class="provider-empty">
+      <strong>还没有模型提供商</strong>
+      <span>添加 DeepSeek、Kimi 或任意 OpenAI 兼容服务，之后可在对话顶部随时切换。</span>
+    </div>`;
+    return;
+  }
+  const activeId = activeProvider()?.id;
+  providerList.innerHTML = settings.providers
+    .map(
+      (provider) => `<article class="provider-card ${provider.id === activeId ? "is-active" : ""}" data-provider-id="${escapeHtml(provider.id)}">
+        <span class="provider-status-dot is-${provider.status}" title="${escapeHtml(providerStatusText(provider.status))}"></span>
+        <div class="provider-copy">
+          <div class="provider-title">
+            <strong>${escapeHtml(providerLabel(provider))}</strong>
+            ${provider.id === activeId ? `<span class="provider-active-badge">当前使用</span>` : ""}
+          </div>
+          <span class="provider-meta">${escapeHtml(presetInfo(provider.preset).label)} · ${escapeHtml(provider.model)}</span>
+          <span class="provider-url">${escapeHtml(provider.baseUrl)}</span>
+        </div>
+        <div class="provider-actions">
+          <button class="button ghost provider-edit" type="button" data-provider-edit="${escapeHtml(provider.id)}">编辑</button>
+          <button class="button ghost provider-delete" type="button" data-provider-delete="${escapeHtml(provider.id)}">删除</button>
+        </div>
+      </article>`,
+    )
+    .join("");
+}
+
+function switchProvider(id: string, notify = true): void {
+  const provider = settings.providers.find((item) => item.id === id);
+  if (!provider) return;
+  settings.activeProviderId = id;
+  saveSettings();
+  renderProviderList();
+  refreshAllConversationPanels();
+  if (notify) showToast(`已切换到 ${providerLabel(provider)} · ${provider.model}`);
+}
+
+function applyPresetDefaults(preset: ProviderPreset): void {
+  const info = presetInfo(preset);
+  if (!info.baseUrl) return;
+  providerBase.value = info.baseUrl;
+  providerModel.value = info.model;
+  if (!providerAlias.value.trim()) providerAlias.value = info.label;
+}
+
+function openProviderEditor(providerId?: string): void {
+  editingProviderId = providerId ?? null;
+  const provider = providerId ? settings.providers.find((item) => item.id === providerId) : undefined;
+  providerDraftStatus = provider?.status ?? "unknown";
+  providerPreset.value = provider?.preset ?? "deepseek";
+  providerAlias.value = provider?.alias ?? "";
+  providerBase.value = provider?.baseUrl ?? PROVIDER_PRESETS.deepseek.baseUrl;
+  providerKey.value = provider?.apiKey ?? "";
+  providerModel.value = provider?.model ?? PROVIDER_PRESETS.deepseek.model;
+  providerTestStatus.textContent = "";
+  providerTestStatus.className = "settings-status";
+  (document.getElementById("provider-modal-title") as HTMLElement).textContent = provider ? "编辑模型提供商" : "添加模型提供商";
+  providerModal.classList.remove("hidden");
+  window.setTimeout(() => providerAlias.focus(), 40);
+}
+
+function closeProviderEditor(): void {
+  providerModal.classList.add("hidden");
+  editingProviderId = null;
+}
+
+function readProviderDraft(): ProviderConfig | null {
+  const preset = providerPreset.value as ProviderPreset;
+  const info = presetInfo(preset);
+  const baseUrl = providerBase.value.trim();
+  const apiKey = providerKey.value.trim();
+  const model = providerModel.value.trim();
+  if (!baseUrl || !apiKey || !model) {
+    showToast("请完整填写 Base URL、API Key 和默认模型");
+    return null;
+  }
+  return {
+    id: editingProviderId ?? uid("provider"),
+    preset,
+    alias: providerAlias.value.trim() || info.label,
+    baseUrl,
+    apiKey,
+    model,
+    status: providerDraftStatus,
+    lastTestedAt: providerDraftStatus === "unknown" ? undefined : Date.now(),
+  };
+}
+
+function saveProviderFromForm(): void {
+  const draft = readProviderDraft();
+  if (!draft) return;
+  if (editingProviderId) {
+    const index = settings.providers.findIndex((item) => item.id === editingProviderId);
+    if (index >= 0) settings.providers[index] = { ...settings.providers[index], ...draft, id: editingProviderId };
+  } else {
+    settings.providers.push(draft);
+    settings.activeProviderId = draft.id;
+  }
+  saveSettings();
+  renderProviderList();
+  closeProviderEditor();
+  refreshAllConversationPanels();
+  showToast(`已保存 ${providerLabel(draft)}`);
+}
+
+function deleteProvider(providerId: string): void {
+  const provider = settings.providers.find((item) => item.id === providerId);
+  if (!provider) return;
+  if (!window.confirm(`确定删除模型提供商“${providerLabel(provider)}”吗？`)) return;
+  settings.providers = settings.providers.filter((item) => item.id !== providerId);
+  if (settings.activeProviderId === providerId) settings.activeProviderId = settings.providers[0]?.id ?? null;
+  saveSettings();
+  renderProviderList();
+  refreshAllConversationPanels();
+  showToast(`已删除 ${providerLabel(provider)}`);
+}
+
+async function testProviderDraft(): Promise<void> {
+  const draft = readProviderDraft();
+  if (!draft) return;
+  const button = document.getElementById("provider-test") as HTMLButtonElement;
+  button.disabled = true;
+  providerTestStatus.textContent = "连接中…";
+  providerTestStatus.className = "settings-status";
+  try {
+    await testConnection({ baseUrl: draft.baseUrl, apiKey: draft.apiKey, model: draft.model });
+    providerDraftStatus = "ok";
+    providerTestStatus.textContent = "连接成功 · API 可用";
+    providerTestStatus.classList.add("is-ok");
+  } catch (error) {
+    providerDraftStatus = "error";
+    providerTestStatus.textContent = apiErrorText(error);
+    providerTestStatus.classList.add("is-error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function openSettings(): void {
-  settingsBase.value = settings.baseUrl;
-  settingsKey.value = settings.apiKey;
-  settingsModel.value = settings.model;
-  settingsStatus.textContent = "";
-  settingsStatus.className = "settings-status";
+  renderProviderList();
   settingsStorage.textContent = `${conversations.length} 条对话 · IndexedDB · 本机`;
   settingsModal.classList.remove("hidden");
-  window.setTimeout(() => settingsBase.focus(), 30);
 }
 
 function closeSettings(): void {
   settingsModal.classList.add("hidden");
 }
 
-function saveSettingsFromForm(): void {
-  settings = {
-    ...settings,
-    baseUrl: settingsBase.value.trim() || DEFAULT_SETTINGS.baseUrl,
-    apiKey: settingsKey.value.trim(),
-    model: settingsModel.value.trim() || DEFAULT_SETTINGS.model,
-  };
-  saveSettings();
-  closeSettings();
-  showToast("设置已保存");
-  refreshAllConversationPanels();
-}
-
 function refreshAllConversationPanels(): void {
   for (const tab of tabs) {
     if (tab.kind === "conversation") refreshConversationPanel(tab);
   }
-}
-
-async function testApi(): Promise<void> {
-  const previous = settings;
-  settings = {
-    ...settings,
-    baseUrl: settingsBase.value.trim() || DEFAULT_SETTINGS.baseUrl,
-    apiKey: settingsKey.value.trim(),
-    model: settingsModel.value.trim() || DEFAULT_SETTINGS.model,
-  };
-  settingsStatus.textContent = "连接中…";
-  settingsStatus.className = "settings-status";
-  try {
-    await testConnection(settings);
-    settingsStatus.textContent = "连接成功 · API 可用";
-    settingsStatus.classList.add("is-ok");
-  } catch (error) {
-    const text = apiErrorText(error);
-    settingsStatus.innerHTML =
-      error instanceof ApiError && error.status === 429
-        ? `${escapeHtml(text)} <a href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener">去官方充值 →</a>`
-        : escapeHtml(text);
-    settingsStatus.classList.add("is-error");
-  } finally {
-    settings = previous;
-  }
+  updateProviderSelects();
 }
 
 async function importFile(file: File): Promise<void> {
@@ -1254,8 +1508,37 @@ function bindEvents(): void {
   document.getElementById("open-settings")?.addEventListener("click", openSettings);
   document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
-  document.getElementById("settings-save")?.addEventListener("click", saveSettingsFromForm);
-  document.getElementById("settings-test")?.addEventListener("click", () => void testApi());
+  document.getElementById("settings-save")?.addEventListener("click", closeSettings);
+  document.getElementById("provider-add")?.addEventListener("click", () => openProviderEditor());
+  document.getElementById("provider-close")?.addEventListener("click", closeProviderEditor);
+  document.getElementById("provider-cancel")?.addEventListener("click", closeProviderEditor);
+  document.getElementById("provider-save")?.addEventListener("click", saveProviderFromForm);
+  document.getElementById("provider-test")?.addEventListener("click", () => void testProviderDraft());
+  providerPreset.addEventListener("change", () => applyPresetDefaults(providerPreset.value as ProviderPreset));
+  providerList.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    const edit = target.closest<HTMLElement>("[data-provider-edit]");
+    if (edit?.dataset.providerEdit) {
+      event.stopPropagation();
+      openProviderEditor(edit.dataset.providerEdit);
+      return;
+    }
+    const remove = target.closest<HTMLElement>("[data-provider-delete]");
+    if (remove?.dataset.providerDelete) {
+      event.stopPropagation();
+      deleteProvider(remove.dataset.providerDelete);
+      return;
+    }
+    const card = target.closest<HTMLElement>("[data-provider-id]");
+    if (card?.dataset.providerId) switchProvider(card.dataset.providerId);
+  });
+  providerModal.addEventListener("click", (event) => {
+    if (event.target === providerModal) closeProviderEditor();
+  });
+  panelsEl.addEventListener("change", (event) => {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-provider-select]");
+    if (select) switchProvider(select.value, true);
+  });
   document.getElementById("settings-info")?.addEventListener("click", () =>
     showToast("数据只保存在本机 IndexedDB；API Key 仅保存在本机，不经过任何中转服务。"),
   );
@@ -1425,8 +1708,10 @@ function bindEvents(): void {
 async function boot(): Promise<void> {
   bindEvents();
   updateModelBadge();
+  updateProviderSelects();
   templates = await listPromptTemplates().catch(() => []);
   await reloadConversations(false);
+  await purgeLegacyMockArtifacts();
   renderSidebar();
   ensureDashboardPanel();
   setActiveTab(DASHBOARD_TAB);

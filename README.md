@@ -18,7 +18,7 @@
 - **超长上下文防爆**：当前对话超过 8000 字时，输入框上方出现“是否先提炼摘要以节省 API 费？”；确认后先摘要再回答，回答仍追加到旧记录。
 - **挂载历史记忆（RAG）**：输入框上方 `🧠 挂载历史记忆` 默认开启；发送时在本地用 TF-IDF 检索最相关的 2 篇旧对话，把摘要拼入 System Prompt；回答下方显示 `📎 已参考 N 篇本地记忆`，点击即可在当前标签打开旧记录。
 - **提示词模板**：悬停 AI 回复可 `💡 提取为模板`，调用 API 生成通用 System Prompt 并存入 IndexedDB；输入框上方 `⚡ 模板` 可一键填入。
-- **新手与防呆**：空库洞察页提供「导入历史 / 加载演示数据」引导；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
+- **新手与防呆**：空库洞察页提供「导入历史 / 加载内置示例记忆」引导；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
 - **IDE 工作台**：左侧 `+ 新建对话`、全局搜索、按时间折叠历史；右侧多标签页，支持关闭、拖拽排序和 KeepAlive 状态保留。
 - **两类标签**：标签 A 固定为“全局洞察”；标签 B+ 为对话/阅读。
 - **本地洞察**：365 天热力图、TF-IDF 关键词云、消息/字符/活跃天统计。
@@ -44,13 +44,34 @@ npm run build:web
 
 直接双击 `dist-web/index.html` 即可使用；也可以运行 `start-web.bat`。
 
-### 配置模型
+### 配置模型（多 Provider）
 
-1. 左下角 `设置`；
-2. 填 API 地址（默认 `https://api.deepseek.com`）、API Key、模型名（默认 `deepseek-chat`）；
-3. 点「测试连接」；成功后保存。
+1. 左下角 `设置` →「模型提供商」→ `+ 添加模型提供商`；
+2. 选择 DeepSeek / Kimi / 自定义预设，填写别名、API Key 和默认模型；测试连接后保存；
+3. 可重复添加多套配置。聊天输入框上方的下拉框可随时切换，当前会话后续请求立即使用新模型；
+4. AI 消息头会显示生成它的 Provider，例如 `[DeepSeek 主力]`。
 
-任何 OpenAI 兼容的 `/chat/completions` 服务都可以使用。
+配置只保存在本机，JSON 结构如下（`localStorage` 的 `ai-memory-v4-settings` 键）：
+
+```json
+{
+  "providers": [
+    {
+      "id": "provider-...",
+      "preset": "deepseek",
+      "alias": "DeepSeek 主力",
+      "baseUrl": "https://api.deepseek.com",
+      "apiKey": "sk-...",
+      "model": "deepseek-chat",
+      "status": "ok",
+      "lastTestedAt": 1730000000000
+    }
+  ],
+  "activeProviderId": "provider-..."
+}
+```
+
+任何 OpenAI 兼容的 `/chat/completions` 服务都可以作为自定义 Provider。
 
 ### 导入旧历史
 
@@ -87,7 +108,7 @@ src/web/v4/
 ├── api.ts        OpenAI-compatible streaming + one-shot summary
 ├── import.ts     JSON / ZIP → UniversalConversation
 ├── memory.ts     本地分词 + TF-IDF 记忆检索
-├── demo.ts       空库演示数据
+├── demo.ts       内置示例记忆
 ├── main.ts       terminal UI, tabs, RAG, templates, undo, auto-save
 └── styles.css    #0d1117 极客暗色 IDE 视觉
 ```
@@ -106,8 +127,8 @@ API 流式回答 ──┐
 - `npm run typecheck` 通过；
 - `npm test`：17 个测试文件 / 112 个用例通过；
 - `npm run build:web`：单文件网页，约 4.97 MB（gzip 1.78 MB）；
-- 浏览器 CDP 验收：空库 onboarding、加载演示数据、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
-- 本地 mock OpenAI 服务验证：流式发送 → 自动保存 → 刷新页面后数据仍在；截图见 `docs/v4-*.png`。
+- 浏览器 CDP 验收：空库 onboarding、加载内置示例记忆、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
+- 本地 OpenAI 兼容测试服务验证：流式发送 → 自动保存 → 刷新页面后数据仍在；截图见 `docs/v4-*.png`。
 
 ## 边界
 

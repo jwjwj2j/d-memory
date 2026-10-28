@@ -18,6 +18,8 @@ export interface UniversalMessage {
   /** 这条消息是否由 V4 的 API 对话生成。 */
   source?: "import" | "api";
   model?: string;
+  /** 生成这条回答时使用的提供商别名，用于历史溯源。 */
+  providerName?: string;
   /** 助手回答时挂载的本地历史记忆；用于结果溯源。 */
   memoryRefs?: MemoryReference[];
 }
@@ -55,9 +57,22 @@ export interface ApiConfig {
   model: string;
 }
 
-export interface AppSettings extends ApiConfig {
-  /** 首次使用时是否已经完成基础配置。 */
-  configured: boolean;
+export type ProviderPreset = "deepseek" | "kimi" | "custom";
+export type ProviderStatus = "unknown" | "ok" | "error";
+
+/** 本地保存的一套模型连接。API Key 不进入对话内容，只在本机配置中。 */
+export interface ProviderConfig extends ApiConfig {
+  id: string;
+  preset: ProviderPreset;
+  /** 用户可读别名，例如“我的主力机”。 */
+  alias: string;
+  status: ProviderStatus;
+  lastTestedAt?: number;
+}
+
+export interface AppSettings {
+  providers: ProviderConfig[];
+  activeProviderId: string | null;
 }
 
 export interface TabState {
@@ -81,7 +96,19 @@ export const DEFAULT_API_CONFIG: ApiConfig = {
   model: "deepseek-chat",
 };
 
+export interface ProviderPresetInfo {
+  label: string;
+  baseUrl: string;
+  model: string;
+}
+
+export const PROVIDER_PRESETS: Record<ProviderPreset, ProviderPresetInfo> = {
+  deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+  kimi: { label: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k2-0905-preview" },
+  custom: { label: "自定义", baseUrl: "", model: "" },
+};
+
 export const DEFAULT_SETTINGS: AppSettings = {
-  ...DEFAULT_API_CONFIG,
-  configured: false,
+  providers: [],
+  activeProviderId: null,
 };

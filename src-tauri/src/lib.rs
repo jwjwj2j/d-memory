@@ -1,11 +1,5 @@
-use aes_gcm::{
-    aead::{Aead, KeyInit},
-    Aes256Gcm, Nonce,
-};
-use base64::{engine::general_purpose::STANDARD, Engine as _};
 use flate2::{write::GzEncoder, Compression};
 use rand::{rngs::OsRng, RngCore};
-use serde::Deserialize;
 use std::{
     fs,
     io::Write,
@@ -23,49 +17,11 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
 mod storage;
 
-const COMPANION_PORT: u16 = 34567;
 const LAN_SYNC_PORT_START: u16 = 8081;
 const LAN_SYNC_PORT_END: u16 = 8091;
 
-#[derive(Clone)]
-struct CompanionState {
-    token: String,
-    key: [u8; 32],
-    data_dir: PathBuf,
-}
-
-#[derive(Deserialize)]
-struct ImportPayload {
-    token: String,
-    #[serde(rename = "fileName")]
-    file_name: Option<String>,
-    iv: Option<String>,
-    data: Option<String>,
-    conversations: Option<serde_json::Value>,
-}
-
 fn header(name: &str, value: &str) -> Header {
     Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("valid header")
-}
-
-const DEEPSEEK_ORIGIN: &str = "https://chat.deepseek.com";
-
-fn request_origin(request: &Request) -> Option<String> {
-    request
-        .headers()
-        .iter()
-        .find(|item| item.field.equiv("Origin"))
-        .map(|item| item.value.as_str().to_string())
-}
-
-fn is_tauri_origin(origin: &str) -> bool {
-    matches!(origin, "tauri://localhost" | "http://tauri.localhost" | "https://tauri.localhost")
-        || origin.starts_with("http://localhost:")
-        || origin.starts_with("http://127.0.0.1:")
-}
-
-fn is_extension_origin(origin: &str) -> bool {
-    origin.starts_with("chrome-extension://") || origin.starts_with("moz-extension://")
 }
 
 fn with_public_cors(mut response: Response<std::io::Cursor<Vec<u8>>>) -> Response<std::io::Cursor<Vec<u8>>> {
@@ -97,200 +53,6 @@ fn cors_response(request: Request) {
         .with_status_code(StatusCode(200))
         .with_header(header("content-type", "text/plain; charset=utf-8"));
     let _ = request.respond(with_public_cors(response));
-}
-
-fn decode_base64(value: &str) -> Result<Vec<u8>, String> {
-    STANDARD
-        .decode(value)
-        .map_err(|_| "base64 解码失败".to_string())
-}
-
-fn decrypt_payload(
-    state: &CompanionState,
-    iv: &str,
-    data: &str,
-) -> Result<serde_json::Value, String> {
-    let iv = decode_base64(iv)?;
-    if iv.len() != 12 {
-        return Err("AES-GCM nonce 必须为 12 字节".into());
-    }
-    let ciphertext = decode_base64(data)?;
-    let cipher = Aes256Gcm::new_from_slice(&state.key).map_err(|_| "AES 密钥初始化失败")?;
-    let nonce = Nonce::from_slice(&iv);
-    let plaintext = cipher
-        .decrypt(nonce, ciphertext.as_ref())
-        .map_err(|_| "AES-GCM 解密失败（密钥或数据被篡改）")?;
-    serde_json::from_slice::<serde_json::Value>(&plaintext)
-        .map_err(|_| "解密后的内容不是合法 JSON".to_string())
-}
-
-fn handle_import(mut request: Request, app: &AppHandle, state: &CompanionState) {
-    let mut body = Vec::new();
-    if request.as_reader().read_to_end(&mut body).is_err() {
-        json_response(
-            request,
-            400,
-            r#"{"ok":false,"error":"读取请求体失败"}"#.into(),
-        );
-        return;
-    }
-    let payload: ImportPayload = match serde_json::from_slice(&body) {
-        Ok(value) => value,
-        Err(_) => {
-            json_response(
-                request,
-                400,
-                r#"{"ok":false,"error":"请求体不是合法 JSON"}"#.into(),
-            );
-            return;
-        }
-    };
-    if payload.token != state.token {
-        json_response(
-            request,
-            400,
-            serde_json::json!({ "ok": false, "error": "会话令牌不匹配，请在扩展里重新发送" }).to_string(),
-        );
-        return;
-    }
-    let value = if let Some(conversations) = payload.conversations {
-        conversations
-    } else {
-        let (Some(iv), Some(data)) = (payload.iv.as_deref(), payload.data.as_deref()) else {
-            json_response(
-                request,
-                400,
-                serde_json::json!({ "ok": false, "error": "请求缺少 conversations 或 iv/data" }).to_string(),
-            );
-            return;
-        };
-        match decrypt_payload(state, iv, data) {
-            Ok(value) => value,
-            Err(error) => {
-                json_response(
-                    request,
-                    400,
-                    serde_json::json!({ "ok": false, "error": error }).to_string(),
-                );
-                return;
-            }
-        }
-    };
-    let conversations = value
-        .as_array()
-        .cloned()
-        .or_else(|| {
-            value
-                .get("conversations")
-                .and_then(|item| item.as_array())
-                .cloned()
-        })
-        .unwrap_or_default();
-    if conversations.is_empty() {
-        json_response(
-            request,
-            400,
-            r#"{"ok":false,"error":"数据格式不正确"}"#.into(),
-        );
-        return;
-    }
-    let file_name = payload
-        .file_name
-        .unwrap_or_else(|| "extension-import.json".to_string());
-    let record = serde_json::json!({
-        "fileName": file_name,
-        "payload": value,
-        "importedAt": chrono_like_now(),
-        "conversationCount": conversations.len(),
-    });
-    let _ = fs::create_dir_all(&state.data_dir);
-    let latest = state.data_dir.join("latest.json");
-    if fs::write(&latest, record.to_string()).is_err() {
-        json_response(
-            request,
-            500,
-            r#"{"ok":false,"error":"写入本地数据失败"}"#.into(),
-        );
-        return;
-    }
-    let _ = app.emit(
-        "companion-import",
-        serde_json::json!({ "fileName": file_name }),
-    );
-    json_response(
-        request,
-        200,
-        serde_json::json!({ "ok": true, "conversationCount": conversations.len() }).to_string(),
-    );
-}
-
-fn chrono_like_now() -> String {
-    // 避免为了一个时间戳引入 chrono；前端只需要一个可读的 ISO 近似值。
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-    format!("{}Z", now.as_secs())
-}
-
-fn handle_request(request: Request, app: AppHandle, state: Arc<CompanionState>) {
-    let url = request.url().to_string();
-    let path = url.split('?').next().unwrap_or("").to_string();
-    let origin = request_origin(&request);
-    if request.method() == &Method::Options {
-        cors_response(request);
-        return;
-    }
-    match (request.method(), path.as_str()) {
-        (&Method::Get, "/api/health") => json_response(
-            request,
-            200,
-            r#"{"ok":true,"service":"deepseek-organizer-tauri"}"#.into(),
-        ),
-        (&Method::Get, "/api/session") => {
-            // 本地回环服务：/api/session 不做 Origin 校验。
-            // 浏览器调试、Chrome 扩展（chrome-extension://）和 Tauri 页面均可直接获取 token。
-            let key = STANDARD.encode(state.key);
-            json_response(
-                request,
-                200,
-                serde_json::json!({ "token": state.token, "key": key }).to_string(),
-            );
-        }
-        (&Method::Get, "/api/sync-token") => {
-            if !origin.as_deref().map(is_tauri_origin).unwrap_or(false) {
-                json_response(request, 403, r#"{"ok":false,"error":"origin not allowed"}"#.into());
-                return;
-            }
-            json_response(
-                request,
-                200,
-                serde_json::json!({ "ok": true, "token": state.token }).to_string(),
-            );
-        }
-        (&Method::Get, "/api/latest") => {
-            let query = url.split_once('?').map(|(_, value)| value).unwrap_or("");
-            if query_param(query, "token") != Some(state.token.as_str()) {
-                json_response(request, 403, r#"{"ok":false,"error":"token required"}"#.into());
-                return;
-            }
-            let latest = state.data_dir.join("latest.json");
-            match fs::read_to_string(latest) {
-                Ok(raw) => json_response(request, 200, raw),
-                Err(_) => json_response(
-                    request,
-                    404,
-                    r#"{"ok":false,"error":"还没有收到扩展数据"}"#.into(),
-                ),
-            }
-        }
-        (&Method::Post, "/api/import") => {
-            // The token below is the authorization boundary. Do not reject by
-            // Origin here: Chrome may send chrome-extension://, localhost, or
-            // an opaque origin depending on the extension page/version.
-            handle_import(request, &app, &state);
-        }
-        _ => json_response(request, 404, r#"{"ok":false,"error":"not found"}"#.into()),
-    }
 }
 
 #[derive(Default)]
@@ -549,22 +311,6 @@ fn stop_lan_sync(state: State<'_, LanSyncState>) -> bool {
     stop_lan_sync_inner(&state)
 }
 
-fn start_companion(app: AppHandle, state: Arc<CompanionState>) {
-    thread::spawn(move || {
-        let server = match Server::http(("127.0.0.1", COMPANION_PORT)) {
-            Ok(server) => server,
-            Err(error) => {
-                eprintln!("[companion] 端口 {} 启动失败: {error}", COMPANION_PORT);
-                return;
-            }
-        };
-        eprintln!("[companion] listening on 127.0.0.1:{COMPANION_PORT}");
-        for request in server.incoming_requests() {
-            handle_request(request, app.clone(), state.clone());
-        }
-    });
-}
-
 fn startup_log_dir() -> PathBuf {
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
         let dir = PathBuf::from(base).join("DeepSeekOrganizerLogs");
@@ -665,15 +411,8 @@ pub fn run() {
     append_startup_log("=== deepseek-organizer start ===");
     append_startup_log(&format!("exe: {:?}", std::env::current_exe()));
 
-    let mut key = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut key);
-    let token = {
-        let mut bytes = [0u8; 24];
-        rand::thread_rng().fill_bytes(&mut bytes);
-        bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
-    };
-
     let builder = tauri::Builder::default()
+        .manage(LanSyncState::default())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_fs::init())
@@ -690,24 +429,14 @@ pub fn run() {
             storage::export_backup,
             storage::auto_backup,
             storage::get_output_dir,
-            storage::write_output_zip
+            storage::write_output_zip,
+            get_lan_ip,
+            start_lan_sync,
+            stop_lan_sync,
+            save_sync_json,
+            load_sync_json
         ])
         .setup(move |app| {
-            // app_data_dir 用于 latest.json；如果不可写则回退到 TEMP，避免启动直接失败。
-            let mut data_dir = app.path().app_data_dir().unwrap_or_else(|error| {
-                append_startup_log(&format!("app_data_dir error: {error}"));
-                std::env::temp_dir().join("deepseek-organizer-data")
-            });
-            if !ensure_writable_dir(&data_dir) {
-                append_startup_log(&format!(
-                    "app data dir not writable: {}",
-                    data_dir.display()
-                ));
-                data_dir = std::env::temp_dir().join("deepseek-organizer-data");
-                let _ = fs::create_dir_all(&data_dir);
-            }
-            append_startup_log(&format!("app data dir: {}", data_dir.display()));
-
             // 桌面端关键修复：不依赖 tauri.conf.json 自动建窗，先选可写 WebView2 数据目录再建窗。
             // Android/iOS 不提供 data_directory 等桌面窗口参数，使用 Tauri 默认移动窗口。
             #[cfg(desktop)]
@@ -730,10 +459,6 @@ pub fn run() {
             })?;
             append_startup_log(&format!("window created: {}", window.label()));
 
-            #[cfg(desktop)]
-            {
-                append_startup_log("v4: companion HTTP server disabled");
-            }
             append_startup_log("setup complete");
             Ok(())
         })

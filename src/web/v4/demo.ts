@@ -38,7 +38,7 @@ function conversation(
     createdAt: created,
     updatedAt: messages[messages.length - 1]?.createdAt ?? created,
     category,
-    importedFrom: "演示数据",
+    importedFrom: "内置示例记忆",
   };
 }
 
@@ -92,7 +92,7 @@ export function createDemoConversations(): UniversalConversation[] {
       ],
       [
         "第一次打开空库时呢？",
-        "洞察页放一张高级引导卡：导入 JSON 和加载演示数据两个大按钮。演示数据能让用户三十秒内看到完整产品价值，而不是面对空白图表。",
+        "洞察页放一张高级引导卡：导入 JSON 和加载内置示例记忆两个大按钮。内置示例记忆能让用户三十秒内看到完整产品价值，而不是面对空白图表。",
       ],
       [
         "草稿保护有必要吗？",
