@@ -10,6 +10,24 @@ export interface StreamHandlers {
   onThinking?: (content: string) => void;
 }
 
+export class ApiError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+export function apiErrorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return "API Key 错误，请检查设置中的 Key 是否有效。";
+    if (error.status === 429) return "余额不足或请求过于频繁，请前往官方控制台充值/稍后再试。";
+    return error.message || `请求失败（HTTP ${error.status}）`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 function chatEndpoint(baseUrl: string): string {
   const base = baseUrl.trim().replace(/\/+$/, "");
   if (!base) throw new Error("API 地址为空");
@@ -83,7 +101,7 @@ export async function streamCompletion(
     }),
     signal,
   });
-  if (!response.ok) throw new Error(await parseApiError(response));
+  if (!response.ok) throw new ApiError(response.status, await parseApiError(response));
   if (!response.body) throw new Error("API 没有返回流式响应");
 
   const reader = response.body.getReader();
@@ -141,7 +159,7 @@ export async function completeOnce(config: ApiConfig, messages: ChatMessage[], s
     }),
     signal,
   });
-  if (!response.ok) throw new Error(await parseApiError(response));
+  if (!response.ok) throw new ApiError(response.status, await parseApiError(response));
   const data = (await response.json()) as {
     choices?: Array<{ message?: { content?: string } }>;
   };

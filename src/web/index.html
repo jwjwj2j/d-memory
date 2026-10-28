@@ -110,6 +110,20 @@
       </section>
     </div>
 
+    <div class="modal hidden" id="template-modal" role="dialog" aria-modal="true" aria-labelledby="template-title">
+      <section class="modal-card template-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">PROMPT LIBRARY</p>
+            <h2 id="template-title">本地模板库</h2>
+            <p>从对话中提取的通用提示词，只保存在本机。</p>
+          </div>
+          <button id="template-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="template-list" id="template-list"></div>
+      </section>
+    </div>
+
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="./v4/main.ts"></script>
   </body>

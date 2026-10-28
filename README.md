@@ -16,6 +16,9 @@
 - **无感入库**：流式回答结束即保存；自动刷新对话列表、全局洞察的统计、热力图和关键词云。
 - **无感上下文继承**：继续一段旧对话时默认带最后 10 条消息，不在 UI 里显示“已继承”。
 - **超长上下文防爆**：当前对话超过 8000 字时，输入框上方出现“是否先提炼摘要以节省 API 费？”；确认后先摘要再回答，回答仍追加到旧记录。
+- **挂载历史记忆（RAG）**：输入框上方 `🧠 挂载历史记忆` 默认开启；发送时在本地用 TF-IDF 检索最相关的 2 篇旧对话，把摘要拼入 System Prompt；回答下方显示 `📎 已参考 N 篇本地记忆`，点击即可在当前标签打开旧记录。
+- **提示词模板**：悬停 AI 回复可 `💡 提取为模板`，调用 API 生成通用 System Prompt 并存入 IndexedDB；输入框上方 `⚡ 模板` 可一键填入。
+- **新手与防呆**：空库洞察页提供「导入历史 / 加载演示数据」引导；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
 - **IDE 工作台**：左侧 `+ 新建对话`、全局搜索、按时间折叠历史；右侧多标签页，支持关闭、拖拽排序和 KeepAlive 状态保留。
 - **两类标签**：标签 A 固定为“全局洞察”；标签 B+ 为对话/阅读。
 - **本地洞察**：365 天热力图、TF-IDF 关键词云、消息/字符/活跃天统计。
@@ -80,10 +83,12 @@ Windows V4 发布物见 `release/`（portable + NSIS setup + SHA256SUMS）；V4 
 ```
 src/web/v4/
 ├── types.ts      UniversalConversation / UniversalMessage / TabState / AppSettings
-├── db.ts         IndexedDB: ai-memory-v4 / conversations
+├── db.ts         IndexedDB v2: conversations + prompt_templates
 ├── api.ts        OpenAI-compatible streaming + one-shot summary
 ├── import.ts     JSON / ZIP → UniversalConversation
-├── main.ts       terminal UI, tabs, context inheritance, auto-save
+├── memory.ts     本地分词 + TF-IDF 记忆检索
+├── demo.ts       空库演示数据
+├── main.ts       terminal UI, tabs, RAG, templates, undo, auto-save
 └── styles.css    #0d1117 极客暗色 IDE 视觉
 ```
 
@@ -100,9 +105,9 @@ API 流式回答 ──┐
 
 - `npm run typecheck` 通过；
 - `npm test`：17 个测试文件 / 112 个用例通过；
-- `npm run build:web`：单文件网页，约 4.95 MB（gzip 1.77 MB）；
-- 本地 mock OpenAI 服务验证：流式发送 → 自动保存 → 刷新页面后 29/29 条仍在；标签页、关闭、新建、设置均通过浏览器 CDP 验收；
-- 示例数据：28 条导入对话 + API mock 对话；截图见 `docs/v4-*.png`。
+- `npm run build:web`：单文件网页，约 4.97 MB（gzip 1.78 MB）；
+- 浏览器 CDP 验收：空库 onboarding、加载演示数据、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
+- 本地 mock OpenAI 服务验证：流式发送 → 自动保存 → 刷新页面后数据仍在；截图见 `docs/v4-*.png`。
 
 ## 边界
 

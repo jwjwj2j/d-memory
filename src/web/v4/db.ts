@@ -1,8 +1,9 @@
-import type { UniversalConversation } from "./types";
+import type { PromptTemplate, UniversalConversation } from "./types";
 
 const DB_NAME = "ai-memory-v4";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE = "conversations";
+const TEMPLATE_STORE = "prompt_templates";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -17,6 +18,10 @@ function openDatabase(): Promise<IDBDatabase> {
         store.createIndex("updatedAt", "updatedAt");
         store.createIndex("createdAt", "createdAt");
         store.createIndex("source", "source");
+      }
+      if (!db.objectStoreNames.contains(TEMPLATE_STORE)) {
+        const templates = db.createObjectStore(TEMPLATE_STORE, { keyPath: "id" });
+        templates.createIndex("createdAt", "createdAt");
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -101,4 +106,30 @@ export async function countConversations(): Promise<number> {
   const count = await requestResult(tx.objectStore(STORE).count());
   await done;
   return count;
+}
+
+
+export async function listPromptTemplates(): Promise<PromptTemplate[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(TEMPLATE_STORE, "readonly");
+  const done = transactionDone(tx);
+  const all = await requestResult(tx.objectStore(TEMPLATE_STORE).getAll() as IDBRequest<PromptTemplate[]>);
+  await done;
+  return all.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function putPromptTemplate(template: PromptTemplate): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(TEMPLATE_STORE, "readwrite");
+  const done = transactionDone(tx);
+  tx.objectStore(TEMPLATE_STORE).put(template);
+  await done;
+}
+
+export async function deletePromptTemplate(id: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(TEMPLATE_STORE, "readwrite");
+  const done = transactionDone(tx);
+  tx.objectStore(TEMPLATE_STORE).delete(id);
+  await done;
 }

@@ -2,6 +2,13 @@ import type { ChatPlatform } from "../../types";
 
 export type UniversalRole = "user" | "assistant" | "system";
 
+export interface MemoryReference {
+  conversationId: string;
+  title: string;
+  snippet: string;
+  score: number;
+}
+
 export interface UniversalMessage {
   id: string;
   role: UniversalRole;
@@ -11,6 +18,8 @@ export interface UniversalMessage {
   /** 这条消息是否由 V4 的 API 对话生成。 */
   source?: "import" | "api";
   model?: string;
+  /** 助手回答时挂载的本地历史记忆；用于结果溯源。 */
+  memoryRefs?: MemoryReference[];
 }
 
 /**
@@ -30,6 +39,14 @@ export interface UniversalConversation {
   starred?: boolean;
   /** 导入来源文件名，便于用户理解数据从哪里来。 */
   importedFrom?: string;
+}
+
+export interface PromptTemplate {
+  id: string;
+  title: string;
+  content: string;
+  createdAt: number;
+  sourceConversationId?: string;
 }
 
 export interface ApiConfig {
@@ -54,6 +71,8 @@ export interface TabState {
   inputDraft?: string;
   /** KeepAlive 滚动位置。 */
   scrollTop?: number;
+  /** 是否挂载本地历史记忆，默认开启。 */
+  memoryMounted?: boolean;
 }
 
 export const DEFAULT_API_CONFIG: ApiConfig = {

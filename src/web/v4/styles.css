@@ -779,3 +779,85 @@ h1, h2, h3 { line-height: 1.25; }
 .context-hint[hidden],
 .stop-button[hidden],
 .send-button[hidden] { display: none !important; }
+
+/* ------------------------------------------------------------------ */
+/* 阶段四—六：记忆挂载 / 模板 / 引导 / 防呆                            */
+/* ------------------------------------------------------------------ */
+
+.onboarding-card {
+  margin: 0 0 16px;
+  padding: 20px;
+  border: 1px solid rgba(47,129,247,.45);
+  border-radius: var(--radius-lg);
+  background:
+    radial-gradient(600px 200px at 10% 0%, rgba(47,129,247,.16), transparent 70%),
+    var(--panel);
+  box-shadow: 0 18px 50px rgba(0,0,0,.18);
+}
+.onboarding-card[hidden] { display: none !important; }
+.onboarding-card h2 { margin: 6px 0 6px; font-size: 22px; letter-spacing: -.02em; }
+.onboarding-card > p:not(.eyebrow) { max-width: 620px; margin: 0 0 14px; color: var(--text-dim); }
+.onboarding-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.onboarding-foot { display: block; margin-top: 12px; color: var(--text-muted); font-family: var(--mono); font-size: 10px; }
+
+.conversation-head-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.icon-button.danger { color: var(--danger); border-color: rgba(248,81,73,.28); }
+.icon-button.danger:hover { background: rgba(248,81,73,.1); }
+
+.composer-tools { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.memory-toggle, .template-button {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 28px; padding: 3px 9px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--panel); color: var(--text-dim);
+  font-size: 11px;
+}
+.memory-toggle.is-on { color: var(--accent-strong); border-color: rgba(47,129,247,.5); background: var(--accent-soft); }
+.template-button:hover, .memory-toggle:hover { color: var(--text); border-color: #484f58; }
+
+.api-error {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 8px; padding: 9px 11px;
+  border: 1px solid rgba(248,81,73,.35); border-radius: var(--radius-sm);
+  background: rgba(248,81,73,.08); color: #ffb4ad; font-size: 12px;
+}
+.api-error[hidden] { display: none !important; }
+.api-error-actions { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.api-error-actions a { color: #ffdcd8; text-decoration: underline; }
+
+.message-meta .message-action { margin-left: auto; }
+.message-action.extract-template {
+  opacity: 0; color: var(--text-muted); font-size: 10px; letter-spacing: .02em;
+  transition: opacity .15s ease, color .15s ease;
+}
+.message.is-assistant:hover .message-action.extract-template,
+.message-action.extract-template:focus-visible { opacity: 1; }
+.message-action.extract-template:hover { color: var(--accent-strong); }
+
+.memory-refs { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.memory-refs summary { cursor: pointer; color: var(--text-dim); font-family: var(--mono); font-size: 10px; }
+.memory-ref-list { display: grid; gap: 4px; margin-top: 7px; }
+.memory-ref {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 7px 9px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm);
+  background: var(--panel); color: var(--text-dim); text-align: left; font-size: 11px;
+}
+.memory-ref:hover { border-color: var(--accent); color: var(--text); }
+.memory-ref span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-ref span:last-child { flex: 0 0 auto; color: var(--accent-strong); }
+
+.template-card { width: min(720px, 94vw); }
+.template-list { display: grid; gap: 8px; max-height: 62vh; overflow: auto; padding: 4px 22px 22px; }
+.template-item {
+  display: grid; gap: 4px; padding: 11px 12px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--panel-soft);
+}
+.template-item:hover { border-color: var(--accent); }
+.template-item-title { color: var(--text); font-weight: 650; }
+.template-item-preview { color: var(--text-dim); font-size: 11px; line-height: 1.5; }
+.template-item-meta { color: var(--text-muted); font-family: var(--mono); font-size: 9px; }
+.template-empty { padding: 30px 10px; color: var(--text-dim); text-align: center; display: grid; gap: 4px; }
+
+.toast.is-undo { display: flex; align-items: center; gap: 14px; }
+.toast-undo { color: var(--accent-strong); font-weight: 650; text-decoration: underline; }

@@ -5,12 +5,24 @@ import { setupWindowChrome } from "../tauri";
 import { extractKeywords } from "../keywords";
 import { hardenCodeBlocks, renderMarkdown } from "../markdown";
 import { buildHeatmap } from "../stats";
-import { testConnection, completeOnce, streamCompletion, type ChatMessage } from "./api";
-import { listConversations, putConversation, putConversations } from "./db";
+import { ApiError, apiErrorText, testConnection, completeOnce, streamCompletion, type ChatMessage } from "./api";
+import {
+  deleteConversation as deleteConversationDb,
+  listConversations,
+  listPromptTemplates,
+  putConversation,
+  putConversations,
+  putPromptTemplate,
+  deletePromptTemplate,
+} from "./db";
 import { importHistoryFile } from "./import";
+import { buildMemorySystemPrompt, retrieveMemory } from "./memory";
+import { createDemoConversations } from "./demo";
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type MemoryReference,
+  type PromptTemplate,
   type TabState,
   type UniversalConversation,
   type UniversalMessage,
@@ -34,8 +46,11 @@ const settingsModel = document.getElementById("settings-model") as HTMLInputElem
 const settingsStatus = document.getElementById("settings-status") as HTMLElement;
 const settingsStorage = document.getElementById("settings-storage") as HTMLElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
+const templateModal = document.getElementById("template-modal") as HTMLElement;
+const templateList = document.getElementById("template-list") as HTMLElement;
 
 let conversations: UniversalConversation[] = [];
+let templates: PromptTemplate[] = [];
 let settings = loadSettings();
 let tabs: TabState[] = [
   { id: DASHBOARD_TAB, kind: "dashboard", title: "全局洞察" },
@@ -45,6 +60,7 @@ let activeAbort: AbortController | null = null;
 let streamingTabId: string | null = null;
 let dragTabId: string | null = null;
 let toastTimer = 0;
+let undoTimer = 0;
 
 interface PanelState {
   element: HTMLElement;
@@ -95,9 +111,23 @@ function updateModelBadge(): void {
 
 function showToast(message: string): void {
   window.clearTimeout(toastTimer);
+  window.clearTimeout(undoTimer);
   toastEl.textContent = message;
   toastEl.classList.add("is-visible");
   toastTimer = window.setTimeout(() => toastEl.classList.remove("is-visible"), 2600);
+}
+
+function showUndoToast(message: string, onUndo: () => void): void {
+  window.clearTimeout(toastTimer);
+  window.clearTimeout(undoTimer);
+  toastEl.innerHTML = `<span>${escapeHtml(message)}</span><button type="button" class="toast-undo">撤销</button>`;
+  toastEl.classList.add("is-visible", "is-undo");
+  toastEl.querySelector<HTMLButtonElement>(".toast-undo")?.addEventListener("click", () => {
+    window.clearTimeout(undoTimer);
+    toastEl.classList.remove("is-visible", "is-undo");
+    onUndo();
+  });
+  undoTimer = window.setTimeout(() => toastEl.classList.remove("is-visible", "is-undo"), 10_000);
 }
 
 function uid(prefix: string): string {
@@ -261,6 +291,8 @@ function setActiveTab(id: string): void {
     const previousPanel = panelState.get(previous.id)?.element;
     const previousScroller = previousPanel?.querySelector<HTMLElement>(".conv-scroll");
     if (previousScroller) previous.scrollTop = previousScroller.scrollTop;
+    const previousInput = previousPanel?.querySelector<HTMLTextAreaElement>("[data-composer]");
+    if (previousInput) previous.inputDraft = previousInput.value;
   }
   activeTabId = id;
   renderTabs();
@@ -538,6 +570,16 @@ function ensureDashboardPanel(): HTMLElement {
         </div>
         <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
       </header>
+      <section class="onboarding-card" data-onboarding hidden>
+        <p class="eyebrow">FIRST RUN / 三十秒开始</p>
+        <h2>让本地记忆开始生长</h2>
+        <p>你的对话只保存在本机 IndexedDB。先导入自己的历史，或加载一份演示记忆看看它如何工作。</p>
+        <div class="onboarding-actions">
+          <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
+          <button class="button secondary" type="button" data-action="load-demo">加载演示数据</button>
+        </div>
+        <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
+      </section>
       <div class="stats-grid">
         <article class="stat-card"><span class="stat-label">对话</span><strong data-stat="conversations">0</strong><span class="stat-foot">全部记忆</span></article>
         <article class="stat-card"><span class="stat-label">消息</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
@@ -568,6 +610,8 @@ function refreshDashboard(): void {
   const state = panelState.get(DASHBOARD_TAB);
   if (!state?.charts) return;
   const stats = buildDashboardStats();
+  const onboarding = state.element.querySelector<HTMLElement>("[data-onboarding]");
+  if (onboarding) onboarding.hidden = stats.conversations > 0;
   state.element.querySelectorAll<HTMLElement>("[data-stat]").forEach((element) => {
     const key = element.dataset.stat as keyof DashboardStats;
     const value = stats[key] ?? 0;
@@ -584,12 +628,32 @@ function refreshDashboard(): void {
 function messageHtml(message: UniversalMessage, index: number): string {
   const isUser = message.role === "user";
   const isSystem = message.role === "system";
+  const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
+  const memoryRefs = refs.length
+    ? `<details class="memory-refs">
+        <summary>📎 已参考 ${refs.length} 篇本地记忆</summary>
+        <div class="memory-ref-list">
+          ${refs
+            .map(
+              (ref) => `<button type="button" class="memory-ref" data-memory-conversation="${escapeHtml(ref.conversationId)}">
+                <span>${escapeHtml(ref.title)}</span><span>打开记忆 →</span>
+              </button>`,
+            )
+            .join("")}
+        </div>
+      </details>`
+    : "";
+  const extract = !isUser && !isSystem && message.content.trim()
+    ? `<button type="button" class="message-action extract-template" data-action="extract-template" data-message-index="${index}">💡 提取为模板</button>`
+    : "";
   return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}">
     <header class="message-meta">
       <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
       <time>${formatDate(message.createdAt)}</time>
+      ${extract}
     </header>
     <div class="message-content">${renderMarkdown(message.content)}</div>
+    ${memoryRefs}
   </article>`;
 }
 
@@ -609,12 +673,20 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
         <h1 data-conv-title>新对话</h1>
         <p class="conversation-meta" data-conv-meta>尚未开始</p>
       </div>
-      <span class="context-badge" data-context-badge>CONTEXT · 10 MSG</span>
+      <div class="conversation-head-actions">
+        <button class="icon-button danger" type="button" data-action="delete-conversation" title="删除这段记忆" aria-label="删除这段记忆">⌫</button>
+        <span class="context-badge" data-context-badge>CONTEXT · 10 MSG</span>
+      </div>
     </header>
     <div class="conv-scroll">
       <div class="messages" data-messages></div>
     </div>
     <div class="composer-wrap">
+      <div class="composer-tools">
+        <button type="button" class="memory-toggle is-on" data-action="toggle-memory" aria-pressed="true">🧠 挂载历史记忆</button>
+        <button type="button" class="template-button" data-action="open-templates">⚡ 模板</button>
+      </div>
+      <div class="api-error" data-api-error hidden></div>
       <div class="context-hint" data-context-hint hidden>
         <span>内容较长，是否先提炼摘要以节省 API 费？</span>
         <button type="button" class="text-button" data-action="summary">提炼摘要</button>
@@ -659,6 +731,13 @@ function refreshConversationPanel(tab: TabState): void {
     : "从一个问题开始，回答会自动沉淀为本地记忆。";
   badgeEl.textContent = summaryMode.has(tab.id) ? "SUMMARY MODE" : "CONTEXT · 10 MSG";
   badgeEl.classList.toggle("is-summary", summaryMode.has(tab.id));
+  const memoryToggle = state.element.querySelector<HTMLButtonElement>('[data-action="toggle-memory"]');
+  if (memoryToggle) {
+    const mounted = tab.memoryMounted !== false;
+    memoryToggle.classList.toggle("is-on", mounted);
+    memoryToggle.setAttribute("aria-pressed", String(mounted));
+    memoryToggle.textContent = mounted ? "🧠 挂载历史记忆" : "🧠 历史记忆已关闭";
+  }
 
   if (conversation && conversation.messages.length > 0) {
     if (streamingTabId !== tab.id) {
@@ -773,6 +852,8 @@ async function sendMessage(tabId: string): Promise<void> {
   const prior = [...conversation.messages];
   const chars = prior.reduce((sum, message) => sum + message.content.length, 0);
   const useSummary = chars > 8000 && summaryMode.has(tabId);
+  const memoryRefs: MemoryReference[] =
+    tab.memoryMounted !== false ? retrieveMemory(text, conversations, conversation.id, 2) : [];
   const now = Date.now();
   const userMessage: UniversalMessage = {
     id: uid("msg"),
@@ -786,6 +867,7 @@ async function sendMessage(tabId: string): Promise<void> {
   conversation.updatedAt = now;
   if (isNew) conversation.title = text.slice(0, 34) || "新对话";
 
+  clearApiError(tabId);
   if (input) input.value = "";
   tab.inputDraft = "";
   const tabState = panelState.get(tabId);
@@ -821,6 +903,12 @@ async function sendMessage(tabId: string): Promise<void> {
     } else {
       contextMessages = [...contextMessages, { role: "user", content: text }];
     }
+    if (memoryRefs.length > 0) {
+      contextMessages = [
+        { role: "system", content: buildMemorySystemPrompt(memoryRefs) },
+        ...contextMessages,
+      ];
+    }
 
     assistantMessage = {
       id: uid("msg"),
@@ -829,6 +917,7 @@ async function sendMessage(tabId: string): Promise<void> {
       createdAt: Date.now(),
       source: "api",
       model: settings.model,
+      memoryRefs,
     };
     conversation.messages.push(assistantMessage);
     const assistantIndex = conversation.messages.length - 1;
@@ -881,6 +970,7 @@ async function sendMessage(tabId: string): Promise<void> {
     streamingTabId = null;
     activeAbort = null;
     summaryMode.delete(tabId);
+    clearApiError(tabId);
     await reloadConversations(false);
     refreshConversationPanel(tab);
     refreshDashboard();
@@ -900,7 +990,154 @@ async function sendMessage(tabId: string): Promise<void> {
     await reloadConversations(false);
     refreshConversationPanel(tab);
     updateStreamingUi(tabId, false, `生成失败：${message}`);
-    showToast(`生成失败：${message}`);
+    showApiError(tabId, error);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 记忆挂载 / 模板 / 防呆                                             */
+/* ------------------------------------------------------------------ */
+
+function clearApiError(tabId: string): void {
+  const el = panelState.get(tabId)?.element.querySelector<HTMLElement>("[data-api-error]");
+  if (el) {
+    el.hidden = true;
+    el.innerHTML = "";
+  }
+}
+
+function showApiError(tabId: string, error: unknown): void {
+  const el = panelState.get(tabId)?.element.querySelector<HTMLElement>("[data-api-error]");
+  if (!el) return;
+  const text = apiErrorText(error);
+  const status = error instanceof ApiError ? error.status : 0;
+  const recharge =
+    status === 429
+      ? `<a href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener">去官方充值 →</a>`
+      : "";
+  const settingsAction =
+    status === 401
+      ? `<button type="button" class="text-button" data-action="open-settings">打开设置</button>`
+      : "";
+  el.innerHTML = `<span>${escapeHtml(text)}</span><span class="api-error-actions">${settingsAction}${recharge}</span>`;
+  el.hidden = false;
+  showToast(text);
+}
+
+async function loadDemoData(): Promise<void> {
+  if (conversations.length > 0 && !window.confirm("当前已有本地记忆。加载演示数据会追加示例对话，是否继续？")) return;
+  const demo = createDemoConversations();
+  await putConversations(demo);
+  await reloadConversations();
+  showToast(`已加载 ${demo.length} 条演示记忆`);
+}
+
+async function deleteCurrentConversation(tabId: string): Promise<void> {
+  const tab = tabs.find((item) => item.id === tabId);
+  const conversation = tab ? getConversation(tab) : undefined;
+  if (!tab || !conversation) return;
+  const title = conversationTitle(conversation);
+  if (!window.confirm(`删除《${title}》？\n\n这会从本机 IndexedDB 永久删除该对话；删除后 10 秒内可撤销。`)) return;
+  const snapshot = JSON.parse(JSON.stringify(conversation)) as UniversalConversation;
+  await deleteConversationDb(conversation.id);
+  const affected = tabs.filter((item) => item.conversationId === conversation.id);
+  for (const item of affected) {
+    panelState.get(item.id)?.element.remove();
+    panelState.delete(item.id);
+    summaryMode.delete(item.id);
+    draftAssistant.delete(item.id);
+  }
+  tabs = tabs.filter((item) => item.conversationId !== conversation.id);
+  conversations = conversations.filter((item) => item.id !== conversation.id);
+  await reloadConversations(false);
+  renderSidebar();
+  refreshDashboard();
+  setActiveTab(DASHBOARD_TAB);
+  renderTabs();
+  showUndoToast(`已删除《${title}》`, () => {
+    void (async () => {
+      await putConversation(snapshot);
+      await reloadConversations();
+      openConversation(snapshot.id);
+      showToast("已恢复对话");
+    })();
+  });
+}
+
+function templateItemHtml(template: PromptTemplate): string {
+  return `<button type="button" class="template-item" data-template-id="${escapeHtml(template.id)}">
+    <span class="template-item-title">${escapeHtml(template.title)}</span>
+    <span class="template-item-preview">${escapeHtml(template.content.slice(0, 140))}</span>
+    <span class="template-item-meta">${formatDate(template.createdAt)} · 点击填入输入框</span>
+  </button>`;
+}
+
+function renderTemplateList(): void {
+  if (!templateList) return;
+  templateList.innerHTML = templates.length
+    ? templates.map(templateItemHtml).join("")
+    : `<div class="template-empty"><span>还没有模板</span><span>在任意 AI 回答上悬停，点击「提取为模板」</span></div>`;
+}
+
+async function openTemplateModal(): Promise<void> {
+  templates = await listPromptTemplates();
+  renderTemplateList();
+  templateModal.classList.remove("hidden");
+}
+
+function closeTemplateModal(): void {
+  templateModal.classList.add("hidden");
+}
+
+function applyTemplate(templateId: string): void {
+  const template = templates.find((item) => item.id === templateId);
+  const active = getActiveTab();
+  if (!template || active.kind !== "conversation") {
+    if (template) showToast("请先打开一个对话，再调用模板");
+    return;
+  }
+  const input = panelState.get(active.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+  if (!input) return;
+  input.value = template.content;
+  active.inputDraft = template.content;
+  input.focus();
+  closeTemplateModal();
+  showToast("模板已填入输入框，请替换 {{变量}}");
+}
+
+async function extractTemplate(tabId: string, messageIndex: number): Promise<void> {
+  const tab = tabs.find((item) => item.id === tabId);
+  const conversation = tab ? getConversation(tab) : undefined;
+  const target = conversation?.messages[messageIndex];
+  if (!tab || !conversation || !target || target.role !== "assistant" || !target.content.trim()) return;
+  const context = conversation.messages
+    .slice(Math.max(0, messageIndex - 5), messageIndex + 1)
+    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
+    .join("\n\n");
+  showToast("正在提取通用模板…");
+  try {
+    const content = await completeOnce(settings, [
+      {
+        role: "system",
+        content:
+          "你是提示词工程师。请把下面的对话提取成一个可复用的通用 System Prompt，保留任务目标、输入约束、步骤、输出格式和失败处理。" +
+          "可替换信息使用 {{变量名}}；不要加入对话中的具体隐私内容。只输出提示词正文，不要解释。",
+      },
+      { role: "user", content: context },
+    ]);
+    if (!content.trim()) throw new Error("模型没有返回模板内容");
+    const template: PromptTemplate = {
+      id: uid("tpl"),
+      title: `${conversationTitle(conversation).slice(0, 18)} · 模板`,
+      content: content.trim(),
+      createdAt: Date.now(),
+      sourceConversationId: conversation.id,
+    };
+    await putPromptTemplate(template);
+    templates = await listPromptTemplates();
+    showToast("已存入本地模板库");
+  } catch (error) {
+    showApiError(tabId, error);
   }
 }
 
@@ -957,7 +1194,11 @@ async function testApi(): Promise<void> {
     settingsStatus.textContent = "连接成功 · API 可用";
     settingsStatus.classList.add("is-ok");
   } catch (error) {
-    settingsStatus.textContent = error instanceof Error ? error.message : String(error);
+    const text = apiErrorText(error);
+    settingsStatus.innerHTML =
+      error instanceof ApiError && error.status === 429
+        ? `${escapeHtml(text)} <a href="https://platform.deepseek.com/top_up" target="_blank" rel="noopener">去官方充值 →</a>`
+        : escapeHtml(text);
     settingsStatus.classList.add("is-error");
   } finally {
     settings = previous;
@@ -1028,6 +1269,12 @@ function bindEvents(): void {
   settingsModal.addEventListener("click", (event) => {
     if (event.target === settingsModal) closeSettings();
   });
+  document.getElementById("template-close")?.addEventListener("click", closeTemplateModal);
+  templateModal.addEventListener("click", (event) => {
+    if (event.target === templateModal) closeTemplateModal();
+    const item = (event.target as HTMLElement).closest<HTMLElement>("[data-template-id]");
+    if (item?.dataset.templateId) applyTemplate(item.dataset.templateId);
+  });
 
   searchEl.addEventListener("input", renderSidebar);
   document.addEventListener("keydown", (event) => {
@@ -1097,6 +1344,19 @@ function bindEvents(): void {
     const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
     const active = getActiveTab();
     if (action === "import-history") fileInput.click();
+    if (action === "load-demo") void loadDemoData();
+    if (action === "open-settings") openSettings();
+    if (action === "open-templates") void openTemplateModal();
+    if (action === "toggle-memory") {
+      active.memoryMounted = active.memoryMounted === false;
+      refreshConversationPanel(active);
+      showToast(active.memoryMounted === false ? "已关闭历史记忆挂载" : "已开启历史记忆挂载");
+    }
+    if (action === "extract-template") {
+      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
+      if (Number.isInteger(index)) void extractTemplate(active.id, index);
+    }
+    if (action === "delete-conversation") void deleteCurrentConversation(active.id);
     if (action === "summary") {
       summaryMode.add(active.id);
       refreshConversationPanel(active);
@@ -1107,6 +1367,11 @@ function bindEvents(): void {
     }
     if (action === "stop" && activeAbort) {
       activeAbort.abort();
+    }
+    const memoryRef = target.closest<HTMLElement>("[data-memory-conversation]");
+    if (memoryRef?.dataset.memoryConversation) {
+      openConversation(memoryRef.dataset.memoryConversation);
+      return;
     }
     const suggestion = target.closest<HTMLElement>("[data-suggestion]");
     if (suggestion?.dataset.suggestion) {
@@ -1160,6 +1425,7 @@ function bindEvents(): void {
 async function boot(): Promise<void> {
   bindEvents();
   updateModelBadge();
+  templates = await listPromptTemplates().catch(() => []);
   await reloadConversations(false);
   renderSidebar();
   ensureDashboardPanel();
