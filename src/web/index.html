@@ -10,15 +10,10 @@
   <body>
     <div id="app">
       <aside class="sidebar" id="sidebar">
-        <header class="sidebar-top">
+        <header class="sidebar-top" data-tauri-drag-region>
           <div class="brand">
             <div class="brand-mark">AI</div>
             <span class="brand-label">记忆中枢 / v4.0</span>
-          </div>
-          <div class="window-hint" id="window-controls" aria-label="窗口控制">
-            <button type="button" data-window-action="minimize" aria-label="最小化">−</button>
-            <button type="button" data-window-action="maximize" aria-label="最大化">□</button>
-            <button type="button" data-window-action="close" aria-label="关闭">×</button>
           </div>
         </header>
 
@@ -36,12 +31,17 @@
         <nav class="history" id="history" aria-label="历史对话"></nav>
 
         <footer class="sidebar-footer">
+          <div class="footer-row footer-tools">
+            <button id="import-button" type="button" class="footer-button" title="导入历史 JSON / ZIP">
+              <span class="footer-icon">⇧</span><span>导入历史</span>
+            </button>
+            <button id="tab-settings" type="button" class="footer-button" title="设置">
+              <span class="footer-icon">⚙</span><span>设置</span>
+            </button>
+          </div>
           <div class="footer-row">
             <button id="open-dashboard" type="button" class="footer-button is-active">
-              <span class="footer-icon">◫</span><span>洞察</span>
-            </button>
-            <button id="open-settings" type="button" class="footer-button">
-              <span class="footer-icon">⚙</span><span>设置</span>
+              <span class="footer-icon">◫</span><span>全局洞察</span>
             </button>
           </div>
           <div class="model-badge" id="model-badge">未配置 API</div>
@@ -49,10 +49,11 @@
       </aside>
 
       <main class="workspace">
-        <header class="tabs" id="tabs" role="tablist" aria-label="打开的标签"></header>
-        <div class="workspace-actions" aria-label="工作区操作">
-          <button id="import-button" type="button" class="icon-button" title="导入历史 JSON / ZIP">⇧</button>
-          <button id="tab-settings" type="button" class="icon-button" title="设置">⚙</button>
+        <header class="tabs" id="tabs" role="tablist" aria-label="打开的标签" data-tauri-drag-region></header>
+        <div class="window-hint" id="window-controls" aria-label="窗口控制">
+          <button type="button" data-window-action="minimize" aria-label="最小化">−</button>
+          <button type="button" data-window-action="maximize" aria-label="最大化">□</button>
+          <button type="button" data-window-action="close" aria-label="关闭">×</button>
         </div>
         <div class="panels" id="panels"></div>
       </main>
@@ -72,6 +73,18 @@
         </header>
 
         <div class="settings-body">
+          <div class="settings-block">
+            <h3>主题模式</h3>
+            <p>界面与图表会随主题无缝切换，也可以在系统深浅色间自动跟随。</p>
+            <div class="theme-switch" role="radiogroup" aria-label="主题模式">
+              <button type="button" data-theme-mode="dark">暗色</button>
+              <button type="button" data-theme-mode="light">亮色</button>
+              <button type="button" data-theme-mode="system">跟随系统</button>
+            </div>
+          </div>
+
+          <div class="settings-divider"></div>
+
           <div class="settings-block">
             <h3>模型提供商</h3>
             <p>多套 API 配置保存在本机；聊天顶部可随时切换，后续请求立即使用新模型。</p>

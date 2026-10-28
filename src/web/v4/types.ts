@@ -70,14 +70,17 @@ export interface ProviderConfig extends ApiConfig {
   lastTestedAt?: number;
 }
 
+export type ThemeMode = "dark" | "light" | "system";
+
 export interface AppSettings {
   providers: ProviderConfig[];
   activeProviderId: string | null;
+  theme: ThemeMode;
 }
 
 export interface TabState {
   id: string;
-  kind: "dashboard" | "conversation";
+  kind: "dashboard" | "conversation" | "search";
   title: string;
   conversationId?: string;
   /** 新对话但尚未发送消息时使用。 */
@@ -88,6 +91,8 @@ export interface TabState {
   scrollTop?: number;
   /** 是否挂载本地历史记忆，默认开启。 */
   memoryMounted?: boolean;
+  /** 意图搜索标签的查询词。 */
+  searchQuery?: string;
 }
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
@@ -111,4 +116,5 @@ export const PROVIDER_PRESETS: Record<ProviderPreset, ProviderPresetInfo> = {
 export const DEFAULT_SETTINGS: AppSettings = {
   providers: [],
   activeProviderId: null,
+  theme: "dark",
 };

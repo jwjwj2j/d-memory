@@ -133,7 +133,11 @@ function isLegacyMockConversation(conversation: UniversalConversation): boolean 
 async function purgeLegacyMockArtifacts(): Promise<void> {
   const cleanedProviders = settings.providers.filter((provider) => !isLegacyMockProvider(provider));
   if (cleanedProviders.length !== settings.providers.length) {
-    settings = { providers: cleanedProviders, activeProviderId: cleanedProviders[0]?.id ?? null };
+    settings = {
+      providers: cleanedProviders,
+      activeProviderId: cleanedProviders[0]?.id ?? null,
+      theme: settings.theme,
+    };
     saveSettings();
   }
   saveSettings();
@@ -178,7 +182,8 @@ function normalizeSettings(raw: Partial<AppSettings> & { baseUrl?: string; apiKe
   const active = providers.some((provider) => provider.id === raw.activeProviderId)
     ? (raw.activeProviderId as string)
     : (providers[0]?.id ?? null);
-  return { providers, activeProviderId: active };
+  const theme = raw.theme === "light" || raw.theme === "system" ? raw.theme : "dark";
+  return { providers, activeProviderId: active, theme };
 }
 
 function loadSettings(): AppSettings {
@@ -189,6 +194,34 @@ function loadSettings(): AppSettings {
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
+}
+
+function resolvedTheme(mode = settings.theme): "dark" | "light" {
+  if (mode === "light") return "light";
+  if (mode === "dark") return "dark";
+  return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+function applyTheme(): void {
+  const theme = resolvedTheme();
+  document.documentElement.dataset.theme = theme;
+  document.documentElement.style.colorScheme = theme;
+  document.querySelectorAll<HTMLElement>("[data-theme-mode]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.themeMode === settings.theme);
+  });
+}
+
+function setTheme(mode: AppSettings["theme"]): void {
+  settings.theme = mode;
+  saveSettings();
+  applyTheme();
+  refreshDashboard();
+  // 图表颜色来自主题变量，切主题后重建一次。
+  window.setTimeout(() => {
+    const charts = panelState.get(DASHBOARD_TAB)?.charts;
+    charts?.heat.setOption(buildHeatmapOption(), true);
+    charts?.word.setOption(buildWordCloudOption(), true);
+  }, 60);
 }
 
 function activeProvider(): ProviderConfig | undefined {
@@ -337,10 +370,11 @@ function renderSidebar(): void {
   const query = searchEl.value.trim().toLowerCase();
   const filtered = sortedConversations().filter((conversation) => matchConversation(conversation, query));
   if (filtered.length === 0) {
+    const intentSearch = query.length >= 8;
     historyEl.innerHTML = `<div class="history-empty">
       <span class="history-empty-icon">⌁</span>
-      <p>${query ? "没有匹配的记忆" : "还没有对话"}</p>
-      <span>${query ? "试试更短的关键词" : "新建对话，或导入历史 JSON"}</span>
+      <p>${query ? (intentSearch ? "已开启 AI 搜索" : "没有匹配的记忆") : "还没有对话"}</p>
+      <span>${query ? (intentSearch ? "结果在右侧「AI 搜索」标签" : "试试更短的关键词") : "新建对话，或导入历史 JSON"}</span>
     </div>`;
     return;
   }
@@ -390,6 +424,7 @@ function renderSidebar(): void {
 
 function tabTitle(tab: TabState): string {
   if (tab.kind === "dashboard") return "全局洞察";
+  if (tab.kind === "search") return "AI 搜索";
   const conversation = getConversation(tab);
   return conversation ? conversationTitle(conversation) : tab.title || "新对话";
 }
@@ -436,6 +471,7 @@ function setActiveTab(id: string): void {
   }
   const tab = getActiveTab();
   if (tab.kind === "dashboard") ensureDashboardPanel();
+  else if (tab.kind === "search") ensureSearchPanel(tab);
   else ensureConversationPanel(tab);
   const panel = panelState.get(id)?.element;
   if (panel) {
@@ -471,6 +507,119 @@ function openConversation(conversationId: string): void {
     tabs.push(tab);
   }
   setActiveTab(tab.id);
+}
+
+let searchDebounce = 0;
+let searchRequestSeq = 0;
+
+function ensureSearchPanel(tab: TabState): HTMLElement {
+  const existing = panelState.get(tab.id);
+  if (existing) {
+    refreshSearchPanel(tab);
+    return existing.element;
+  }
+  const section = document.createElement("section");
+  section.className = "tab-panel search-panel";
+  section.dataset.tabId = tab.id;
+  section.innerHTML = `
+    <div class="search-panel-scroll">
+      <header class="search-panel-head">
+        <p class="eyebrow">INTENT SEARCH / LOCAL MEMORY</p>
+        <h1>AI 搜索结果</h1>
+        <p data-search-query></p>
+      </header>
+      <section class="search-result-block">
+        <div class="search-block-head"><h3>本地记忆片段</h3><span data-search-count></span></div>
+        <div class="search-local-list" data-search-local></div>
+      </section>
+      <section class="search-result-block">
+        <div class="search-block-head"><h3>AI 摘要</h3><span class="search-live">本地检索 + 当前模型</span></div>
+        <div class="search-summary" data-search-summary></div>
+      </section>
+    </div>`;
+  panelsEl.append(section);
+  panelState.set(tab.id, { element: section });
+  refreshSearchPanel(tab);
+  return section;
+}
+
+function refreshSearchPanel(tab: TabState): void {
+  const state = panelState.get(tab.id);
+  if (!state) return;
+  const query = tab.searchQuery?.trim() ?? "";
+  const queryEl = state.element.querySelector<HTMLElement>("[data-search-query]");
+  const countEl = state.element.querySelector<HTMLElement>("[data-search-count]");
+  const localEl = state.element.querySelector<HTMLElement>("[data-search-local]");
+  const summaryEl = state.element.querySelector<HTMLElement>("[data-search-summary]");
+  if (!queryEl || !countEl || !localEl || !summaryEl) return;
+  const refs = query ? retrieveMemory(query, conversations, undefined, 6) : [];
+  queryEl.textContent = `「${query}」· 先检索本地 ${conversations.length} 条记忆，再交给模型总结。`;
+  countEl.textContent = `${refs.length} 个片段`;
+  localEl.innerHTML = refs.length
+    ? refs
+        .map(
+          (ref) => `<button class="search-local-item" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}">
+            <strong>${escapeHtml(ref.title)}</strong>
+            <span>${escapeHtml(ref.snippet)}</span>
+          </button>`,
+        )
+        .join("")
+    : `<div class="search-empty">本地记忆里没有匹配片段；仍然可以向模型提问。</div>`;
+  if (!query) {
+    summaryEl.innerHTML = `<p class="search-empty">输入一个较长的问题，自动触发本地检索与 AI 总结。</p>`;
+    return;
+  }
+  if (!activeProvider()?.apiKey.trim()) {
+    summaryEl.innerHTML = `<p class="search-empty">配置模型 API 后，会在这里生成基于本地片段的总结。</p>`;
+    return;
+  }
+  const seq = ++searchRequestSeq;
+  summaryEl.innerHTML = `<div class="search-loading"><span class="typing-dots"><i></i><i></i><i></i></span> 正在阅读本地记忆并总结…</div>`;
+  const context = refs
+    .map((ref, index) => `[片段 ${index + 1}] ${ref.title}\n${ref.snippet}`)
+    .join("\n\n");
+  void completeOnce(activeApiConfig(), [
+    {
+      role: "system",
+      content:
+        "你是一个本地记忆搜索助手。请只依据用户提供的本地记忆片段回答搜索意图；如果片段不足，要明确说明，不要编造。输出简洁、可执行的中文总结。",
+    },
+    { role: "user", content: `搜索意图：${query}\n\n本地记忆：\n${context || "（无匹配）"}` },
+  ])
+    .then((answer) => {
+      if (seq !== searchRequestSeq) return;
+      summaryEl.innerHTML = answer.trim()
+        ? renderMarkdown(answer)
+        : `<p class="search-empty">模型没有返回内容。</p>`;
+      hardenCodeBlocks(summaryEl);
+    })
+    .catch((error) => {
+      if (seq !== searchRequestSeq) return;
+      summaryEl.innerHTML = `<p class="api-error-inline">${escapeHtml(apiErrorText(error))}</p>`;
+    });
+}
+
+function openIntentSearch(query: string): void {
+  const text = query.trim();
+  if (!text) return;
+  let tab = tabs.find((item) => item.kind === "search");
+  if (!tab) {
+    tab = { id: "search", kind: "search", title: "AI 搜索", searchQuery: text };
+    tabs.push(tab);
+  } else {
+    tab.searchQuery = text;
+  }
+  setActiveTab(tab.id);
+  refreshSearchPanel(tab);
+}
+
+function handleSearchInput(): void {
+  renderSidebar();
+  window.clearTimeout(searchDebounce);
+  const query = searchEl.value.trim();
+  if (query.length >= 8) {
+    searchDebounce = window.setTimeout(() => openIntentSearch(query), 650);
+  }
 }
 
 function createDraftTab(): void {
@@ -565,6 +714,14 @@ function formatNumber(value: number): string {
 }
 
 function buildHeatmapOption(): echarts.EChartsOption {
+  const light = resolvedTheme() === "light";
+  const chartText = light ? "#57606a" : "#6e7681";
+  const tooltipBg = light ? "#ffffff" : "#161b22";
+  const tooltipBorder = light ? "#d8dee4" : "#30363d";
+  const tooltipText = light ? "#24292f" : "#c9d1d9";
+  const emptyCell = light ? "#f0f2f5" : "#0d1117";
+  const cellBorder = light ? "#e1e6ed" : "#21262d";
+  const heatInRange = light ? ["#eef2f7", "#79b8ff", "#0969da"] : ["#161b22", "#1f3a5f", "#2f81f7"];
   const dayCounts = new Map<string, number>();
   for (const conversation of conversations) {
     for (const message of conversation.messages) {
@@ -579,9 +736,9 @@ function buildHeatmapOption(): echarts.EChartsOption {
   return {
     backgroundColor: "transparent",
     tooltip: {
-      backgroundColor: "#161b22",
-      borderColor: "#30363d",
-      textStyle: { color: "#c9d1d9", fontSize: 12 },
+      backgroundColor: tooltipBg,
+      borderColor: tooltipBorder,
+      textStyle: { color: tooltipText, fontSize: 12 },
       formatter: (params: unknown) => {
         const value = params as { value?: [string, number] };
         return `${value.value?.[0] ?? ""} · ${value.value?.[1] ?? 0} 条消息`;
@@ -591,7 +748,7 @@ function buildHeatmapOption(): echarts.EChartsOption {
       show: false,
       min: 0,
       max: Math.max(4, ...dayCounts.values()),
-      inRange: { color: ["#161b22", "#1f3a5f", "#2f81f7"] },
+      inRange: { color: heatInRange },
     },
     calendar: {
       range: [start, end],
@@ -601,9 +758,9 @@ function buildHeatmapOption(): echarts.EChartsOption {
       bottom: 8,
       cellSize: ["auto", 12],
       splitLine: { show: false },
-      itemStyle: { color: "#0d1117", borderColor: "#21262d", borderWidth: 1 },
-      dayLabel: { color: "#6e7681", fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
-      monthLabel: { color: "#6e7681", fontSize: 10 },
+      itemStyle: { color: emptyCell, borderColor: cellBorder, borderWidth: 1 },
+      dayLabel: { color: chartText, fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
+      monthLabel: { color: chartText, fontSize: 10 },
       yearLabel: { show: false },
     },
     series: [
@@ -612,13 +769,21 @@ function buildHeatmapOption(): echarts.EChartsOption {
         coordinateSystem: "calendar",
         data,
         itemStyle: { borderRadius: 2 },
-        emphasis: { itemStyle: { borderColor: "#f0f6fc", borderWidth: 1 } },
+        emphasis: { itemStyle: { borderColor: chartText, borderWidth: 1 } },
       },
     ],
   };
 }
 
 function buildWordCloudOption(): echarts.EChartsOption {
+  const light = resolvedTheme() === "light";
+  const emptyText = light ? "#8c959f" : "#57606a";
+  const tooltipBg = light ? "#ffffff" : "#161b22";
+  const tooltipBorder = light ? "#d8dee4" : "#30363d";
+  const tooltipText = light ? "#24292f" : "#c9d1d9";
+  const palette = light
+    ? ["#0969da", "#1a7f37", "#8250df", "#bf3989", "#bc4c00", "#cf222e", "#57606a"]
+    : ["#58a6ff", "#79c0ff", "#a5d6ff", "#3fb950", "#d2a8ff", "#ffa657", "#f0883e"];
   const cacheKey = conversations
     .map((conversation) => `${conversation.id}:${conversation.updatedAt}`)
     .join("|");
@@ -645,7 +810,7 @@ function buildWordCloudOption(): echarts.EChartsOption {
           type: "text",
           left: "center",
           top: "middle",
-          style: { text: "还没有可分析的关键词", fill: "#57606a", fontSize: 12 },
+          style: { text: "还没有可分析的关键词", fill: emptyText, fontSize: 12 },
         },
       ],
       series: [],
@@ -654,9 +819,9 @@ function buildWordCloudOption(): echarts.EChartsOption {
   return {
     backgroundColor: "transparent",
     tooltip: {
-      backgroundColor: "#161b22",
-      borderColor: "#30363d",
-      textStyle: { color: "#c9d1d9", fontSize: 12 },
+      backgroundColor: tooltipBg,
+      borderColor: tooltipBorder,
+      textStyle: { color: tooltipText, fontSize: 12 },
       formatter: (params: unknown) => {
         const value = params as { name?: string; value?: number };
         return `${value.name ?? ""} · ${(value.value ?? 0).toFixed(1)}`;
@@ -676,10 +841,7 @@ function buildWordCloudOption(): echarts.EChartsOption {
         drawOutOfBound: false,
         textStyle: {
           fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace",
-          color: () =>
-            ["#58a6ff", "#79c0ff", "#a5d6ff", "#3fb950", "#d2a8ff", "#ffa657", "#f0883e"][
-              Math.floor(Math.random() * 7)
-            ],
+          color: () => palette[Math.floor(Math.random() * palette.length)],
         },
         data: words.map((word) => ({ name: word.word, value: word.score })),
       },
@@ -780,14 +942,17 @@ function messageHtml(message: UniversalMessage, index: number): string {
     ? `<button type="button" class="message-action extract-template" data-action="extract-template" data-message-index="${index}">💡 提取为模板</button>`
     : "";
   return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}">
-    <header class="message-meta">
-      <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
-      ${!isUser && !isSystem ? `<span class="message-provider">[${escapeHtml(message.providerName || message.model || "local")}]</span>` : ""}
-      <time>${formatDate(message.createdAt)}</time>
-      ${extract}
-    </header>
-    <div class="message-content">${renderMarkdown(message.content)}</div>
-    ${memoryRefs}
+    <div class="message-avatar" aria-hidden="true">${isUser ? "You" : isSystem ? "SYS" : "AI"}</div>
+    <div class="message-body">
+      <header class="message-meta">
+        <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
+        ${!isUser && !isSystem ? `<span class="message-provider">[${escapeHtml(message.providerName || message.model || "local")}]</span>` : ""}
+        <time>${formatDate(message.createdAt)}</time>
+        ${extract}
+      </header>
+      <div class="message-content">${renderMarkdown(message.content)}</div>
+      ${memoryRefs}
+    </div>
   </article>`;
 }
 
@@ -822,18 +987,19 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
         <button type="button" class="template-button" data-action="open-templates">⚡ 模板</button>
       </div>
       <div class="api-error" data-api-error hidden></div>
+      <div class="context-status" data-context-status hidden></div>
       <div class="context-hint" data-context-hint hidden>
         <span>内容较长，是否先提炼摘要以节省 API 费？</span>
         <button type="button" class="text-button" data-action="summary">提炼摘要</button>
       </div>
       <div class="composer">
         <div class="composer-top">
-          <textarea class="composer-input" data-composer rows="2" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
+          <textarea class="composer-input" data-composer rows="3" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
           <div class="composer-send-wrap">
             <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tab.id)}">
               <span class="send-label">发送</span><span class="send-key">↵</span>
             </button>
-            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tab.id)}" hidden>停止</button>
+            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tab.id)}" hidden>停止生成</button>
           </div>
         </div>
         <div class="composer-bottom">
@@ -856,6 +1022,7 @@ function refreshConversationPanel(tab: TabState): void {
   const metaEl = state.element.querySelector<HTMLElement>("[data-conv-meta]");
   const messagesEl = state.element.querySelector<HTMLElement>("[data-messages]");
   const hintEl = state.element.querySelector<HTMLElement>("[data-context-hint]");
+  const contextStatus = state.element.querySelector<HTMLElement>("[data-context-status]");
   const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
   const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
   if (!titleEl || !metaEl || !messagesEl || !hintEl || !badgeEl || !input) return;
@@ -901,6 +1068,15 @@ function refreshConversationPanel(tab: TabState): void {
   }
 
   const chars = conversation ? totalChars(conversation) : 0;
+  const hasContext = Boolean(conversation && conversation.messages.length > 0);
+  if (contextStatus) {
+    contextStatus.hidden = !hasContext;
+    contextStatus.innerHTML = hasContext
+      ? `<span class="context-status-dot"></span>上下文已连接（最近 ${Math.min(10, conversation!.messages.length)} 条）${
+          summaryMode.has(tab.id) ? `<span class="context-status-mode">摘要模式</span>` : ""
+        }`
+      : "";
+  }
   hintEl.hidden = chars <= 8000 || summaryMode.has(tab.id);
   const status = state.element.querySelector<HTMLElement>("[data-stream-status]");
   if (status && streamingTabId !== tab.id) {
@@ -1072,8 +1248,11 @@ async function sendMessage(tabId: string): Promise<void> {
       messagesEl.insertAdjacentHTML(
         "beforeend",
         `<article class="message is-assistant is-streaming" data-message-index="${assistantIndex}">
-          <header class="message-meta"><span class="message-role">MEMORY AI</span><time>正在生成</time></header>
-          <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
+          <div class="message-avatar" aria-hidden="true">AI</div>
+          <div class="message-body">
+            <header class="message-meta"><span class="message-role">MEMORY AI</span><time>正在生成</time></header>
+            <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
+          </div>
         </article>`,
       );
       scrollToBottom(tabId);
@@ -1397,7 +1576,18 @@ function saveProviderFromForm(): void {
   if (!draft) return;
   if (editingProviderId) {
     const index = settings.providers.findIndex((item) => item.id === editingProviderId);
-    if (index >= 0) settings.providers[index] = { ...settings.providers[index], ...draft, id: editingProviderId };
+    if (index >= 0) {
+      const previous = settings.providers[index];
+      const endpointChanged =
+        previous.baseUrl !== draft.baseUrl || previous.apiKey !== draft.apiKey || previous.model !== draft.model;
+      settings.providers[index] = {
+        ...previous,
+        ...draft,
+        id: editingProviderId,
+        status: endpointChanged ? "unknown" : draft.status,
+        lastTestedAt: endpointChanged ? undefined : draft.lastTestedAt,
+      };
+    }
   } else {
     settings.providers.push(draft);
     settings.activeProviderId = draft.id;
@@ -1444,6 +1634,7 @@ async function testProviderDraft(): Promise<void> {
 
 function openSettings(): void {
   renderProviderList();
+  applyTheme();
   settingsStorage.textContent = `${conversations.length} 条对话 · IndexedDB · 本机`;
   settingsModal.classList.remove("hidden");
 }
@@ -1550,6 +1741,11 @@ function bindEvents(): void {
     if (file) void importFile(file);
   });
   settingsModal.addEventListener("click", (event) => {
+    const themeButton = (event.target as HTMLElement).closest<HTMLElement>("[data-theme-mode]");
+    if (themeButton?.dataset.themeMode) {
+      setTheme(themeButton.dataset.themeMode as AppSettings["theme"]);
+      return;
+    }
     if (event.target === settingsModal) closeSettings();
   });
   document.getElementById("template-close")?.addEventListener("click", closeTemplateModal);
@@ -1559,7 +1755,14 @@ function bindEvents(): void {
     if (item?.dataset.templateId) applyTemplate(item.dataset.templateId);
   });
 
-  searchEl.addEventListener("input", renderSidebar);
+  searchEl.addEventListener("input", handleSearchInput);
+  searchEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      window.clearTimeout(searchDebounce);
+      openIntentSearch(searchEl.value);
+    }
+  });
   document.addEventListener("keydown", (event) => {
     const modifier = event.ctrlKey || event.metaKey;
     if (modifier && event.key.toLowerCase() === "k") {
@@ -1656,6 +1859,11 @@ function bindEvents(): void {
       openConversation(memoryRef.dataset.memoryConversation);
       return;
     }
+    const searchRef = target.closest<HTMLElement>("[data-search-conversation]");
+    if (searchRef?.dataset.searchConversation) {
+      openConversation(searchRef.dataset.searchConversation);
+      return;
+    }
     const suggestion = target.closest<HTMLElement>("[data-suggestion]");
     if (suggestion?.dataset.suggestion) {
       const input = panelState.get(active.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
@@ -1699,6 +1907,9 @@ function bindEvents(): void {
     charts?.heat.resize();
     charts?.word.resize();
   });
+  window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
+    if (settings.theme === "system") applyTheme();
+  });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1707,6 +1918,7 @@ function bindEvents(): void {
 
 async function boot(): Promise<void> {
   bindEvents();
+  applyTheme();
   updateModelBadge();
   updateProviderSelects();
   templates = await listPromptTemplates().catch(() => []);
