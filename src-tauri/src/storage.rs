@@ -116,7 +116,7 @@ pub fn get_storage_info(app: AppHandle) -> Result<StorageInfo, String> {
 }
 
 #[tauri::command]
-pub fn set_storage_path(app: AppHandle, path: String) -> Result<StorageInfo, String> {
+pub fn set_storage_path(app: AppHandle, path: String, migrate: Option<bool>) -> Result<StorageInfo, String> {
     let raw = path.trim();
     if raw.is_empty() {
         return Err("新路径不能为空".into());
@@ -127,7 +127,7 @@ pub fn set_storage_path(app: AppHandle, path: String) -> Result<StorageInfo, Str
     }
     let old = current_data_dir(&app)?;
     ensure_writable_dir(&candidate)?;
-    if old != candidate {
+    if old != candidate && migrate.unwrap_or(true) {
         migrate_dir(&old, &candidate)?;
     }
     write_config(&app, &candidate)?;

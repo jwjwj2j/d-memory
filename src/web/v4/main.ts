@@ -35,6 +35,7 @@ import {
 } from "./types";
 
 const SETTINGS_KEY = "ai-memory-v4-settings";
+const SIDEBAR_COLLAPSED_KEY = "ai-memory-v4-sidebar-collapsed";
 const DASHBOARD_TAB = "dashboard";
 const MAX_WORDS = 60;
 
@@ -55,6 +56,10 @@ const providerKey = document.getElementById("provider-key") as HTMLInputElement;
 const providerModel = document.getElementById("provider-model") as HTMLInputElement;
 const providerTestStatus = document.getElementById("provider-test-status") as HTMLElement;
 const settingsStorage = document.getElementById("settings-storage") as HTMLElement;
+const storagePath = document.getElementById("storage-path") as HTMLElement;
+const storagePathHint = document.getElementById("storage-path-hint") as HTMLElement;
+const changeStoragePath = document.getElementById("change-storage-path") as HTMLButtonElement;
+const sidebarToggle = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
 const templateModal = document.getElementById("template-modal") as HTMLElement;
 const templateList = document.getElementById("template-list") as HTMLElement;
@@ -1059,11 +1064,6 @@ function refreshConversationPanel(tab: TabState): void {
       <span class="empty-orbit">◎</span>
       <h2>把一个问题留给记忆</h2>
       <p>回答会与当前对话的历史上下文一起发给模型；结束后自动写入本地记忆库。</p>
-      <div class="prompt-suggestions">
-        <button type="button" data-suggestion="帮我总结这份资料里最值得记住的三件事">总结资料</button>
-        <button type="button" data-suggestion="基于我们之前的讨论，继续深入分析">继续分析</button>
-        <button type="button" data-suggestion="把这个问题拆成可执行的下一步">拆解任务</button>
-      </div>
     </div>`;
   }
 
@@ -1632,10 +1632,93 @@ async function testProviderDraft(): Promise<void> {
   }
 }
 
+function applySidebarCollapsed(collapsed: boolean, persist = true): void {
+  app.classList.toggle("is-sidebar-collapsed", collapsed);
+  sidebarToggle.setAttribute("aria-expanded", String(!collapsed));
+  sidebarToggle.setAttribute("aria-label", collapsed ? "展开侧边栏" : "折叠侧边栏");
+  sidebarToggle.title = collapsed ? "展开侧边栏" : "折叠侧边栏";
+  if (persist) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+async function refreshStorageInfo(): Promise<void> {
+  if (!isTauriRuntime()) {
+    storagePath.textContent = "浏览器 IndexedDB（仅本机）";
+    storagePathHint.textContent = "网页版没有可更换的本地目录；桌面端支持自定义数据目录。";
+    changeStoragePath.disabled = true;
+    return;
+  }
+  changeStoragePath.disabled = false;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const info = await invoke<{ path: string; defaultPath: string; isDefault: boolean }>("get_storage_info");
+    storagePath.textContent = info.path;
+    storagePathHint.textContent = info.isDefault
+      ? "当前为默认目录。更换目录时会询问是否迁移旧数据。"
+      : "当前为自定义目录。更换目录时会询问是否迁移旧数据。";
+  } catch (error) {
+    storagePath.textContent = "无法读取数据目录";
+    storagePathHint.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function chooseStoragePath(): Promise<void> {
+  if (!isTauriRuntime()) {
+    showToast("网页版不支持更换数据目录");
+    return;
+  }
+  try {
+    const [{ open, confirm }, { invoke }] = await Promise.all([
+      import("@tauri-apps/plugin-dialog"),
+      import("@tauri-apps/api/core"),
+    ]);
+    const selected = await open({ directory: true, multiple: false, title: "选择数据存储目录" });
+    const path = Array.isArray(selected) ? selected[0] : selected;
+    if (!path) return;
+    const migrate = await confirm("是否将旧目录中的数据迁移到新目录？", {
+      title: "更换数据存储目录",
+      kind: "warning",
+    });
+    const info = await invoke<{ path: string; defaultPath: string; isDefault: boolean }>("set_storage_path", {
+      path,
+      migrate,
+    });
+    storagePath.textContent = info.path;
+    storagePathHint.textContent = migrate ? "已迁移旧数据并切换目录。" : "已切换目录；旧数据保留在原目录。";
+    await writeNativeSnapshot();
+    showToast(migrate ? "数据目录已更换并迁移" : "数据目录已更换");
+  } catch (error) {
+    showToast(`更换目录失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function writeNativeSnapshot(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke("write_data_file", {
+      content: JSON.stringify({ version: 4, conversations, templates, settings }, null, 2),
+    });
+  } catch {
+    // 快照失败不阻断聊天；下次保存或更换目录会再次尝试。
+  }
+}
+
+let snapshotTimer = 0;
+function scheduleNativeSnapshot(): void {
+  if (!isTauriRuntime()) return;
+  window.clearTimeout(snapshotTimer);
+  snapshotTimer = window.setTimeout(() => void writeNativeSnapshot(), 400);
+}
+
 function openSettings(): void {
   renderProviderList();
   applyTheme();
   settingsStorage.textContent = `${conversations.length} 条对话 · IndexedDB · 本机`;
+  void refreshStorageInfo();
   settingsModal.classList.remove("hidden");
 }
 
@@ -1678,6 +1761,7 @@ async function reloadConversations(render = true): Promise<void> {
     renderSidebar();
     refreshDashboard();
   }
+  scheduleNativeSnapshot();
 }
 
 function updateTabTitles(): void {
@@ -1700,6 +1784,8 @@ function bindEvents(): void {
   document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
+  sidebarToggle.addEventListener("click", () => applySidebarCollapsed(!app.classList.contains("is-sidebar-collapsed")));
+  changeStoragePath.addEventListener("click", () => void chooseStoragePath());
   document.getElementById("provider-add")?.addEventListener("click", () => openProviderEditor());
   document.getElementById("provider-close")?.addEventListener("click", closeProviderEditor);
   document.getElementById("provider-cancel")?.addEventListener("click", closeProviderEditor);
@@ -1864,14 +1950,6 @@ function bindEvents(): void {
       openConversation(searchRef.dataset.searchConversation);
       return;
     }
-    const suggestion = target.closest<HTMLElement>("[data-suggestion]");
-    if (suggestion?.dataset.suggestion) {
-      const input = panelState.get(active.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
-      if (input) {
-        input.value = suggestion.dataset.suggestion;
-        input.focus();
-      }
-    }
   });
 
   panelsEl.addEventListener("keydown", (event) => {
@@ -1917,6 +1995,7 @@ function bindEvents(): void {
 /* ------------------------------------------------------------------ */
 
 async function boot(): Promise<void> {
+  applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
   bindEvents();
   applyTheme();
   updateModelBadge();

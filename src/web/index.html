@@ -11,10 +11,17 @@
     <div id="app">
       <aside class="sidebar" id="sidebar">
         <header class="sidebar-top" data-tauri-drag-region>
+          <div class="sidebar-drag" data-tauri-drag-region aria-hidden="true"></div>
           <div class="brand">
             <div class="brand-mark">AI</div>
             <span class="brand-label">记忆中枢 / v4.0</span>
           </div>
+          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-label="折叠侧边栏" aria-expanded="true" title="折叠侧边栏">
+            <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+              <rect x="2.5" y="3.5" width="15" height="13" rx="2.2" />
+              <path d="M7.6 3.5v13" />
+            </svg>
+          </button>
         </header>
 
         <button class="new-chat" id="new-chat" type="button">
@@ -90,6 +97,18 @@
             <p>多套 API 配置保存在本机；聊天顶部可随时切换，后续请求立即使用新模型。</p>
             <div id="provider-list" class="provider-list"></div>
             <button id="provider-add" class="provider-add" type="button">＋ 添加模型提供商</button>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-block">
+            <h3>数据安全</h3>
+            <p>桌面端数据快照与备份文件保存在本机目录，不上传云端。更换目录后可选择迁移旧数据。</p>
+            <div class="storage-path-row">
+              <code id="storage-path" class="storage-path">读取中…</code>
+              <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
+            </div>
+            <span id="storage-path-hint" class="field-hint"></span>
           </div>
 
           <div class="settings-divider"></div>
