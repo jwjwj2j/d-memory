@@ -8,6 +8,7 @@ import type {
 import { parseUniversalItem } from "../core/platform-adapters";
 import { classifyConversation } from "../core/classifier-rules";
 import { dedupeConversations } from "./dedup";
+import { OFF_MAIN_THREAD_THRESHOLD, parseJsonOffMainThread } from "./off-main-thread";
 
 /** 一个导入来源：一次导入的文件及其对话。 */
 export interface WebSource {
@@ -239,10 +240,11 @@ function parseNormalizedOrOfficial(
   };
 }
 
-async function hashFile(file: File): Promise<string | undefined> {
+/** 直接对已读入内存的字节做 SHA-256，避免同一文件被读两遍。 */
+async function hashBytes(buffer: ArrayBuffer): Promise<string | undefined> {
   try {
     if (!crypto?.subtle) return undefined;
-    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    const digest = await crypto.subtle.digest("SHA-256", buffer);
     return Array.from(new Uint8Array(digest))
       .map((byte) => byte.toString(16).padStart(2, "0"))
       .join("");
@@ -251,18 +253,53 @@ async function hashFile(file: File): Promise<string | undefined> {
   }
 }
 
+/** UTF-8 优先；解出替换字符（GBK 导出）时再按 GBK 解一次。 */
+function decodeJsonBytes(bytes: ArrayBuffer | ArrayBufferView): {
+  text: string;
+  fallbackText?: string;
+} {
+  const text = new TextDecoder("utf-8").decode(bytes);
+  if (!text.includes("\uFFFD")) return { text };
+  try {
+    return { text, fallbackText: new TextDecoder("gbk").decode(bytes) };
+  } catch {
+    return { text };
+  }
+}
+
+async function parseImportedJson(text: string, fallbackText?: string): Promise<unknown> {
+  // GBK 字节按 UTF-8 解码会变成 U+FFFD（合法字符，JSON 往往仍能 parse 成功），
+  // 所以不能「先试 UTF-8、失败再回退」，必须优先用检测到替换字符时解出的 GBK 文本。
+  const candidates =
+    fallbackText && fallbackText !== text ? [fallbackText, text] : [text];
+  let firstError: unknown;
+  for (const candidate of candidates) {
+    try {
+      return await parseJsonOffMainThread(candidate);
+    } catch (error) {
+      if (firstError === undefined) firstError = error;
+    }
+  }
+  throw firstError ?? new Error("JSON 解析失败");
+}
+
 async function importJsonFile(
   file: File,
   onProgress: ImportProgress,
   contentHash?: string,
   expectedPlatform?: ChatPlatform,
+  buffer?: ArrayBuffer,
 ): Promise<WebSource> {
   onProgress(`正在读取 ${file.name}…`);
-  const text = await file.text();
+  const bytes = buffer ?? (await file.arrayBuffer().catch(() => undefined));
+  const decoded: { text: string; fallbackText?: string } = bytes
+    ? decodeJsonBytes(bytes)
+    : { text: await file.text() };
   onProgress("正在识别平台并解析 JSON…");
+  if (bytes && bytes.byteLength > OFF_MAIN_THREAD_THRESHOLD) onProgress("正在解析 40MB 级文件…");
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = await parseImportedJson(decoded.text, decoded.fallbackText);
   } catch {
     throw new Error("JSON 解析失败；文件可能不完整或不是平台官方导出。");
   }
@@ -286,11 +323,13 @@ async function importZipFile(
   }
 
   onProgress("正在解压 data.json…");
-  const text = await dataEntry.async("string");
+  // 按字节读：GBK 导出的 data.json 用 async("string") 会固定按 UTF-8 解码成乱码。
+  const zipBytes = await dataEntry.async("uint8array");
+  const decoded = decodeJsonBytes(zipBytes);
   onProgress("正在解析对话…");
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    raw = await parseImportedJson(decoded.text, decoded.fallbackText);
   } catch {
     throw new Error("ZIP 内的 data.json 解析失败，文件可能已损坏。");
   }
@@ -314,13 +353,15 @@ export async function importDatasetFile(
   onProgress: ImportProgress = () => {},
   options: { platform?: ChatPlatform } = {},
 ): Promise<WebSource> {
-  const contentHash = await hashFile(file);
+  // 只读一次文件：哈希与解析共用同一份字节，避免 40MB 文件被读两遍。
+  const buffer = await file.arrayBuffer().catch(() => undefined);
+  const contentHash = buffer ? await hashBytes(buffer) : undefined;
   const lower = file.name.toLowerCase();
   if (lower.endsWith(".zip") || file.type === "application/zip" || file.type === "application/x-zip-compressed") {
     return importZipFile(file, onProgress, contentHash, options.platform);
   }
   if (lower.endsWith(".json") || file.type === "application/json" || file.type === "") {
-    return importJsonFile(file, onProgress, contentHash, options.platform);
+    return importJsonFile(file, onProgress, contentHash, options.platform, buffer);
   }
   throw new Error("只支持 .json（平台官方导出）或 .zip（本工具导出）文件。");
 }

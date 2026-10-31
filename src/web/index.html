@@ -2,15 +2,47 @@
 <html lang="zh-CN" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>AI 记忆中枢 · Memory Terminal</title>
     <link rel="stylesheet" href="./v4/styles.css" />
   </head>
   <body>
+    <div id="boot-skeleton" class="boot-skeleton hidden" aria-hidden="true">
+      <div class="boot-skeleton-side"></div>
+      <div class="boot-skeleton-main">
+        <span class="skeleton-line w-40"></span>
+        <span class="skeleton-block"></span>
+        <span class="skeleton-line w-70"></span>
+        <span class="skeleton-block short"></span>
+      </div>
+    </div>
+
+    <!-- 激活遮罩：未激活时盖住整个界面，主界面不可操作 -->
+    <div id="license-gate" class="license-gate hidden" role="dialog" aria-modal="true" aria-labelledby="license-title">
+      <div class="license-card">
+        <div class="license-logo">🧠</div>
+        <h1 id="license-title" class="license-title">AI 记忆中枢</h1>
+        <p class="license-subtitle">输入激活码开始使用</p>
+        <input
+          id="license-code"
+          class="license-input"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="DS-XXXX-XXXX"
+          aria-label="激活码"
+        />
+        <button id="license-submit" class="license-submit" type="button">激活</button>
+        <div class="license-divider">或</div>
+        <button id="license-scan" class="license-scan" type="button">📷 扫码同步电脑端数据与授权</button>
+        <p id="license-error" class="license-error" role="alert"></p>
+      </div>
+    </div>
+
     <div id="app">
       <aside class="sidebar" id="sidebar">
-        <header class="sidebar-top" data-tauri-drag-region>
+        <header class="sidebar-top">
           <div class="sidebar-drag" data-tauri-drag-region aria-hidden="true"></div>
           <div class="brand">
             <div class="brand-mark">AI</div>
@@ -24,6 +56,8 @@
           </button>
         </header>
 
+        <!-- 移动端抽屉：只有搜索框 + 历史列表（不再有「新建」蓝按钮和 ✕） -->
+
         <button class="new-chat" id="new-chat" type="button">
           <span class="plus">+</span>
           <span>新建对话</span>
@@ -35,12 +69,36 @@
           <kbd class="search-kbd">Ctrl K</kbd>
         </div>
 
+        <button id="ai-search-button" class="ai-search-button" type="button" title="用 AI 搜索（Ctrl+Enter）">✦ 用 AI 搜索</button>
+
+        <div class="history-tools">
+          <button id="select-mode-button" class="history-tool-button" type="button" aria-pressed="false">☑ 选择模式</button>
+        </div>
+
         <nav class="history" id="history" aria-label="历史对话"></nav>
+
+        <div class="selection-bar hidden" id="selection-bar">
+          <span class="selection-count" id="selection-count">已选 0 项</span>
+          <div class="selection-actions">
+            <button id="selection-select-all" class="button ghost" type="button">全选</button>
+            <select id="selection-format" class="selection-format" aria-label="导出格式">
+              <option value="all">全部格式</option>
+              <option value="json">JSON</option>
+              <option value="markdown">Markdown</option>
+              <option value="word">Word</option>
+            </select>
+            <button id="selection-cancel" class="button ghost" type="button">取消</button>
+            <button id="selection-export" class="button primary" type="button">导出选中</button>
+          </div>
+        </div>
 
         <footer class="sidebar-footer">
           <div class="footer-row footer-tools">
             <button id="import-button" type="button" class="footer-button" title="导入历史 JSON / ZIP">
               <span class="footer-icon">⇧</span><span>导入历史</span>
+            </button>
+            <button id="lan-sync-button" type="button" class="footer-button" title="手机同步">
+              <span class="footer-icon">▣</span><span>手机同步</span>
             </button>
             <button id="tab-settings" type="button" class="footer-button" title="设置">
               <span class="footer-icon">⚙</span><span>设置</span>
@@ -63,6 +121,9 @@
           <button type="button" data-window-action="close" aria-label="关闭">×</button>
         </div>
         <div class="panels" id="panels"></div>
+
+        <!-- 阅读页右侧悬浮胶囊：对话模式 ↔ 阅读模式 -->
+        <button id="mobile-mode-toggle" class="mode-capsule" type="button" aria-label="切换阅读模式" title="切换阅读模式" hidden>💬</button>
       </main>
     </div>
 
@@ -108,14 +169,41 @@
               <code id="storage-path" class="storage-path">读取中…</code>
               <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
             </div>
+            <div class="settings-row">
+              <button id="open-output-dir" class="button secondary" type="button">打开输出文件夹</button>
+            </div>
             <span id="storage-path-hint" class="field-hint"></span>
           </div>
 
           <div class="settings-divider"></div>
 
           <div class="settings-block">
+            <h3>备份与恢复</h3>
+            <p>一键备份当前数据到本地沙盒，也可导出到手机公共目录，或从备份文件恢复。</p>
+            <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
+            <div class="settings-row">
+              <button id="btn-backup-now" class="button primary" type="button">💾 一键备份</button>
+              <button id="btn-backup-export" class="button secondary" type="button">📤 导出备份文件</button>
+              <button id="btn-backup-restore" class="button secondary" type="button">📥 从文件恢复</button>
+            </div>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-block">
+            <h3>回收站</h3>
+            <p>已删除的对话会先进入回收站，3 天后自动永久清理。可随时恢复或彻底删除。</p>
+            <div class="settings-row">
+              <button id="open-trash" class="button secondary" type="button">打开回收站</button>
+              <span id="trash-count" class="field-hint"></span>
+            </div>
+          </div>
+
+          <div class="settings-divider"></div>
+
+          <div class="settings-block">
             <h3>本地记忆库</h3>
-            <p>API 对话与导入历史统一存入本机 IndexedDB。没有本地 HTTP 服务，也没有扩展中转。</p>
+            <p>API 对话与导入历史统一存入本机 IndexedDB。手机同步只在会话期间临时开启局域网 HTTP，结束后立即关闭。</p>
             <div class="settings-row">
               <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
               <button id="settings-info" class="button ghost" type="button">数据说明</button>
@@ -125,7 +213,27 @@
         </div>
 
         <footer class="settings-actions">
+          <span class="build-stamp">构建标记 BUILD-20261029-2110</span>
           <button id="settings-save" class="button primary" type="button">完成</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="modal hidden" id="trash-modal" role="dialog" aria-modal="true" aria-labelledby="trash-title">
+      <section class="modal-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">RECYCLE BIN</p>
+            <h2 id="trash-title">回收站</h2>
+            <p>已删除的对话在此保留 3 天，之后自动永久清理。</p>
+          </div>
+          <button id="trash-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="trash-list" id="trash-list">
+          <p class="trash-empty">回收站是空的</p>
+        </div>
+        <footer class="settings-actions">
+          <button id="trash-empty-all" class="button danger-ghost" type="button">清空回收站</button>
         </footer>
       </section>
     </div>
@@ -179,6 +287,33 @@
       </section>
     </div>
 
+    <div class="modal hidden" id="inherit-modal" role="dialog" aria-modal="true" aria-labelledby="inherit-title">
+      <section class="modal-card inherit-modal-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">CONTEXT BRANCH</p>
+            <h2 id="inherit-title">从此处创建分支</h2>
+            <p>对话太长、快超上下文窗口了？从这里分叉出一个新对话，带着之前的上下文继续聊，<strong>原来的对话保持不动</strong>。</p>
+          </div>
+          <button id="inherit-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="inherit-explain">
+          <p><strong>什么时候用？</strong></p>
+          <p>比如你在聊一个项目，聊到一半突然想换个角度问问题、或者想让 AI 基于前面的讨论写个新东西。用分支就能带着已有上下文开一条新线，原来的对话保持原样不动。</p>
+        </div>
+        <div class="inherit-options">
+          <button type="button" class="inherit-option is-default" data-branch-mode="recent10">
+            <strong>最近 10 条</strong>
+            <span>这条消息及之前的最近 10 条，省 Token（默认）。</span>
+          </button>
+          <button type="button" class="inherit-option" data-branch-mode="all">
+            <strong>全部历史</strong>
+            <span>这条消息及之前的全部消息。<em class="inherit-danger">⚠ 消耗大量 Token</em></span>
+          </button>
+        </div>
+      </section>
+    </div>
+
     <div class="modal hidden" id="template-modal" role="dialog" aria-modal="true" aria-labelledby="template-title">
       <section class="modal-card template-card">
         <header class="modal-head">
@@ -192,6 +327,149 @@
         <div class="template-list" id="template-list"></div>
       </section>
     </div>
+
+    <div class="modal hidden" id="lan-sync-modal" role="dialog" aria-modal="true" aria-labelledby="lan-sync-title">
+      <section class="modal-card lan-sync-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">PHONE SYNC · LOCAL NETWORK</p>
+            <h2 id="lan-sync-title">手机同步</h2>
+            <p>电脑和手机连接同一 Wi-Fi；数据只在局域网内临时传输。</p>
+          </div>
+          <button id="lan-sync-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="lan-sync-body">
+          <div class="lan-qr-wrap"><img id="lan-sync-qr" alt="手机同步二维码" /></div>
+          <p id="lan-sync-status" class="lan-sync-status" data-tone="info">正在启动局域网服务…</p>
+          <p class="field-hint">用手机扫码下载 data.json。传输结束或关闭窗口后服务立即停止。</p>
+        </div>
+        <footer class="settings-actions">
+          <button id="lan-sync-stop" class="button secondary" type="button">停止服务</button>
+          <button id="lan-sync-close-2" class="button primary" type="button">完成</button>
+        </footer>
+      </section>
+    </div>
+
+    <!-- 移动端设置页（独立视图，非 modal） -->
+    <div id="mobile-settings" class="mobile-settings" hidden>
+      <div class="mobile-settings-header">
+        <button class="mobile-settings-back" id="mobile-settings-back" type="button">←</button>
+        <h2>设置</h2>
+      </div>
+      <div class="mobile-settings-body">
+        <section class="mobile-settings-card">
+          <h3>主题模式</h3>
+          <p>界面与图表会随主题无缝切换</p>
+          <div class="mobile-theme-row">
+            <button class="mobile-theme-btn" data-theme-set="dark" type="button">暗色</button>
+            <button class="mobile-theme-btn" data-theme-set="light" type="button">亮色</button>
+            <button class="mobile-theme-btn" data-theme-set="system" type="button">跟随系统</button>
+          </div>
+        </section>
+        <section class="mobile-settings-card mobile-provider-card">
+          <h3>🧠 模型提供商</h3>
+          <p id="mobile-provider-hint">管理多个 API 端点，聊天时可切换。</p>
+          <div class="mobile-provider-list" id="mobile-provider-list"></div>
+          <button class="button secondary mobile-add-provider" id="mobile-add-provider" type="button">+ 添加模型提供商</button>
+          <!-- 添加/编辑弹窗 -->
+          <div class="mobile-provider-modal" id="mobile-provider-modal" hidden>
+            <div class="mobile-provider-modal-card">
+              <h4 id="mobile-provider-modal-title">添加模型</h4>
+              <label class="mobile-field"><span>别名</span><input id="mobile-provider-alias" type="text" placeholder="如：我的主力 DeepSeek" /></label>
+              <label class="mobile-field"><span>服务商</span>
+                <select id="mobile-provider-preset">
+                  <option value="deepseek">DeepSeek</option>
+                  <option value="kimi">Kimi</option>
+                  <option value="custom">自定义</option>
+                </select>
+              </label>
+              <label class="mobile-field"><span>API Key</span><input id="mobile-provider-key" type="password" autocomplete="off" placeholder="sk-..." /></label>
+              <label class="mobile-field"><span>Base URL</span><input id="mobile-provider-base" type="url" placeholder="https://api.deepseek.com" /></label>
+              <label class="mobile-field"><span>模型名称</span><input id="mobile-provider-model" type="text" placeholder="deepseek-chat" /></label>
+              <div class="mobile-provider-modal-actions">
+                <button class="button secondary" id="mobile-provider-cancel" type="button">取消</button>
+                <button class="button primary" id="mobile-provider-save" type="button">保存并测试</button>
+              </div>
+              <p class="mobile-provider-status" id="mobile-provider-status"></p>
+            </div>
+          </div>
+        </section>
+        <section class="mobile-settings-card mobile-sync-card">
+          <h3>📱 设备同步与授权</h3>
+          <p>手机端数据与授权需通过电脑端同步。请在电脑端点击「手机同步」生成二维码，然后扫码。</p>
+          <div class="mobile-sync-status" id="mobile-sync-status">⚠️ 未同步</div>
+          <button class="button primary mobile-scan-btn" id="mobile-scan-btn" type="button">📷 扫码同步电脑端数据与授权</button>
+        </section>
+        <section class="mobile-settings-card">
+          <h3>💾 数据与安全</h3>
+          <p>本地备份与恢复（备份文件可发到微信 / QQ 或存到「下载」）</p>
+          <p class="mobile-last-backup">上次备份时间：<span id="mobile-last-backup-time">从未备份</span></p>
+          <button class="button secondary mobile-backup-btn" id="mobile-backup-btn" type="button">一键备份到手机</button>
+          <button class="button secondary mobile-backup-share-btn" id="mobile-backup-share-btn" type="button">导出备份文件（分享）</button>
+          <button class="button secondary mobile-restore-btn" id="mobile-restore-btn" type="button">从文件恢复</button>
+        </section>
+        <section class="mobile-settings-card">
+          <h3>📊 洞察与统计</h3>
+          <p>词云、活跃度热力图与累计指标</p>
+          <button class="button secondary mobile-insights-entry" id="mobile-insights-entry" type="button">打开洞察与统计</button>
+        </section>
+      </div>
+    </div>
+
+    <!-- 移动端底部导航栏（仅 max-width:768px 显示）：产品定位是“记忆资产库”，只留对话 + 设置 -->
+    <nav id="mobile-tabbar" class="mobile-tabbar" role="navigation" aria-label="移动端导航">
+      <button type="button" class="mobile-tab is-active" data-mobile-tab="chats">
+        <span class="mobile-tab-icon">💬</span>
+        <span class="mobile-tab-label">对话</span>
+      </button>
+      <button type="button" class="mobile-tab" data-mobile-tab="settings">
+        <span class="mobile-tab-icon">⚙️</span>
+        <span class="mobile-tab-label">设置</span>
+      </button>
+    </nav>
+
+    <!-- 抽屉遮罩：点空白处收起历史抽屉 -->
+    <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+
+    <!-- 长按消息气泡弹出的操作表 -->
+    <div id="message-sheet" class="action-sheet" hidden role="dialog" aria-label="消息操作">
+      <button type="button" class="action-sheet-item" data-sheet-action="copy">📋 复制</button>
+      <button type="button" class="action-sheet-item is-danger" data-sheet-action="delete">🗑 删除</button>
+      <button type="button" class="action-sheet-item action-sheet-cancel" data-sheet-action="cancel">取消</button>
+    </div>
+
+    <!-- 长按历史列表项弹出的操作表（抽屉里不再放按钮，导出/删除收到这里） -->
+    <div id="conv-sheet" class="action-sheet" hidden role="dialog" aria-label="对话操作">
+      <button type="button" class="action-sheet-item" data-conv-sheet="markdown">📄 导出 Markdown</button>
+      <button type="button" class="action-sheet-item" data-conv-sheet="json">🧾 导出 JSON</button>
+      <button type="button" class="action-sheet-item" data-conv-sheet="word">📝 导出 Word</button>
+      <button type="button" class="action-sheet-item is-danger" data-conv-sheet="delete">🗑 删除这段记忆</button>
+      <button type="button" class="action-sheet-item action-sheet-cancel" data-conv-sheet="cancel">取消</button>
+    </div>
+
+    <!-- 移动端【洞察与统计】二级页：从设置页进入，图表在打开时才初始化 -->
+    <section id="mobile-insights" class="mobile-page" hidden>
+      <header class="mobile-page-header">
+        <button class="mobile-settings-back" id="mobile-insights-back" type="button" aria-label="返回">←</button>
+        <h2>洞察与统计</h2>
+      </header>
+      <div class="mobile-page-body">
+        <div class="stats-grid mobile-insights-stats">
+          <article class="stat-card"><span class="stat-label">对话</span><strong data-mstat="conversations">0</strong><span class="stat-foot">全部记忆</span></article>
+          <article class="stat-card"><span class="stat-label">消息</span><strong data-mstat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
+          <article class="stat-card"><span class="stat-label">正文字符</span><strong data-mstat="characters">0</strong><span class="stat-foot">本地索引</span></article>
+          <article class="stat-card"><span class="stat-label">活跃天</span><strong data-mstat="activeDays">0</strong><span class="stat-foot">有对话记录</span></article>
+        </div>
+        <section class="chart-card">
+          <header class="chart-head"><div><h2>活跃度热力图</h2><p>每一天留下的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
+          <div class="heatmap-chart" data-mchart="heatmap"></div>
+        </section>
+        <section class="chart-card">
+          <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
+          <div class="wordcloud-chart" data-mchart="wordcloud"></div>
+        </section>
+      </div>
+    </section>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
     <script type="module" src="./v4/main.ts"></script>

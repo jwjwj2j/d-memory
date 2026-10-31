@@ -30,6 +30,9 @@ android {
         targetSdk = 35
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "13").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.13.0")
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
     }
     signingConfigs {
         if (keystorePropertiesFile.exists()) {

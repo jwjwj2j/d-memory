@@ -141,7 +141,19 @@ export async function pickSavePath(
   return typeof selected === "string" ? selected : null;
 }
 
+/**
+ * 用系统文件管理器打开本地目录。
+ *
+ * 不能用 `@tauri-apps/plugin-shell` 的 `open`：它的作用域校验只认
+ * `mailto:`/`tel:`/`http(s):`，传 `C:\...` 会直接报
+ * `failed regex validation ^((mailto:\w+)|(tel:\w+)|(https?://\w+)).+`。
+ * 因此改走 Rust 侧 `open_path`（explorer / open / xdg-open）。
+ */
 export async function openLocalPath(path: string): Promise<void> {
-  const shell = await import("@tauri-apps/plugin-shell");
-  await shell.open(path);
+  try {
+    await invoke("open_path", { path });
+  } catch (error) {
+    // 浏览器环境没有 Tauri IPC，退化成复制路径提示由调用方处理。
+    if (isTauriRuntime()) throw error;
+  }
 }

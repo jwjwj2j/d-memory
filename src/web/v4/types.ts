@@ -9,6 +9,31 @@ export interface MemoryReference {
   score: number;
 }
 
+export type InheritMode = "recent10" | "all";
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface UsageDay {
+  date: string;
+  promptTokens: number;
+  completionTokens: number;
+  requests: number;
+  models: Record<string, number>;
+}
+
+export interface UsageStats {
+  promptTokens: number;
+  completionTokens: number;
+  requests: number;
+  daily: Record<string, UsageDay>;
+  models: Record<string, number>;
+  updatedAt: number;
+}
+
 export interface UniversalMessage {
   id: string;
   role: UniversalRole;
@@ -22,6 +47,25 @@ export interface UniversalMessage {
   providerName?: string;
   /** 助手回答时挂载的本地历史记忆；用于结果溯源。 */
   memoryRefs?: MemoryReference[];
+  usage?: TokenUsage;
+  /** 分支对话里，这条消息被复制到哪个分支（fork 的批次 id）。 */
+  forkId?: string;
+  /** 分支对话里，这条消息复制自父对话的哪条消息。 */
+  forkFromMessageId?: string;
+  /**
+   * 同一条提问的多条回答（重新生成产生的候选）。存在 2 条以上时，
+   * 气泡底部显示 `< 1/2 >` 切换器；content 始终保存当前展示的那一版。
+   */
+  alternatives?: MessageAlternative[];
+  /** 当前展示 alternatives 里的第几个（0 基）。 */
+  activeVariant?: number;
+}
+
+export interface MessageAlternative {
+  id: string;
+  content: string;
+  createdAt: number;
+  model?: string;
 }
 
 /**
@@ -41,6 +85,16 @@ export interface UniversalConversation {
   starred?: boolean;
   /** 导入来源文件名，便于用户理解数据从哪里来。 */
   importedFrom?: string;
+  /** 是否置顶到“置顶”分组。 */
+  pinned?: boolean;
+  /** 发送新问题时携带的历史范围。 */
+  inheritMode?: InheritMode;
+  /** 分支对话指向的父对话 id；用于“已派生分支 / 跳回父对话”。 */
+  parentSessionId?: string;
+  /** 软删除标记：true 时进入回收站，不在主列表显示。 */
+  isDeleted?: boolean;
+  /** 软删除时间戳（ms）；超过 3 天启动时自动物理清理。 */
+  deletedAt?: number;
 }
 
 export interface PromptTemplate {
@@ -64,10 +118,12 @@ export type ProviderStatus = "unknown" | "ok" | "error";
 export interface ProviderConfig extends ApiConfig {
   id: string;
   preset: ProviderPreset;
-  /** 用户可读别名，例如“我的主力机”。 */
+  /** 用户可读别名，例如”我的主力机”。 */
   alias: string;
   status: ProviderStatus;
   lastTestedAt?: number;
+  /** 是否启用（仅启用的模型在聊天下拉中显示）。 */
+  enabled: boolean;
 }
 
 export type ThemeMode = "dark" | "light" | "system";
@@ -93,6 +149,10 @@ export interface TabState {
   memoryMounted?: boolean;
   /** 意图搜索标签的查询词。 */
   searchQuery?: string;
+  /** 已生成摘要对应的查询词；用于命中缓存、避免切回标签重复付费。 */
+  searchCachedQuery?: string;
+  /** 已生成摘要的 HTML；与 searchCachedQuery 一起构成结果缓存。 */
+  searchCachedHtml?: string;
 }
 
 export const DEFAULT_API_CONFIG: ApiConfig = {
@@ -118,3 +178,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   activeProviderId: null,
   theme: "dark",
 };
+
+export function emptyUsageStats(): UsageStats {
+  return {
+    promptTokens: 0,
+    completionTokens: 0,
+    requests: 0,
+    daily: {},
+    models: {},
+    updatedAt: 0,
+  };
+}

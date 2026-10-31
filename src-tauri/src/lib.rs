@@ -15,6 +15,7 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 
+mod license;
 mod storage;
 
 const LAN_SYNC_PORT_START: u16 = 8081;
@@ -93,14 +94,18 @@ fn get_lan_ip() -> Result<String, String> {
     local_lan_ip().ok_or_else(|| "未检测到局域网 IP，请先连接 WiFi 或网线".to_string())
 }
 
+fn shutdown_session(mut session: LanSyncSession) {
+    session.stop.store(true, Ordering::SeqCst);
+    if let Some(handle) = session.handle.take() {
+        let _ = handle.join();
+    }
+}
+
 fn stop_lan_sync_inner(state: &LanSyncState) -> bool {
     let session = state.session.lock().ok().and_then(|mut guard| guard.take());
     match session {
-        Some(mut session) => {
-            session.stop.store(true, Ordering::SeqCst);
-            if let Some(handle) = session.handle.take() {
-                let _ = handle.join();
-            }
+        Some(session) => {
+            shutdown_session(session);
             true
         }
         None => false,
@@ -145,6 +150,7 @@ fn handle_lan_sync_request(
     auth_failures: AuthFailures,
     payload: Arc<Vec<u8>>,
     uncompressed_len: usize,
+    stop: Arc<AtomicBool>,
 ) {
     if request.method() == &Method::Options {
         cors_response(request);
@@ -200,6 +206,8 @@ fn handle_lan_sync_request(
                 "lan-sync-status",
                 serde_json::json!({ "phase": "sent", "bytes": payload.len(), "client": client }),
             );
+            // 传输成功即停止监听：手机拿到数据后端口不该继续开着。
+            stop.store(true, Ordering::SeqCst);
         }
         Err(error) => {
             let _ = app.emit(
@@ -216,9 +224,17 @@ fn start_lan_sync(
     state: State<'_, LanSyncState>,
     payload: String,
 ) -> Result<LanSyncInfo, String> {
-    let _ = stop_lan_sync_inner(&state);
     if payload.trim().is_empty() {
         return Err("没有可同步的对话数据".into());
+    }
+    // 「停旧服务 → bind → 装新服务」放在同一把锁里：
+    // 否则并发调用 start 会各自 bind 到不同端口，后写者覆盖前一个句柄，前一个线程永不停止（端口泄漏）。
+    let mut guard = state
+        .session
+        .lock()
+        .map_err(|_| "同步服务状态锁定失败".to_string())?;
+    if let Some(previous) = guard.take() {
+        shutdown_session(previous);
     }
     let ip = local_lan_ip().ok_or_else(|| "未检测到局域网 IP，请先连接 WiFi 或网线".to_string())?;
     let raw = payload.into_bytes();
@@ -255,7 +271,13 @@ fn start_lan_sync(
         )
     })?;
 
-    let url = format!("http://{ip}:{port}/api/sync/export?token={token}");
+    // 读取本地激活码，拼到同步 URL 中，手机扫码后自动获得授权。
+    let license_code: String = license::read_license_code(&app).unwrap_or_default();
+    let url = if license_code.is_empty() {
+        format!("http://{ip}:{port}/api/sync/export?token={token}")
+    } else {
+        format!("http://{ip}:{port}/api/sync/export?token={token}&license_code={license_code}")
+    };
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let thread_token = token.clone();
@@ -273,6 +295,7 @@ fn start_lan_sync(
                     thread_auth_failures.clone(),
                     thread_payload.clone(),
                     uncompressed_len,
+                    thread_stop.clone(),
                 ),
                 Ok(None) => {}
                 Err(_) => break,
@@ -281,17 +304,11 @@ fn start_lan_sync(
     });
 
     let compressed_len = thread_payload_for_session.len();
-    let session = LanSyncSession {
+    *guard = Some(LanSyncSession {
         stop,
         handle: Some(handle),
-    };
-    {
-        let mut guard = state
-            .session
-            .lock()
-            .map_err(|_| "同步服务状态锁定失败".to_string())?;
-        *guard = Some(session);
-    }
+    });
+    drop(guard);
     let _ = app.emit(
         "lan-sync-status",
         serde_json::json!({ "phase": "listening", "port": port }),
@@ -428,8 +445,26 @@ pub fn run() {
             storage::write_data_file,
             storage::export_backup,
             storage::auto_backup,
+            storage::create_backup,
+            storage::get_last_backup_time,
+            storage::restore_backup,
             storage::get_output_dir,
             storage::write_output_zip,
+            storage::open_path,
+            storage::remove_legacy_data_file,
+            storage::load_database,
+            storage::save_conversation,
+            storage::save_conversations,
+            storage::delete_conversation,
+            storage::save_templates,
+            storage::load_usage_stats,
+            storage::save_usage_stats,
+            storage::load_config,
+            storage::save_config,
+            license::get_machine_id,
+            license::activate_license,
+            license::verify_license,
+            license::save_license_code,
             get_lan_ip,
             start_lan_sync,
             stop_lan_sync,

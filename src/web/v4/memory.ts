@@ -29,12 +29,13 @@ function tokenize(text: string): string[] {
 }
 
 function documentText(conversation: UniversalConversation): string {
+  // 2026-10-30：原先截断 24k 字符会把长对话的后半段整段丢掉（「检索不到」的主因之一）。
   return `${conversation.title}\n${conversation.messages
     .map((message) => message.content)
-    .join("\n")}`.slice(0, 24_000);
+    .join("\n")}`.slice(0, 200_000);
 }
 
-function excerptFor(conversation: UniversalConversation, queryTokens: Set<string>, maxChars = 2000): string {
+function excerptFor(conversation: UniversalConversation, queryTokens: Set<string>, maxChars = 3000): string {
   const messages = conversation.messages;
   let bestIndex = 0;
   let bestScore = -1;
@@ -49,28 +50,65 @@ function excerptFor(conversation: UniversalConversation, queryTokens: Set<string
   });
   const parts: string[] = [];
   let total = 0;
-  for (let index = Math.max(0, bestIndex - 1); index < messages.length && total < maxChars; index += 1) {
+  // 命中消息必须进片段；前后各带 2 条上下文，每条裁剪到合理长度，
+  // 避免最长的那条（可能是几万字的 filler）把整个预算吃光。
+  const order: number[] = [bestIndex];
+  for (let offset = 1; offset <= 2; offset += 1) {
+    if (bestIndex - offset >= 0) order.unshift(bestIndex - offset);
+    if (bestIndex + offset < messages.length) order.push(bestIndex + offset);
+  }
+  for (const index of order) {
+    const remaining = maxChars - total;
+    if (remaining <= 60) break;
     const prefix = messages[index].role === "user" ? "用户" : "助手";
-    const piece = `${prefix}：${messages[index].content}`;
-    if (total + piece.length > maxChars && parts.length > 0) break;
+    const budget = Math.min(remaining, index === bestIndex ? 1200 : 500);
+    const body = messages[index].content.slice(0, budget);
+    const piece = `${prefix}：${body}`;
     parts.push(piece);
     total += piece.length + 2;
   }
   return parts.join("\n").slice(0, maxChars);
 }
 
+/** 提问里的“功能词”，出现在每句话里却对检索没有区分度。 */
+const QUERY_STOPWORDS = new Set([
+  "搜索",
+  "查找",
+  "查询",
+  "关于",
+  "全部",
+  "所有",
+  "对话",
+  "记录",
+  "记忆",
+  "内容",
+  "一下",
+  "帮我",
+  "告诉",
+  "请问",
+  "什么",
+  "哪些",
+  "怎么",
+  "如何",
+  "我的",
+  "我们",
+]);
+
 /**
  * 本地轻量 TF-IDF 检索：不依赖网络，按查询词对历史对话排序，
- * 返回最相关的 1–2 篇对话片段。用于“挂载历史记忆”。
+ * 返回最相关的若干篇对话片段。用于“挂载历史记忆”。
  */
 export function retrieveMemory(
   query: string,
   conversations: UniversalConversation[],
   excludeConversationId: string | undefined,
-  limit = 2,
+  limit = 6,
 ): MemoryReference[] {
-  const queryTokens = new Set(tokenize(query));
+  const wantsEverything = /全部|所有|每一条|所有的/.test(query);
+  const rawTokens = tokenize(query).filter((token) => !QUERY_STOPWORDS.has(token));
+  const queryTokens = new Set(rawTokens.length > 0 ? rawTokens : tokenize(query));
   if (queryTokens.size === 0) return [];
+  const effectiveLimit = wantsEverything ? Math.max(limit, 10) : limit;
   const docs = conversations
     .filter((conversation) => conversation.id !== excludeConversationId && conversation.messages.length > 0)
     .map((conversation) => {
@@ -94,14 +132,16 @@ export function retrieveMemory(
       let score = 0;
       for (const token of queryTokens) {
         const count = doc.counts.get(token) ?? 0;
-        if (count > 0) score += (count / doc.length) * idf(token) * 1000;
+        if (count > 0) score += count * idf(token);
       }
+      // 用 sqrt(length) 归一化：长对话不再因为“词多”被压低分数。
+      score = (score / Math.sqrt(doc.length)) * 100;
       if (tokenize(doc.conversation.title).some((token) => queryTokens.has(token))) score *= 1.35;
       return { ...doc, score };
     })
     .filter((doc) => doc.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
+    .slice(0, effectiveLimit)
     .map((doc) => ({
       conversationId: doc.conversation.id,
       title: doc.conversation.title,

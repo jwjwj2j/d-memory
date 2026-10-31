@@ -1,0 +1,47 @@
+import { describe, expect, it } from "vitest";
+import { retrieveMemory } from "../src/web/v4/memory";
+import type { UniversalConversation } from "../src/web/v4/types";
+
+function conversation(id: string, title: string, contents: string[]): UniversalConversation {
+  const now = Date.now();
+  return {
+    id,
+    title,
+    platform: "deepseek",
+    source: "import",
+    createdAt: now,
+    updatedAt: now,
+    messages: contents.map((content, index) => ({
+      id: `${id}-${index}`,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content,
+      createdAt: now + index,
+    })),
+  };
+}
+
+describe("retrieveMemory 全库检索", () => {
+  it("长对话后半段也能被检索到（不再只索引前 24k 字符）", () => {
+    const filler = "无关内容。".repeat(9000); // > 24k 字符
+    const target = conversation("long", "超长对话", [filler, filler, "最后讨论的是数字电路设计"]);
+    const results = retrieveMemory("数字电路", [target], undefined, 6);
+    expect(results).toHaveLength(1);
+    expect(results[0].snippet).toContain("数字电路");
+  });
+
+  it("默认返回 6 条，含「全部」类提问时放宽到 10 条", () => {
+    const library = Array.from({ length: 12 }, (_, index) =>
+      conversation(`c${index}`, `数字电路笔记 ${index}`, [`数字电路第 ${index} 讲：组合逻辑与触发器`]),
+    );
+    expect(retrieveMemory("数字电路", library, undefined, 6)).toHaveLength(6);
+    const everything = retrieveMemory("搜索关于数字电路的全部对话", library, undefined, 6);
+    expect(everything.length).toBeGreaterThan(6);
+  });
+
+  it("功能词（搜索/全部/对话）不会压过真实关键词", () => {
+    const noise = conversation("noise", "随便聊聊", ["我们搜索一下全部对话吧"]);
+    const target = conversation("target", "数字电路", ["组合逻辑与触发器的设计要点"]);
+    const results = retrieveMemory("搜索关于数字电路的全部对话", [noise, target], undefined, 6);
+    expect(results[0].conversationId).toBe("target");
+  });
+});
