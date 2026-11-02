@@ -2903,7 +2903,7 @@ function setMobileView(view: MobileView): void {
   if (!app) return;
   app.dataset.mobileView = view;
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
-    const tabName = view === "settings" ? "settings" : "chats";
+    const tabName = view === "settings" ? "settings" : view === "insights" ? "insights" : "chats";
     button.classList.toggle("is-active", button.dataset.mobileTab === tabName);
   });
   const capsule = document.getElementById("mobile-mode-toggle");
@@ -2958,7 +2958,12 @@ function initMobileShell(): void {
         openMobileSettings();
         return;
       }
-      // 只剩「对话」一个主 Tab：回主区域，历史靠抽屉。
+      if (view === "insights") {
+        sidebar.closeDrawer();
+        openMobileInsights();
+        return;
+      }
+      // 「对话」：回主区域，历史靠抽屉。
       closeMobileSettings();
       closeMobileInsights();
       setMobileView("conversation");
@@ -3008,8 +3013,14 @@ function initMobileShell(): void {
     setMobileView("conversation");
   });
   // 洞察与统计二级页
-  document.getElementById("mobile-insights-entry")?.addEventListener("click", openMobileInsights);
-  document.getElementById("mobile-insights-back")?.addEventListener("click", closeMobileInsights);
+  document.getElementById("mobile-scan-fab")?.addEventListener("click", () => void startMobileScanSync());
+  document.getElementById("mobile-insights")?.addEventListener("click", (event) => {
+    const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-platform]");
+    const platform = pill?.dataset.platform;
+    if (!platform || !PLATFORM_META.some((item) => item.id === platform)) return;
+    dashboardPlatform = platform as ChatPlatform | "all";
+    refreshMobileInsights();
+  });
   // 扫码同步按钮
   document.getElementById("mobile-scan-btn")?.addEventListener("click", () => {
     void startMobileScanSync();
@@ -3237,6 +3248,9 @@ function ensureMobileInsightsCharts(): void {
 }
 
 function refreshMobileInsights(): void {
+  const page = document.getElementById("mobile-insights");
+  const pills = page?.querySelector<HTMLElement>("[data-mplatform-pills]");
+  if (pills) pills.innerHTML = platformPillsHtml();
   ensureMobileInsightsCharts();
   if (!mobileInsightsCharts) return;
   const stats = buildDashboardStats();
@@ -3400,7 +3414,7 @@ function openMobileSettings(): void {
   setMobileView("settings");
   const status = document.getElementById("mobile-sync-status");
   if (status) {
-    status.textContent = "⚠️ 未同步";
+    status.textContent = "未同步";
     status.classList.remove("is-synced");
   }
   void refreshMobileBackupTime();

@@ -2880,8 +2880,9 @@ html[data-theme="light"] .composer-shell .composer {
   }
   .mobile-tab:active { opacity: 0.6; }
   .mobile-tab.is-active { color: var(--accent); }
-  .mobile-tab-icon { font-size: 20px; }
-  .mobile-tab-label { font-size: 10px; font-weight: 500; }
+  .mobile-tab-icon { font-size: 20px; line-height: 0; }
+  .mobile-tab-icon svg { display: block; width: 20px; height: 20px; }
+  .mobile-tab-label { font-size: 11px; font-weight: 500; }
 
   /* 对话列表页：单列平铺，隐藏树状分支 */
   .history-entry.is-child { display: none; }
@@ -3900,7 +3901,7 @@ html[data-theme="light"] .composer-shell .composer {
   .action-sheet-cancel { text-align: center; color: var(--text-dim); border-top: 1px solid var(--border-soft); }
 
   /* ── 6. 双 Tab 底栏（对话 / 设置） ── */
-  .mobile-tabbar .mobile-tab { flex: 1 1 50%; }
+  .mobile-tabbar .mobile-tab { flex: 1 1 0; }
 
   /* ── 7. 洞察与统计二级页 ── */
   .mobile-page {
@@ -3914,6 +3915,7 @@ html[data-theme="light"] .composer-shell .composer {
     -webkit-overflow-scrolling: touch;
     padding-bottom: calc(64px + env(safe-area-inset-bottom));
   }
+  .mobile-page[hidden] { display: none !important; }
   .mobile-page-header {
     position: sticky;
     top: 0;
@@ -3935,6 +3937,52 @@ html[data-theme="light"] .composer-shell .composer {
   #mobile-insights .heatmap-chart,
   #mobile-insights .wordcloud-chart { width: 100% !important; height: 240px !important; overflow: hidden; }
   .mobile-insights-entry { width: 100%; padding: 11px; }
+  .mobile-insight-actions { margin-left: auto; display: flex; align-items: center; }
+  .mobile-scan-fab {
+    position: fixed;
+    right: 16px;
+    bottom: calc(72px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
+    z-index: 515;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--accent);
+    color: var(--text-on-accent);
+    box-shadow: var(--shadow-overlay);
+  }
+  .mobile-platform-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mobile-platform-pills .platform-pill { height: 28px; padding: 0 10px; font-size: 11px; }
+  #app[data-mobile-view="insights"] .composer-wrap { display: none !important; }
+
+  /* 对话态（M2）：88% 气泡 + 28px 头像；阅读态继续走无气泡正文 */
+  #app[data-read-mode="chat"] .message-avatar {
+    display: grid !important;
+    width: 28px !important;
+    height: 28px !important;
+    margin-top: 18px !important;
+    font-size: 9px !important;
+  }
+  #app[data-read-mode="chat"] .message-meta { display: flex !important; font-size: 10px !important; }
+  #app[data-read-mode="chat"] .message.is-user .message-body { max-width: 88% !important; }
+  #app[data-read-mode="chat"] .message.is-user .message-content {
+    background: var(--bubble-user) !important;
+    color: var(--bubble-user-text) !important;
+    border: 0 !important;
+    border-radius: 12px 12px 0 12px !important;
+    padding: 10px 14px !important;
+    font-size: 15px !important;
+  }
+  #app[data-read-mode="chat"] .message.is-assistant .message-content {
+    background: var(--bubble-ai) !important;
+    color: var(--bubble-ai-text) !important;
+    border: 1px solid var(--border) !important;
+    border-radius: 12px 12px 12px 0 !important;
+    padding: 12px 14px !important;
+    font-size: 15px !important;
+  }
 
   /* 设置页层级高于洞察页，且给底栏留出空间 */
   .mobile-settings { z-index: 450; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
