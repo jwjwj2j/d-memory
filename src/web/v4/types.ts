@@ -136,7 +136,7 @@ export interface AppSettings {
 
 export interface TabState {
   id: string;
-  kind: "dashboard" | "conversation" | "search";
+  kind: "dashboard" | "conversation" | "search" | "settings";
   title: string;
   conversationId?: string;
   /** 新对话但尚未发送消息时使用。 */

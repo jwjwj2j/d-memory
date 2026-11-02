@@ -2,11 +2,17 @@ import * as echarts from "echarts";
 import QRCode from "qrcode";
 import "echarts-wordcloud";
 import { escapeHtml } from "../html";
+import { icon, type IconName } from "../icons";
 import { setupWindowChrome, listenTauriEvent, tauriInvoke } from "../tauri";
 import { extractKeywords } from "../keywords";
 import { hardenCodeBlocks, renderMarkdown } from "../markdown";
+import { PLATFORM_ICONS } from "../platform-icons";
 import { buildHeatmap } from "../stats";
-import { ApiError, apiErrorText, testConnection, completeOnce, streamCompletion, type ChatMessage } from "./api";
+import { PLATFORM_META, type ChatPlatform } from "../../types";
+import { ApiError, apiErrorText, testConnection, completeOnce } from "./api";
+import { createChatArea } from "./components/chat-area";
+import { createComposer } from "./components/composer";
+import { createSidebar } from "./components/sidebar";
 import {
   deleteConversation as deleteConversationDb,
   listConversations,
@@ -16,7 +22,6 @@ import {
   purgeConversation,
   purgeExpiredDeleted,
   listPromptTemplates,
-  loadDatabase,
   loadNativeSettings,
   putConversation,
   putConversations,
@@ -29,10 +34,9 @@ import {
   loadLegacyNativeSnapshot,
   removeLegacyNativeSnapshot,
   SaveFailedError,
-  isTauriRuntime as isTauriDataRuntime,
 } from "./data";
 import { importHistoryFile } from "./import";
-import { ensureLicenseGate } from "./license";
+import { ensureLicenseGate, verifyLicense, activateLicense, getMachineId } from "./license";
 import { runScanSync } from "./sync-import";
 import {
   hasAndroidBackupBridge,
@@ -42,15 +46,13 @@ import {
   shareBackupFile,
   statusBarHeightCss,
 } from "./android-bridge";
-import { buildMemorySystemPrompt, retrieveMemory } from "./memory";
+import { retrieveMemory } from "./memory";
 import { createDemoConversations } from "./demo";
 import {
   buildBranchConversation,
-  stripBranchPrefix,
   type BranchMode,
 } from "./fork";
 import {
-  EXPORT_LABELS,
   exportConversations,
   openOutputFolder,
   summarizeExportResult,
@@ -63,7 +65,6 @@ import {
   PROVIDER_PRESETS,
   type AppSettings,
   type ApiConfig,
-  type MemoryReference,
   type PromptTemplate,
   type ProviderConfig,
   type ProviderPreset,
@@ -71,7 +72,6 @@ import {
   type TabState,
   type UniversalConversation,
   type UniversalMessage,
-  type InheritMode,
   type TokenUsage,
   type UsageStats,
   emptyUsageStats,
@@ -83,7 +83,6 @@ const DASHBOARD_TAB = "dashboard";
 const MAX_WORDS = 60;
 
 const app = document.getElementById("app") as HTMLElement;
-const historyEl = document.getElementById("history") as HTMLElement;
 const tabsEl = document.getElementById("tabs") as HTMLElement;
 const panelsEl = document.getElementById("panels") as HTMLElement;
 const searchEl = document.getElementById("global-search") as HTMLInputElement;
@@ -104,8 +103,6 @@ const storagePathHint = document.getElementById("storage-path-hint") as HTMLElem
 const changeStoragePath = document.getElementById("change-storage-path") as HTMLButtonElement;
 const sidebarToggle = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
-const templateModal = document.getElementById("template-modal") as HTMLElement;
-const templateList = document.getElementById("template-list") as HTMLElement;
 
 let conversations: UniversalConversation[] = [];
 let templates: PromptTemplate[] = [];
@@ -123,13 +120,8 @@ let toastTimer = 0;
 let undoTimer = 0;
 let editingProviderId: string | null = null;
 let providerDraftStatus: ProviderStatus = "unknown";
-/** 左侧列表「选择模式」：进入后每项显示复选框，用于批量导出。 */
-let selectionMode = false;
-const selectedConversationIds = new Set<string>();
 /** 点某条 AI 回复后待确认的分支来源。 */
 let pendingFork: { messageIndex: number } | null = null;
-/** 左侧树状列表：展开了哪些父对话（有子分支的对话 id）。默认折叠。 */
-const expandedBranchParents = new Set<string>();
 /** 消息多选模式：当前对话中被选中的消息索引。 */
 const selectedMessageIndexes = new Set<number>();
 let multiSelectModeTab: string | null = null;
@@ -143,14 +135,7 @@ interface PanelState {
 }
 const panelState = new Map<string, PanelState>();
 const summaryMode = new Set<string>();
-const draftAssistant = new Map<string, { element: HTMLElement; text: string }>();
 const keywordCache = new Map<string, Array<{ word: string; score: number }>>();
-
-function $(id: string): HTMLElement {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`缺少元素 #${id}`);
-  return element;
-}
 
 function normalizeProvider(raw: Partial<ProviderConfig>, index: number): ProviderConfig | null {
   if (!raw || typeof raw !== "object") return null;
@@ -331,10 +316,11 @@ function saveSettings(): void {
 
 function updateModelBadge(): void {
   const provider = activeProvider();
-  modelBadge.textContent = provider
-    ? `${providerLabel(provider)} · ${provider.model}`
-    : "未配置 API";
-  modelBadge.classList.toggle("is-config-needed", !provider?.apiKey.trim());
+  const configured = Boolean(provider?.apiKey.trim());
+  modelBadge.textContent = provider ? provider.model : "未配置模型";
+  modelBadge.classList.toggle("is-config-needed", !configured);
+  modelBadge.classList.toggle("is-ok", configured && provider?.status === "ok");
+  modelBadge.classList.toggle("is-error", configured && provider?.status === "error");
 }
 
 function updateProviderSelects(): void {
@@ -459,26 +445,9 @@ async function exportActiveConversation(format: ExportFormat): Promise<void> {
 }
 
 function exportSelectedConversations(format: ExportFormatChoice): void {
-  const items = conversations.filter((item) => selectedConversationIds.has(item.id));
+  const ids = sidebar.selectedIds();
+  const items = conversations.filter((item) => ids.has(item.id));
   void exportWithFeedback(items, format);
-}
-
-/** 当前搜索过滤后可见的对话（全选只作用于看得见的条目）。 */
-function visibleConversations(): UniversalConversation[] {
-  const query = searchEl.value.trim().toLowerCase();
-  return sortedConversations().filter((conversation) => matchConversation(conversation, query));
-}
-
-function toggleSelectAll(): void {
-  const visible = visibleConversations();
-  if (visible.length === 0) return;
-  const allSelected = visible.every((item) => selectedConversationIds.has(item.id));
-  for (const item of visible) {
-    if (allSelected) selectedConversationIds.delete(item.id);
-    else selectedConversationIds.add(item.id);
-  }
-  renderSelectionBar();
-  renderSidebar();
 }
 
 /**
@@ -527,26 +496,12 @@ function dateKey(timestamp: number): string {
   return `${year}-${month}-${day}`;
 }
 
-function monthKey(timestamp: number): string {
-  const date = new Date(timestamp);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-}
-
-function monthLabel(key: string): string {
-  const [year, month] = key.split("-");
-  return `${year} 年 ${Number(month)} 月`;
-}
-
 function totalChars(conversation: UniversalConversation): number {
   return conversation.messages.reduce((sum, message) => sum + message.content.length, 0);
 }
 
 function conversationTitle(conversation: UniversalConversation): string {
   return conversation.title.trim() || "未命名对话";
-}
-
-function sortedConversations(): UniversalConversation[] {
-  return [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 function getActiveTab(): TabState {
@@ -559,17 +514,89 @@ function getConversation(tab: TabState): UniversalConversation | undefined {
     : undefined;
 }
 
-/* ------------------------------------------------------------------ */
-/* 历史目录 / 侧边栏                                                    */
-/* ------------------------------------------------------------------ */
+/* 聊天区模块：消息渲染、流式追加、滚动与消息级操作都由模块内部完成。 */
+const chatArea = createChatArea(
+  {
+    getPanel: (tabId) => panelState.get(tabId)?.element,
+    getActiveTabId: () => activeTabId,
+    formatDate: (timestamp) => formatDate(timestamp),
+    isMultiSelect: (tabId) => multiSelectModeTab === tabId,
+    selectedIndexes: () => selectedMessageIndexes,
+  },
+  {
+    onCopyMessage: (index) => copyMessageAt(getActiveTab().id, index),
+    onDeleteMessage: (index) => void deleteMessageAt(getActiveTab().id, index),
+    onFork: (index) => openForkDialog(index),
+    onExtractTemplate: (index) => void extractTemplate(getActiveTab().id, index),
+    onChangeVariant: (index, direction) => changeMessageVariant(getActiveTab().id, index, direction),
+  },
+);
 
-function matchConversation(conversation: UniversalConversation, query: string): boolean {
-  if (!query) return true;
-  const haystack = `${conversation.title}\n${conversation.messages
-    .map((message) => message.content)
-    .join("\n")}`.toLowerCase();
-  return haystack.includes(query);
-}
+/* 输入框模块：只通过下面这组能力访问应用状态，模块内不持有全局变量。 */
+const composer = createComposer({
+  isMobileLayout: () => isMobileLayout(),
+  providerOptionsHtml: () => providerOptionsHtml(),
+  activeProvider: () => activeProvider(),
+  activeApiConfig: () => activeApiConfig(),
+  providerLabel: (provider) => providerLabel(provider),
+  enabledProviderCount: () => settings.providers.filter((provider) => provider.enabled).length,
+  getTabs: () => tabs,
+  getActiveTab: () => getActiveTab(),
+  getConversations: () => conversations,
+  getConversation: (tab) => getConversation(tab),
+  getPanel: (tabId) => panelState.get(tabId)?.element,
+  streamingTabId: () => streamingTabId,
+  setStreamingTabId: (value) => {
+    streamingTabId = value;
+  },
+  abortController: () => activeAbort,
+  setAbortController: (value) => {
+    activeAbort = value;
+  },
+  summaryMode,
+  uid: (prefix) => uid(prefix),
+  conversationTitle: (conversation) => conversationTitle(conversation),
+  formatDate: (timestamp) => formatDate(timestamp),
+  messageHtml: (message, index) => chatArea.messageHtml(message, index),
+  beginStream: (tabId, index) => chatArea.beginStream(tabId, index),
+  appendStreamChunk: (tabId, chunk) => chatArea.appendStreamChunk(tabId, chunk),
+  finishStream: (tabId) => chatArea.finishStream(tabId),
+  markStopped: (messageId) => chatArea.markStopped(messageId),
+  scrollToBottom: (tabId) => chatArea.scrollToBottom(tabId),
+  refreshConversationPanel: (tab) => refreshConversationPanel(tab),
+  reloadConversations: (render) => reloadConversations(render),
+  renderTabs: () => renderTabs(),
+  renderSidebar: () => sidebar.renderList(),
+  refreshDashboard: () => refreshDashboard(),
+  recordUsage: (provider, usage) => recordUsage(provider, usage),
+  showToast: (message, kind) => showToast(message, kind),
+  showSaveFailure: (error) => showSaveFailure(error),
+  showApiError: (tabId, error) => showApiError(tabId, error),
+  clearApiError: (tabId) => clearApiError(tabId),
+  openSettings: () => openSettings(),
+  getTemplates: () => templates,
+  setTemplates: (value) => {
+    templates = value;
+  },
+});
+
+/* 侧边栏 / 抽屉模块：搜索、列表、选择模式、手势都由模块内部管理。 */
+const sidebar = createSidebar(
+  {
+    getConversations: () => conversations,
+    getActiveTab: () => getActiveTab(),
+    conversationTitle: (conversation) => conversationTitle(conversation),
+    formatDate: (timestamp) => formatDate(timestamp),
+    isMobileLayout: () => isMobileLayout(),
+  },
+  {
+    onSelectConversation: (conversationId) => openConversation(conversationId),
+    onNewChat: () => createDraftTab(),
+    onTogglePin: (conversationId) => void togglePinned(conversationId),
+    onOpenSheet: (conversationId) => openConversationSheet(conversationId),
+    onExportSelected: (format) => exportSelectedConversations(format as ExportFormatChoice),
+  },
+);
 
 async function togglePinned(conversationId: string): Promise<void> {
   const conversation = conversations.find((item) => item.id === conversationId);
@@ -583,165 +610,12 @@ async function togglePinned(conversationId: string): Promise<void> {
   } catch (error) {
     conversation.pinned = !next;
     conversation.updatedAt = previousUpdatedAt;
-    renderSidebar();
+    sidebar.renderList();
     showSaveFailure(error);
     return;
   }
-  renderSidebar();
+  sidebar.renderList();
   showToast(next ? "已置顶" : "已取消置顶");
-}
-
-/* 选择模式：左侧列表批量导出（见布局 #selection-bar）。 */
-function renderSelectionBar(): void {
-  const bar = document.getElementById("selection-bar");
-  const count = document.getElementById("selection-count");
-  const toggle = document.getElementById("select-mode-button");
-  const exportButton = document.getElementById("selection-export") as HTMLButtonElement | null;
-  const selectAll = document.getElementById("selection-select-all") as HTMLButtonElement | null;
-  if (bar) bar.classList.toggle("hidden", !selectionMode);
-  if (count) count.textContent = `已选 ${selectedConversationIds.size} 项`;
-  if (exportButton) exportButton.disabled = selectedConversationIds.size === 0;
-  if (selectAll) {
-    if (!selectionMode) {
-      selectAll.textContent = "全选";
-      selectAll.disabled = true;
-    } else {
-      const visible = visibleConversations();
-      const allSelected = visible.length > 0 && visible.every((item) => selectedConversationIds.has(item.id));
-      selectAll.textContent = allSelected ? "取消全选" : "全选";
-      selectAll.disabled = visible.length === 0;
-    }
-  }
-  if (toggle) {
-    toggle.classList.toggle("is-on", selectionMode);
-    toggle.setAttribute("aria-pressed", String(selectionMode));
-    toggle.textContent = selectionMode ? "✕ 退出选择" : "☑ 选择模式";
-  }
-}
-
-function toggleSelectionMode(force?: boolean): void {
-  selectionMode = force ?? !selectionMode;
-  if (!selectionMode) selectedConversationIds.clear();
-  renderSelectionBar();
-  renderSidebar();
-}
-
-function toggleConversationSelection(id: string): void {
-  if (selectedConversationIds.has(id)) selectedConversationIds.delete(id);
-  else selectedConversationIds.add(id);
-  renderSelectionBar();
-  renderSidebar();
-}
-
-function renderSidebar(): void {
-  const query = searchEl.value.trim().toLowerCase();
-  renderSelectionBar();
-  const filtered = sortedConversations().filter((conversation) => matchConversation(conversation, query));
-  if (filtered.length === 0) {
-    historyEl.innerHTML = `<div class="history-empty">
-      <span class="history-empty-icon">⌁</span>
-      <p>${query ? "没有匹配的记忆" : "还没有对话"}</p>
-      <span>${query ? "换个更短的关键词，或点上方「用 AI 搜索」" : "新建对话，或导入历史 JSON"}</span>
-    </div>`;
-    return;
-  }
-
-  // 按 parentSessionId 分组：找出每个父对话的直接子分支。
-  const childMap = new Map<string, UniversalConversation[]>();
-  for (const conv of filtered) {
-    if (conv.parentSessionId) {
-      const arr = childMap.get(conv.parentSessionId) ?? [];
-      arr.push(conv);
-      childMap.set(conv.parentSessionId, arr);
-    }
-  }
-
-  const itemHtml = (conversation: UniversalConversation, depth = 0): string => {
-    const current = getActiveTab().conversationId === conversation.id;
-    const selected = selectedConversationIds.has(conversation.id);
-    const checkbox = selectionMode
-      ? `<span class="history-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? "✓" : ""}</span>`
-      : "";
-    const children = childMap.get(conversation.id) ?? [];
-    const hasChildren = children.length > 0;
-    const expanded = expandedBranchParents.has(conversation.id);
-    const expandArrow = hasChildren
-      ? `<button class="tree-toggle" type="button" data-toggle-parent="${escapeHtml(conversation.id)}" aria-label="${expanded ? "收起分支" : "展开分支"}">${expanded ? "▼" : "▶"}</button>`
-      : `<span class="tree-toggle tree-toggle-placeholder"></span>`;
-    const branchGlyph = depth > 0 ? `<span class="tree-branch-glyph">⑂</span>` : "";
-    const indentClass = depth > 0 ? "is-child" : "";
-    const childHtml = hasChildren && expanded
-      ? children.map((child) => itemHtml(child, depth + 1)).join("")
-      : "";
-    return `<div class="history-entry ${indentClass} ${current ? "is-current" : ""} ${selected ? "is-selected" : ""} ${selectionMode ? "is-selecting" : ""}" data-conversation-id="${escapeHtml(conversation.id)}">
-      <div class="history-card">
-        <div class="history-card-top">
-          ${expandArrow}${checkbox}${branchGlyph}
-          <button class="history-open" type="button" data-open-conversation="${escapeHtml(conversation.id)}" title="${escapeHtml(conversationTitle(conversation))}">
-            <span class="history-item-title">${escapeHtml(conversationTitle(conversation))}</span>
-          </button>
-          <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${conversation.pinned ? "📌" : "📍"}</button>
-        </div>
-        <div class="history-card-meta">
-          <span class="history-time">${formatDate(conversation.updatedAt)}</span>
-          <span class="history-count">${conversation.messages.length} 条消息</span>
-          ${conversation.parentSessionId || hasChildren ? `<span class="history-branch" title="有分支对话">⑂</span>` : ""}
-          ${hasChildren ? `<span class="tree-child-count">${children.length} 分支</span>` : ""}
-        </div>
-      </div>
-      ${childHtml}
-    </div>`;
-  };
-
-  // 顶层对话：没有 parentSessionId 的（子分支跟在父对话下面，不单独分组）。
-  const topLevel = filtered.filter((conversation) => !conversation.parentSessionId);
-  const pinned = topLevel.filter((conversation) => conversation.pinned);
-  const regular = topLevel.filter((conversation) => !conversation.pinned);
-  const groups = new Map<string, UniversalConversation[]>();
-  for (const conversation of regular) {
-    const key = monthKey(conversation.updatedAt || conversation.createdAt);
-    const bucket = groups.get(key) ?? [];
-    bucket.push(conversation);
-    groups.set(key, bucket);
-  }
-
-  const pinnedHtml = pinned.length
-    ? `<details class="month-group pinned-group" open>
-        <summary>
-          <span class="month-chevron">›</span>
-          <span>📌 置顶</span>
-          <span class="month-count">${pinned.length}</span>
-        </summary>
-        <div class="month-items">${pinned.map((c) => itemHtml(c)).join("")}</div>
-      </details>`
-    : "";
-
-  // 手机端不做月份分组：所有对话按时间倒序平铺（置顶仍单独排最前）；
-  // 桌面端保持原来的月份折叠分组。
-  const flatMobileHtml = isMobileLayout()
-    ? [...regular]
-        .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))
-        .map((conversation) => itemHtml(conversation))
-        .join("")
-    : "";
-
-  historyEl.innerHTML = isMobileLayout()
-    ? pinnedHtml + `<div class="history-flat-list">${flatMobileHtml}</div>`
-    : pinnedHtml +
-      [...groups.entries()]
-        .sort(([a], [b]) => b.localeCompare(a))
-        .map(([key, items], index) => {
-          const open = index === 0 || Boolean(query);
-          return `<details class="month-group" ${open ? "open" : ""}>
-          <summary>
-            <span class="month-chevron">›</span>
-            <span>${escapeHtml(monthLabel(key))}</span>
-            <span class="month-count">${items.length}</span>
-          </summary>
-          <div class="month-items">${items.map((c) => itemHtml(c)).join("")}</div>
-        </details>`;
-        })
-        .join("");
 }
 
 /* ------------------------------------------------------------------ */
@@ -749,14 +623,20 @@ function renderSidebar(): void {
 /* ------------------------------------------------------------------ */
 
 function tabTitle(tab: TabState): string {
-  if (tab.kind === "dashboard") return "全局洞察";
+  if (tab.kind === "dashboard") return "洞察";
   if (tab.kind === "search") return "AI 搜索";
   const conversation = getConversation(tab);
   if (!conversation) return tab.title || "新对话";
-  const title = conversationTitle(conversation);
-  if (stripBranchPrefix(title) !== title) return title;
-  const prefix = conversation.importedFrom || conversation.source === "import" ? "[📖 阅读] " : "[💬 对话] ";
-  return prefix + title;
+  return conversationTitle(conversation);
+}
+
+function tabIcon(tab: TabState): IconName {
+  if (tab.kind === "dashboard") return "bar-chart";
+  if (tab.kind === "search") return "search";
+  if (tab.kind === "settings") return "settings";
+  const conversation = getConversation(tab);
+  const imported = conversation?.importedFrom || conversation?.source === "import";
+  return imported ? "book-open" : "message-circle";
 }
 
 function renderTabs(): void {
@@ -770,12 +650,12 @@ function renderTabs(): void {
         draggable="true"
         title="${escapeHtml(tabTitle(tab))}"
       >
-        <span class="tab-dot"></span>
+        <span class="tab-icon">${icon(tabIcon(tab))}</span>
         <span class="tab-label">${escapeHtml(tabTitle(tab))}</span>
         ${
           tab.kind === "dashboard"
-            ? `<span class="tab-lock">◫</span>`
-            : `<button class="tab-close" type="button" data-close-tab="${escapeHtml(tab.id)}" aria-label="关闭标签">×</button>`
+            ? ""
+            : `<button class="tab-close" type="button" data-close-tab="${escapeHtml(tab.id)}" aria-label="关闭标签">${icon("x")}</button>`
         }
       </div>`,
     )
@@ -797,15 +677,20 @@ function setActiveTab(id: string): void {
   activeTabId = id;
   closeExportMenus();
   renderTabs();
-  renderSidebar();
+  sidebar.renderList();
   for (const [panelId, state] of panelState) {
     state.element.classList.toggle("is-active", panelId === id);
     state.element.hidden = panelId !== id;
   }
   const tab = getActiveTab();
-  if (isMobileLayout()) setMobileView(tab.kind === "dashboard" ? "insights" : "conversation");
+  if (isMobileLayout()) {
+    setMobileView(
+      tab.kind === "dashboard" ? "insights" : tab.kind === "settings" ? "settings" : "conversation",
+    );
+  }
   if (tab.kind === "dashboard") ensureDashboardPanel();
   else if (tab.kind === "search") ensureSearchPanel(tab);
+  else if (tab.kind === "settings") ensureSettingsPanel(tab);
   else ensureConversationPanel(tab);
   const panel = panelState.get(id)?.element;
   if (panel) {
@@ -824,7 +709,7 @@ function setActiveTab(id: string): void {
 
 function updateFooterState(): void {
   const active = getActiveTab();
-  document.getElementById("open-dashboard")?.classList.toggle("is-active", active.kind === "dashboard");
+  document.getElementById("tab-settings")?.classList.toggle("is-active", active.kind === "settings");
 }
 
 function recordUsage(provider: ProviderConfig, usage: TokenUsage): void {
@@ -898,8 +783,6 @@ function ensureSearchPanel(tab: TabState): HTMLElement {
         <div class="search-summary" data-search-summary></div>
       </section>
     </div>`;
-  const composerInput = section.querySelector<HTMLTextAreaElement>("[data-composer]");
-  composerInput?.addEventListener("input", () => autoGrowComposer(composerInput));
   panelsEl.append(section);
   panelState.set(tab.id, { element: section });
   refreshSearchPanel(tab);
@@ -920,14 +803,31 @@ function refreshSearchPanel(tab: TabState): void {
   countEl.textContent = `${refs.length} 个片段`;
   localEl.innerHTML = refs.length
     ? refs
-        .map(
-          (ref) => `<button class="search-local-item" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}">
-            <strong>${escapeHtml(ref.title)}</strong>
-            <span>${escapeHtml(ref.snippet)}</span>
-          </button>`,
-        )
+        .map((ref) => {
+          const conversation = conversations.find((item) => item.id === ref.conversationId);
+          const hitIndex = conversation?.messages.findIndex((message) =>
+            message.content.includes(ref.snippet.slice(0, 24)),
+          ) ?? -1;
+          const platform = conversation ? platformLabel(conversation.platform) : "本地";
+          const date = conversation ? formatDate(conversation.updatedAt) : "";
+          return `<button class="search-hit" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
+            <div class="search-hit-head">
+              <strong>${escapeHtml(ref.title)}</strong>
+              <span class="search-hit-score">${ref.score.toFixed(2)}</span>
+            </div>
+            <span class="search-hit-snippet">${escapeHtml(ref.snippet)}</span>
+            <div class="search-hit-meta">
+              <span>${escapeHtml(platform)}</span>
+              <span>${escapeHtml(date)}</span>
+              <svg class="search-hit-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+            </div>
+          </button>`;
+        })
         .join("")
-    : `<div class="search-empty">本地记忆里没有匹配片段；仍然可以向模型提问。</div>`;
+    : `<div class="search-empty-block">
+        <p>本地记忆里没有匹配片段。</p>
+        <button class="button primary" type="button" data-action="ask-model">直接问模型</button>
+      </div>`;
   if (!query) {
     summaryEl.innerHTML = `<p class="search-empty">输入一个较长的问题，自动触发本地检索与 AI 总结。</p>`;
     return;
@@ -991,11 +891,6 @@ function openIntentSearch(query: string): void {
   setActiveTab(tab.id);
 }
 
-function handleSearchInput(): void {
-  renderSidebar();
-  window.clearTimeout(searchDebounce);
-}
-
 function createDraftTab(): void {
   const existing = tabs.find((tab) => tab.kind === "conversation" && tab.draft);
   if (existing) {
@@ -1024,31 +919,20 @@ function closeTab(tabId: string): void {
   const removed = tabs[index];
   if (removed.kind === "dashboard") return;
   if (streamingTabId === tabId && activeAbort) activeAbort.abort();
+  if (removed.kind === "settings") {
+    const card = panelState.get(tabId)?.element.querySelector(".modal-card");
+    if (card) settingsModal.appendChild(card);
+  }
   tabs.splice(index, 1);
   panelState.get(tabId)?.element.remove();
   panelState.delete(tabId);
   summaryMode.delete(tabId);
-  draftAssistant.delete(tabId);
   if (activeTabId === tabId) {
     const next = tabs[Math.max(0, index - 1)] ?? tabs[0];
     setActiveTab(next.id);
   } else {
     renderTabs();
   }
-}
-
-function ensureTabForConversation(conversation: UniversalConversation): TabState {
-  let tab = tabs.find((item) => item.conversationId === conversation.id);
-  if (!tab) {
-    tab = {
-      id: `tab:${conversation.id}`,
-      kind: "conversation",
-      title: conversationTitle(conversation),
-      conversationId: conversation.id,
-    };
-    tabs.push(tab);
-  }
-  return tab;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1062,11 +946,19 @@ interface DashboardStats {
   activeDays: number;
 }
 
+/** 洞察页平台筛选；R16：仅前端状态，不持久化。 */
+let dashboardPlatform: ChatPlatform | "all" = "all";
+
+function dashboardConversations(): UniversalConversation[] {
+  if (dashboardPlatform === "all") return conversations;
+  return conversations.filter((conversation) => conversation.platform === dashboardPlatform);
+}
+
 function buildDashboardStats(): DashboardStats {
   const days = new Set<string>();
   let messages = 0;
   let characters = 0;
-  for (const conversation of conversations) {
+  for (const conversation of dashboardConversations()) {
     for (const message of conversation.messages) {
       messages += 1;
       characters += message.content.length;
@@ -1074,7 +966,7 @@ function buildDashboardStats(): DashboardStats {
     }
   }
   return {
-    conversations: conversations.length,
+    conversations: dashboardConversations().length,
     messages,
     characters,
     activeDays: days.size,
@@ -1089,20 +981,21 @@ function formatNumber(value: number): string {
 
 function buildHeatmapOption(): echarts.EChartsOption {
   const light = resolvedTheme() === "light";
-  const chartText = light ? "#57606a" : "#6e7681";
-  const tooltipBg = light ? "#ffffff" : "#161b22";
-  const tooltipBorder = light ? "#d8dee4" : "#30363d";
-  const tooltipText = light ? "#24292f" : "#c9d1d9";
-  const emptyCell = light ? "#f0f2f5" : "#0d1117";
-  const cellBorder = light ? "#e1e6ed" : "#21262d";
-  const heatInRange = light ? ["#eef2f7", "#79b8ff", "#0969da"] : ["#161b22", "#1f3a5f", "#2f81f7"];
+  const chartText = light ? "#6B7280" : "#8B949E";
+  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
+  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
+  const tooltipText = light ? "#111827" : "#E6EDF3";
+  const emptyCell = light ? "#F3F4F6" : "rgba(139,148,158,.10)";
+  const cellBorder = light ? "#E5E7EB" : "rgba(48,54,61,.6)";
   const dayCounts = new Map<string, number>();
-  for (const conversation of conversations) {
+  for (const conversation of dashboardConversations()) {
     for (const message of conversation.messages) {
       const key = dateKey(message.createdAt || conversation.updatedAt);
       dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
     }
   }
+  const maxCount = Math.max(1, ...dayCounts.values());
+  const at = (ratio: number) => Math.max(1, Math.round(maxCount * ratio));
   const days = buildHeatmap(dayCounts, new Date(), 365);
   const data = days.map((day) => [day.key, day.count]);
   const start = days[0]?.key ?? dateKey(Date.now());
@@ -1120,9 +1013,15 @@ function buildHeatmapOption(): echarts.EChartsOption {
     },
     visualMap: {
       show: false,
+      type: "piecewise",
       min: 0,
-      max: Math.max(4, ...dayCounts.values()),
-      inRange: { color: heatInRange },
+      max: maxCount,
+      pieces: [
+        { min: 1, max: at(0.2), color: "rgba(77,107,254,.15)" },
+        { min: at(0.2) + 1, max: at(0.4), color: "rgba(77,107,254,.30)" },
+        { min: at(0.4) + 1, max: at(0.6), color: "rgba(77,107,254,.50)" },
+        { min: at(0.6) + 1, color: "rgba(77,107,254,.80)" },
+      ],
     },
     calendar: {
       range: [start, end],
@@ -1130,7 +1029,7 @@ function buildHeatmapOption(): echarts.EChartsOption {
       right: 14,
       top: 28,
       bottom: 8,
-      cellSize: ["auto", 12],
+      cellSize: ["auto", 11],
       splitLine: { show: false },
       itemStyle: { color: emptyCell, borderColor: cellBorder, borderWidth: 1 },
       dayLabel: { color: chartText, fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
@@ -1151,20 +1050,22 @@ function buildHeatmapOption(): echarts.EChartsOption {
 
 function buildWordCloudOption(): echarts.EChartsOption {
   const light = resolvedTheme() === "light";
-  const emptyText = light ? "#8c959f" : "#57606a";
-  const tooltipBg = light ? "#ffffff" : "#161b22";
-  const tooltipBorder = light ? "#d8dee4" : "#30363d";
-  const tooltipText = light ? "#24292f" : "#c9d1d9";
-  const palette = light
-    ? ["#0969da", "#1a7f37", "#8250df", "#bf3989", "#bc4c00", "#cf222e", "#57606a"]
-    : ["#58a6ff", "#79c0ff", "#a5d6ff", "#3fb950", "#d2a8ff", "#ffa657", "#f0883e"];
-  const cacheKey = conversations
+  const emptyText = light ? "#9CA3AF" : "#6E7681";
+  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
+  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
+  const tooltipText = light ? "#111827" : "#E6EDF3";
+  // 单色阶：次文字 → 主色，禁止彩虹。
+  const scaleColors = light
+    ? ["#9CA3AF", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"]
+    : ["#6E7681", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"];
+  const source = dashboardConversations();
+  const cacheKey = `${dashboardPlatform}|${source
     .map((conversation) => `${conversation.id}:${conversation.updatedAt}`)
-    .join("|");
+    .join("|")}`;
   let words = keywordCache.get(cacheKey);
   if (!words) {
     words = extractKeywords(
-      conversations.map((conversation) => ({
+      source.map((conversation) => ({
         title: conversation.title,
         platform: conversation.platform,
         messages: conversation.messages.map((message) => ({
@@ -1190,6 +1091,7 @@ function buildWordCloudOption(): echarts.EChartsOption {
       series: [],
     };
   }
+  const maxScore = Math.max(1, ...words.map((word) => word.score));
   return {
     backgroundColor: "transparent",
     tooltip: {
@@ -1209,18 +1111,53 @@ function buildWordCloudOption(): echarts.EChartsOption {
         top: "center",
         width: "94%",
         height: "94%",
-        sizeRange: [12, 46],
+        sizeRange: [12, 32],
         rotationRange: [0, 0],
         gridSize: 8,
         drawOutOfBound: false,
         textStyle: {
-          fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace",
-          color: () => palette[Math.floor(Math.random() * palette.length)],
+          fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+          color: (params: { value?: number }) => {
+            const ratio = Math.max(0, Math.min(1, (params?.value ?? 0) / maxScore));
+            return scaleColors[Math.min(scaleColors.length - 1, Math.floor(ratio * scaleColors.length))];
+          },
         },
         data: words.map((word) => ({ name: word.word, value: word.score })),
       },
     ],
   };
+}
+
+interface RecentMemoryItem {
+  conversation: UniversalConversation;
+  refs: number;
+}
+
+function buildRecentMemories(): RecentMemoryItem[] {
+  return dashboardConversations()
+    .map((conversation) => ({
+      conversation,
+      refs: conversation.messages.reduce((total, message) => total + (message.memoryRefs?.length ?? 0), 0),
+    }))
+    .filter((item) => item.refs > 0)
+    .sort((a, b) => b.refs - a.refs || b.conversation.updatedAt - a.conversation.updatedAt)
+    .slice(0, 3);
+}
+
+function platformLabel(platform: ChatPlatform): string {
+  return PLATFORM_META.find((item) => item.id === platform)?.label ?? platform;
+}
+
+function platformPillsHtml(): string {
+  return PLATFORM_META.map((meta) => {
+    const active = meta.id === dashboardPlatform ? "is-active" : "";
+    const iconMarkup =
+      meta.id === "all"
+        ? ""
+        : `<img src="${PLATFORM_ICONS[meta.id as ChatPlatform]}" alt="" width="14" height="14" />`;
+    const label = meta.id === "all" ? "全部平台" : meta.label;
+    return `<button class="platform-pill ${active}" type="button" data-action="filter-platform" data-platform="${meta.id}" aria-pressed="${meta.id === dashboardPlatform}">${iconMarkup}<span>${escapeHtml(label)}</span></button>`;
+  }).join("");
 }
 
 function ensureDashboardPanel(): HTMLElement {
@@ -1231,38 +1168,45 @@ function ensureDashboardPanel(): HTMLElement {
   section.dataset.tabId = DASHBOARD_TAB;
   section.innerHTML = `
     <div class="dashboard-scroll">
-      <header class="dashboard-head">
-        <div>
-          <p class="eyebrow">INSIGHT / LOCAL MEMORY</p>
-          <h1>你的记忆地图</h1>
-          <p class="dashboard-subtitle">API 对话与导入历史在同一张本地地图上持续生长。</p>
+      <div class="dashboard-grid">
+        <header class="dashboard-head">
+          <div>
+            <p class="eyebrow">INSIGHT / LOCAL MEMORY</p>
+            <h1>统计</h1>
+            <p class="dashboard-subtitle">只统计本机 IndexedDB 中的对话，不上传、不估算。</p>
+          </div>
+          <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
+        </header>
+        <nav class="platform-pills" data-platform-pills aria-label="按平台筛选">${platformPillsHtml()}</nav>
+        <div class="stats-grid">
+          <article class="stat-card"><span class="stat-label">对话数</span><strong data-stat="conversations">0</strong><span class="stat-foot">本地对话</span></article>
+          <article class="stat-card"><span class="stat-label">消息数</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
+          <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">不含思考内容</span></article>
+          <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有记录日期</span></article>
         </div>
-        <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
-      </header>
-      <section class="onboarding-card" data-onboarding hidden>
-        <p class="eyebrow">FIRST RUN / 三十秒开始</p>
-        <h2>让本地记忆开始生长</h2>
-        <p>你的对话只保存在本机 IndexedDB。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
-        <div class="onboarding-actions">
-          <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
-          <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
-        </div>
-        <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
-      </section>
-      <div class="stats-grid">
-        <article class="stat-card"><span class="stat-label">对话</span><strong data-stat="conversations">0</strong><span class="stat-foot">全部记忆</span></article>
-        <article class="stat-card"><span class="stat-label">消息</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
-        <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">本地索引</span></article>
-        <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有对话记录</span></article>
+        <section class="chart-card heat-card">
+          <header class="chart-head"><div><h2>活跃度热力图</h2><p>最近 365 天 · 每天的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
+          <div class="heatmap-chart" data-chart="heatmap"></div>
+        </section>
+        <section class="chart-card word-card">
+          <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
+          <div class="wordcloud-chart" data-chart="wordcloud"></div>
+        </section>
+        <section class="chart-card recent-card" data-recent-card hidden>
+          <header class="chart-head"><div><h2>最近记忆</h2><p>按引用条数排序，点击打开阅读</p></div><span class="chart-tag">MEMORY REFS</span></header>
+          <div class="recent-list" data-recent-list></div>
+        </section>
+        <section class="onboarding-card" data-onboarding hidden>
+          <p class="eyebrow">FIRST RUN / 三十秒开始</p>
+          <h2>让本地记忆开始生长</h2>
+          <p>你的对话只保存在本机。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
+          <div class="onboarding-actions">
+            <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
+            <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
+          </div>
+          <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
+        </section>
       </div>
-      <section class="chart-card">
-        <header class="chart-head"><div><h2>活跃度热力图</h2><p>每一天留下的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
-        <div class="heatmap-chart" data-chart="heatmap"></div>
-      </section>
-      <section class="chart-card">
-        <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
-        <div class="wordcloud-chart" data-chart="wordcloud"></div>
-      </section>
     </div>`;
   panelsEl.append(section);
   const heatEl = section.querySelector<HTMLElement>('[data-chart="heatmap"]');
@@ -1279,13 +1223,33 @@ function refreshDashboard(): void {
   const state = panelState.get(DASHBOARD_TAB);
   if (!state?.charts) return;
   const stats = buildDashboardStats();
-  const onboarding = state.element.querySelector<HTMLElement>("[data-onboarding]");
-  if (onboarding) onboarding.hidden = stats.conversations > 0;
-  state.element.querySelectorAll<HTMLElement>("[data-stat]").forEach((element) => {
-    const key = element.dataset.stat as keyof DashboardStats;
-    const value = stats[key] ?? 0;
-    element.textContent = key === "characters" ? formatNumber(value) : String(value);
+  const element = state.element;
+  const onboarding = element.querySelector<HTMLElement>("[data-onboarding]");
+  if (onboarding) onboarding.hidden = conversations.length > 0;
+  element.querySelectorAll<HTMLElement>("[data-platform-pill], .platform-pill").forEach((pill) => {
+    const active = pill.dataset.platform === dashboardPlatform;
+    pill.classList.toggle("is-active", active);
+    pill.setAttribute("aria-pressed", String(active));
   });
+  element.querySelectorAll<HTMLElement>("[data-stat]").forEach((statEl) => {
+    const key = statEl.dataset.stat as keyof DashboardStats;
+    const value = stats[key] ?? 0;
+    statEl.textContent = key === "characters" ? formatNumber(value) : String(value);
+  });
+  const recentCard = element.querySelector<HTMLElement>("[data-recent-card]");
+  const recentList = element.querySelector<HTMLElement>("[data-recent-list]");
+  if (recentCard && recentList) {
+    const items = buildRecentMemories();
+    recentCard.hidden = items.length === 0;
+    recentList.innerHTML = items
+      .map(
+        (item) => `<button class="recent-item" type="button" data-action="open-recent" data-conversation-id="${escapeHtml(item.conversation.id)}">
+          <span class="recent-title">${escapeHtml(conversationTitle(item.conversation))}</span>
+          <span class="recent-meta">${escapeHtml(platformLabel(item.conversation.platform))} · ${escapeHtml(formatDate(item.conversation.updatedAt))} · ${item.refs} 条引用</span>
+        </button>`,
+      )
+      .join("");
+  }
   state.charts.heat.setOption(buildHeatmapOption(), true);
   state.charts.word.setOption(buildWordCloudOption(), true);
 }
@@ -1293,91 +1257,6 @@ function refreshDashboard(): void {
 /* ------------------------------------------------------------------ */
 /* 对话面板                                                            */
 /* ------------------------------------------------------------------ */
-
-function messageHtml(message: UniversalMessage, index: number): string {
-  const isUser = message.role === "user";
-  const isSystem = message.role === "system";
-  const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
-  const memoryRefs = refs.length
-    ? `<details class="memory-refs">
-        <summary>📎 已参考 ${refs.length} 篇本地记忆</summary>
-        <div class="memory-ref-list">
-          ${refs
-            .map(
-              (ref) => `<button type="button" class="memory-ref" data-memory-conversation="${escapeHtml(ref.conversationId)}">
-                <span>${escapeHtml(ref.title)}</span><span>打开记忆 →</span>
-              </button>`,
-            )
-            .join("")}
-        </div>
-      </details>`
-    : "";
-  const extract = !isUser && !isSystem && message.content.trim()
-    ? `<button type="button" class="message-action extract-template" data-action="extract-template" data-message-index="${index}">💡 提取为模板</button>`
-    : "";
-  // 底部操作栏：hover 消息时浮现。AI 回复有复制/删除/分支；用户提问有复制/删除。
-  const inMultiSelect = multiSelectModeTab !== null && selectedMessageIndexes.size > 0;
-  const isSelected = selectedMessageIndexes.has(index);
-  let toolbar = "";
-  if (!isSystem) {
-    if (inMultiSelect) {
-      toolbar = `<div class="message-toolbar msg-tool-multiselect" data-message-index="${index}">
-        <button type="button" class="msg-tool-btn ${isSelected ? "is-active" : ""}" data-action="toggle-message-select" data-message-index="${index}" title="选中/取消选中" aria-label="选中">${isSelected ? "☑" : "☐"}</button>
-        <button type="button" class="msg-tool-btn" data-action="multiselect-up" data-message-index="${index}" title="向上连续多选" aria-label="向上多选">↑</button>
-        <button type="button" class="msg-tool-btn" data-action="multiselect-down" data-message-index="${index}" title="向下连续多选" aria-label="向下多选">↓</button>
-      </div>`;
-    } else {
-      toolbar = `<div class="message-toolbar" data-message-index="${index}">
-        <button type="button" class="msg-tool-btn" data-action="copy-message" data-message-index="${index}" title="复制文本" aria-label="复制">📋</button>
-        <button type="button" class="msg-tool-btn" data-action="delete-message" data-message-index="${index}" title="删除这条消息及对应问答" aria-label="删除">🗑️</button>
-        ${!isUser ? `<button type="button" class="msg-tool-btn" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">🍴</button>` : ""}
-        <button type="button" class="msg-tool-btn" data-action="enter-multiselect" data-message-index="${index}" title="进入多选模式" aria-label="多选">☑️</button>
-      </div>`;
-    }
-  }
-  // 重新生成产生的多条候选：气泡底部 `< 1/2 >` 切换器（数据不足时不渲染）。
-  const alternatives = message.alternatives ?? [];
-  const activeVariant = Math.min(Math.max(message.activeVariant ?? 0, 0), Math.max(alternatives.length - 1, 0));
-  const shownContent = alternatives.length ? alternatives[activeVariant]?.content ?? message.content : message.content;
-  const variantsHtml = alternatives.length > 1 && !isSystem
-    ? `<div class="message-variants" data-message-index="${index}">
-        <button type="button" class="variant-btn" data-action="variant-prev" data-message-index="${index}" aria-label="上一个版本" ${activeVariant === 0 ? "disabled" : ""}>‹</button>
-        <span class="variant-count">${activeVariant + 1}/${alternatives.length}</span>
-        <button type="button" class="variant-btn" data-action="variant-next" data-message-index="${index}" aria-label="下一个版本" ${activeVariant === alternatives.length - 1 ? "disabled" : ""}>›</button>
-      </div>`
-    : "";
-  // 只保留形状/间距类名；气泡颜色统一交给 styles.css 的 --bubble-* 变量，
-  // 否则带 ! 前缀的 Tailwind 类会生成 !important，压掉亮色主题的覆盖规则。
-  const bubbleClass = isUser
-    ? "!rounded-2xl !rounded-tr-sm !p-4 !max-w-[85%] !self-end"
-    : "!rounded-2xl !rounded-tl-sm !p-4 !max-w-[85%]";
-  return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""} !flex !items-start !gap-3 ${isUser ? "!flex-row-reverse" : ""}" data-message-index="${index}" data-longpress-message="${index}">
-    <div class="message-avatar !w-8 !h-8 !shrink-0" aria-hidden="true">${isUser ? "You" : isSystem ? "SYS" : "AI"}</div>
-    <div class="message-body !flex !flex-col !min-w-0 ${isUser ? "!items-end" : "!items-start"}">
-      <header class="message-meta">
-        <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
-        ${!isUser && !isSystem ? `<span class="message-provider">[${escapeHtml(message.providerName || message.model || "local")}]</span>` : ""}
-        <time>${formatDate(message.createdAt)}</time>
-        ${extract}
-      </header>
-      <div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>
-      ${variantsHtml}
-      ${memoryRefs}
-      ${toolbar}
-    </div>
-  </article>`;
-}
-
-function autoGrowComposer(input: HTMLTextAreaElement): void {
-  input.style.height = "auto";
-  if (isMobileLayout()) {
-    // 手机端：单行 44px 起，最多占屏幕 20%（超出后在输入框内滚动）
-    const max = Math.round(window.innerHeight * 0.2);
-    input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), max)}px`;
-    return;
-  }
-  input.style.height = `${Math.min(Math.max(input.scrollHeight, 100), 260)}px`;
-}
 
 function ensureConversationPanel(tab: TabState): HTMLElement {
   const existing = panelState.get(tab.id);
@@ -1390,27 +1269,32 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   section.dataset.tabId = tab.id;
   section.hidden = tab.id !== activeTabId;
   section.innerHTML = `
-    <header class="conversation-head">
+    <header class="conversation-head !bg-transparent !border-0 !shadow-none">
+      <button class="mobile-header-btn mobile-read-back" type="button" data-action="exit-read-mode" title="返回对话" aria-label="返回对话">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+      </button>
       <button class="mobile-header-btn drawer-open-btn" type="button" data-action="open-drawer" title="历史记录" aria-label="历史记录">☰</button>
       <div class="conversation-title-wrap">
-        <p class="eyebrow">LOCAL CONTEXT / CONVERSATION</p>
-        <h1 data-conv-title>新对话</h1>
-        <p class="conversation-meta" data-conv-meta>尚未开始</p>
+        <p class="eyebrow !mb-2.5 !text-[9px] !tracking-[0.22em] !text-muted-foreground/60">LOCAL CONTEXT / CONVERSATION</p>
+        <h1 class="!m-0 !text-[30px] !font-light !leading-[1.12] !tracking-[-0.02em] !text-foreground" data-conv-title>新对话</h1>
+        <p class="conversation-meta !mt-2.5 !text-[10.5px] !tracking-[0.06em] !text-muted-foreground/70" data-conv-meta>尚未开始</p>
         <p class="branch-link" data-branch-link hidden></p>
       </div>
       <div class="conversation-head-actions">
         <div class="export-menu-wrap">
-          <button class="button secondary" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
+          <button class="button secondary !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
           <div class="export-menu" data-export-menu hidden>
             <button type="button" data-export-format="json">JSON</button>
             <button type="button" data-export-format="markdown">Markdown</button>
             <button type="button" data-export-format="word">Word</button>
-            <button type="button" class="export-menu-danger" data-action="delete-conversation">🗑 删除这段记忆</button>
+            <button type="button" class="export-menu-danger" data-action="delete-conversation">删除这段记忆</button>
           </div>
         </div>
         <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话">＋</button>
-        <button class="icon-button danger" type="button" data-action="delete-conversation" title="删除这段记忆" aria-label="删除这段记忆">⌫</button>
-        <span class="context-badge" data-context-badge>CONTEXT · 10 MSG</span>
+        <span class="context-badge !rounded-md !border-0 !bg-white/[0.04] !px-2 !py-1 !text-[9px] !tracking-[0.08em] !text-muted-foreground/70" data-context-badge>CONTEXT · 10 MSG</span>
+        <button class="mobile-header-btn mobile-read-toc" type="button" data-action="toggle-read-toc" title="目录" aria-label="目录" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        </button>
       </div>
     </header>
     <div class="conversation-body">
@@ -1418,41 +1302,15 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
         <div class="messages" data-messages></div>
       </div>
       <aside class="conv-outline" data-outline hidden aria-label="消息大纲"></aside>
+      <button class="chat-scroll-top" type="button" data-action="scroll-top" title="回到顶部" aria-label="回到顶部">↑</button>
     </div>
-    <div class="composer-wrap">
-      <div class="api-error" data-api-error hidden></div>
-      <div class="context-hint" data-context-hint hidden>
-        <span>内容较长，是否先提炼摘要以节省 API 费？</span>
-        <button type="button" class="text-button" data-action="summary">提炼摘要</button>
-      </div>
-      <div class="composer">
-        <textarea class="composer-input" data-composer rows="1" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
-        <div class="composer-inline-hints">
-          <span class="context-status" data-context-status hidden></span>
-          <span class="inherit-warning" data-inherit-warning hidden>⚠ 完整分支会发送全部历史，Token 成本可能显著增加</span>
-        </div>
-        <div class="composer-toolbar">
-          <div class="composer-toolbar-left">
-            <select class="provider-select" data-provider-select aria-label="切换模型提供商">${providerOptionsHtml()}</select>
-            <button type="button" class="memory-toggle is-on" data-action="toggle-memory" role="switch" aria-checked="true" title="挂载历史记忆">
-              <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
-              <span class="memory-label">记忆</span>
-            </button>
-            <button type="button" class="template-button" data-action="open-templates" title="调用提示词模板">⚡ 模板</button>
-          </div>
-          <div class="composer-toolbar-right">
-            <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
-            <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tab.id)}">
-              <span class="send-label">发送</span><span class="send-key">↑</span>
-            </button>
-            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tab.id)}" hidden>停止生成</button>
-          </div>
-        </div>
-      </div>
-    </div>`;
+    ${composer.renderMarkup(tab.id)}`;
   panelsEl.append(section);
   panelState.set(tab.id, { element: section });
   refreshConversationPanel(tab);
+  if (!tab.scrollTop) {
+    window.requestAnimationFrame(() => chatArea.scrollToBottom(tab.id));
+  }
   return section;
 }
 
@@ -1464,6 +1322,12 @@ function renderConversationOutline(tab: TabState, conversation: UniversalConvers
   if (!outline || !scroller) return;
   outlineObservers.get(tab.id)?.disconnect();
   outlineObservers.delete(tab.id);
+  // 手机上没有「对话大纲」的位置：直接不渲染，把宽度全部还给正文。
+  if (isMobileLayout()) {
+    outline.hidden = true;
+    outline.innerHTML = "";
+    return;
+  }
   const userMessages = conversation
     ? conversation.messages.map((message, index) => ({ message, index })).filter((item) => item.message.role === "user")
     : [];
@@ -1529,7 +1393,7 @@ async function createBranchFrom(messageIndex: number, mode: BranchMode): Promise
   reloadConversations(false);
   closeForkDialog();
   openConversation(branch.id);
-  renderSidebar();
+  sidebar.renderList();
   showToast(`已从这条回复分出新对话，带着 ${branch.messages.length} 条上下文。你可以在新对话里继续聊，原对话不受影响。`);
 }
 
@@ -1563,7 +1427,7 @@ async function createBranchFromSelected(sourceConversationId: string): Promise<v
   multiSelectModeTab = null;
   reloadConversations(false);
   openConversation(branch.id);
-  renderSidebar();
+  sidebar.renderList();
   showToast(`已用选中的 ${selectedMessages.length} 条消息创建分支，可在新对话中继续聊。`);
 }
 
@@ -1573,24 +1437,12 @@ function refreshConversationPanel(tab: TabState): void {
   const conversation = getConversation(tab);
   const titleEl = state.element.querySelector<HTMLElement>("[data-conv-title]");
   const metaEl = state.element.querySelector<HTMLElement>("[data-conv-meta]");
-  const messagesEl = state.element.querySelector<HTMLElement>("[data-messages]");
   const hintEl = state.element.querySelector<HTMLElement>("[data-context-hint]");
   const contextStatus = state.element.querySelector<HTMLElement>("[data-context-status]");
   const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
-  const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
-  if (!titleEl || !metaEl || !messagesEl || !hintEl || !badgeEl || !input) return;
-  const providerSelect = state.element.querySelector<HTMLSelectElement>("[data-provider-select]");
-  const composerModel = state.element.querySelector<HTMLElement>("[data-composer-model]");
-  const active = activeProvider();
-  if (providerSelect) {
-    providerSelect.innerHTML = providerOptionsHtml();
-    if (active) providerSelect.value = active.id;
-    // 多模型池：只有启用 2 个以上模型才显示切换器（否则输入框保持极简）
-    providerSelect.hidden = settings.providers.filter((provider) => provider.enabled).length <= 1;
-  }
+  if (!titleEl || !metaEl || !hintEl || !badgeEl) return;
   const inheritWarning = state.element.querySelector<HTMLElement>("[data-inherit-warning]");
   if (inheritWarning) inheritWarning.hidden = true;
-  if (composerModel) composerModel.textContent = active ? `${providerLabel(active)} · ${active.model}` : "未配置模型";
   // 分支关系改由左侧树状列表展示，不再在对话顶部显示跳转链接。
   const branchLink = state.element.querySelector<HTMLElement>("[data-branch-link]");
   if (branchLink) { branchLink.hidden = true; branchLink.textContent = ""; }
@@ -1601,39 +1453,10 @@ function refreshConversationPanel(tab: TabState): void {
     : "从一个问题开始，回答会自动沉淀为本地记忆。";
   badgeEl.textContent = summaryMode.has(tab.id) ? "SUMMARY MODE" : "CONTEXT · 10 MSG";
   badgeEl.classList.toggle("is-summary", summaryMode.has(tab.id));
-  const memoryToggle = state.element.querySelector<HTMLButtonElement>('[data-action="toggle-memory"]');
-  if (memoryToggle) {
-    const mounted = tab.memoryMounted !== false;
-    memoryToggle.classList.toggle("is-on", mounted);
-    memoryToggle.setAttribute("aria-checked", String(mounted));
-    memoryToggle.setAttribute("aria-pressed", String(mounted));
-    memoryToggle.title = mounted ? "历史记忆已开启，点击关闭" : "历史记忆已关闭，点击开启";
-    const label = memoryToggle.querySelector<HTMLElement>(".memory-label");
-    if (label) label.textContent = "记忆";
-  }
 
-  if (conversation && conversation.messages.length > 0) {
-    if (streamingTabId !== tab.id) {
-      messagesEl.innerHTML = conversation.messages.map(messageHtml).join("");
-      // 多选模式下，在消息列表顶部插入全局操作条。
-      if (multiSelectModeTab === tab.id && selectedMessageIndexes.size > 0) {
-        const bar = `<div class="multiselect-bar">
-          <span class="multiselect-count">已选 ${selectedMessageIndexes.size} 条</span>
-          <button type="button" class="btn btn-sm" data-action="batch-copy">📋 批量复制</button>
-          <button type="button" class="btn btn-sm" data-action="batch-fork">🍴 用选中创建分支</button>
-          <button type="button" class="btn btn-sm btn-danger" data-action="batch-delete-messages">🗑️ 批量删除</button>
-          <button type="button" class="btn btn-sm btn-ghost" data-action="exit-multiselect">取消</button>
-        </div>`;
-        messagesEl.insertAdjacentHTML("afterbegin", bar);
-      }
-      hardenCodeBlocks(messagesEl);
-    }
-  } else if (!draftAssistant.has(tab.id)) {
-    messagesEl.innerHTML = `<div class="conversation-empty">
-      <span class="empty-orbit">◎</span>
-      <h2>把一个问题留给记忆</h2>
-      <p>回答会与当前对话的历史上下文一起发给模型；结束后自动写入本地记忆库。</p>
-    </div>`;
+  // 消息列表（含空状态、多选操作条、代码块高亮）由聊天区模块统一渲染。
+  if (streamingTabId !== tab.id) {
+    chatArea.renderMessages(tab.id, conversation?.messages ?? []);
   }
   renderConversationOutline(tab, conversation, state.element);
 
@@ -1652,325 +1475,11 @@ function refreshConversationPanel(tab: TabState): void {
   if (status && streamingTabId !== tab.id) {
     status.textContent = chars > 8000 ? "上下文较长 · 已启用滑动窗口 · 可选摘要" : "Enter 发送 · Shift+Enter 换行";
   }
-  if (tab.inputDraft && input.value !== tab.inputDraft && streamingTabId !== tab.id) {
-    input.value = tab.inputDraft;
-  }
-  autoGrowComposer(input);
-  input.disabled = streamingTabId === tab.id;
-}
-
-function updateStreamingUi(tabId: string, streaming: boolean, status = ""): void {
-  const state = panelState.get(tabId);
-  if (!state) return;
-  const send = state.element.querySelector<HTMLButtonElement>('[data-action="send"]');
-  const stop = state.element.querySelector<HTMLButtonElement>('[data-action="stop"]');
-  const input = state.element.querySelector<HTMLTextAreaElement>("[data-composer]");
-  const statusEl = state.element.querySelector<HTMLElement>("[data-stream-status]");
-  if (send) send.hidden = streaming;
-  if (stop) stop.hidden = !streaming;
-  if (input) input.disabled = streaming;
-  if (statusEl) statusEl.textContent = status || (streaming ? "正在生成…" : "Enter 发送 · Shift+Enter 换行");
-}
-
-function scrollToBottom(tabId: string): void {
-  const scroller = panelState.get(tabId)?.element.querySelector<HTMLElement>(".conv-scroll");
-  if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  composer.syncPanel(tab, state.element);
 }
 
 /* ------------------------------------------------------------------ */
-/* 发送 / 上下文分支                                                   */
-/* ------------------------------------------------------------------ */
-
-function toApiMessages(conversation: UniversalConversation): ChatMessage[] {
-  const history = conversation.messages.filter((message) => message.role !== "system");
-  const scoped = conversation.inheritMode === "all" ? history : history.slice(-10);
-  return scoped.map((message) => ({
-    role: message.role === "assistant" ? "assistant" : "user",
-    content: message.content,
-  }));
-}
-
-async function summarizeHistory(
-  conversation: UniversalConversation,
-  signal?: AbortSignal,
-): Promise<string> {
-  const text = conversation.messages
-    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
-    .join("\n\n")
-    .slice(-30_000);
-  return completeOnce(
-    activeApiConfig(),
-    [
-      {
-        role: "system",
-        content:
-          "你是对话记忆压缩器。请把下面的历史对话压缩成一段高信息密度摘要，保留用户目标、关键事实、已做决定、未完成事项和重要实体。不要编造。只输出摘要正文。",
-      },
-      { role: "user", content: text },
-    ],
-    signal,
-  );
-}
-
-function isAbortError(error: unknown): boolean {
-  if ((error as { name?: string } | null)?.name === "AbortError") return true;
-  const text = error instanceof Error ? error.message : String(error);
-  return /user aborted|signal is aborted|aborted a request/i.test(text);
-}
-
-async function sendMessage(tabId: string): Promise<void> {
-  const tab = tabs.find((item) => item.id === tabId);
-  if (!tab || streamingTabId) return;
-  const provider = activeProvider();
-  if (!provider?.apiKey.trim()) {
-    showToast("请先在设置中添加并配置模型提供商", "error");
-    openSettings();
-    return;
-  }
-  const apiConfig = activeApiConfig();
-  const state = panelState.get(tabId);
-  const input = state?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
-  const text = (input?.value ?? tab.inputDraft ?? "").trim();
-  if (!text) return;
-
-  let conversation = getConversation(tab);
-  const isNew = !conversation;
-  if (!conversation) {
-    const now = Date.now();
-    conversation = {
-      id: uid("api"),
-      title: text.slice(0, 34) || "新对话",
-      platform: "deepseek",
-      source: "api",
-      model: provider.model,
-      messages: [],
-      createdAt: now,
-      updatedAt: now,
-    };
-    conversations.push(conversation);
-    tab.conversationId = conversation.id;
-    tab.draft = false;
-    tab.title = conversationTitle(conversation);
-  }
-
-  const prior = [...conversation.messages];
-  const chars = prior.reduce((sum, message) => sum + message.content.length, 0);
-  const useSummary = chars > 8000 && summaryMode.has(tabId);
-  const memoryRefs: MemoryReference[] =
-    tab.memoryMounted !== false ? retrieveMemory(text, conversations, conversation.id, 6) : [];
-  const now = Date.now();
-  const userMessage: UniversalMessage = {
-    id: uid("msg"),
-    role: "user",
-    content: text,
-    createdAt: now,
-    source: "api",
-    model: provider.model,
-  };
-  conversation.messages.push(userMessage);
-  conversation.updatedAt = now;
-  if (isNew) conversation.title = text.slice(0, 34) || "新对话";
-
-  clearApiError(tabId);
-  if (input) {
-    input.value = "";
-    autoGrowComposer(input);
-  }
-  tab.inputDraft = "";
-  const tabState = panelState.get(tabId);
-  if (tabState) {
-    const messagesEl = tabState.element.querySelector<HTMLElement>("[data-messages]");
-    if (messagesEl) {
-      const empty = messagesEl.querySelector(".conversation-empty");
-      if (empty) messagesEl.innerHTML = "";
-      messagesEl.insertAdjacentHTML("beforeend", messageHtml(userMessage, conversation.messages.length - 1));
-      hardenCodeBlocks(messagesEl);
-    }
-  }
-  renderTabs();
-  refreshConversationPanel(tab);
-  scrollToBottom(tabId);
-
-  let contextMessages: ChatMessage[] = toApiMessages(conversation).slice(0, -1);
-  let assistantMessage: UniversalMessage | null = null;
-  let frame = 0;
-  let latest = "";
-  let tokenUsage: TokenUsage | undefined;
-  // 中断控制器必须在「提炼摘要」之前就绪，否则摘要阶段点停止是空操作。
-  const controller = new AbortController();
-  activeAbort = controller;
-  streamingTabId = tabId;
-  try {
-    if (useSummary) {
-      updateStreamingUi(tabId, true, "正在提炼历史摘要…");
-      const summary = await summarizeHistory(
-        {
-          ...conversation,
-          messages: prior,
-        },
-        controller.signal,
-      );
-      contextMessages = [
-        {
-          role: "system",
-          content: `以下是当前长对话的历史摘要，请基于它保持连续性，不要向用户复述摘要：\n\n${summary}`,
-        },
-        { role: "user", content: text },
-      ];
-    } else {
-      contextMessages = [...contextMessages, { role: "user", content: text }];
-    }
-    if (memoryRefs.length > 0) {
-      contextMessages = [
-        { role: "system", content: buildMemorySystemPrompt(memoryRefs) },
-        ...contextMessages,
-      ];
-    }
-
-    assistantMessage = {
-      id: uid("msg"),
-      role: "assistant",
-      content: "",
-      createdAt: Date.now(),
-      source: "api",
-      model: provider.model,
-      providerName: providerLabel(provider),
-      memoryRefs,
-    };
-    conversation.messages.push(assistantMessage);
-    const assistantIndex = conversation.messages.length - 1;
-    const messagesEl = tabState?.element.querySelector<HTMLElement>("[data-messages]");
-    if (messagesEl) {
-      messagesEl.insertAdjacentHTML(
-        "beforeend",
-        `<article class="message is-assistant is-streaming" data-message-index="${assistantIndex}">
-          <div class="message-avatar" aria-hidden="true">AI</div>
-          <div class="message-body">
-            <header class="message-meta"><span class="message-role">MEMORY AI</span><time>正在生成</time></header>
-            <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
-          </div>
-        </article>`,
-      );
-      scrollToBottom(tabId);
-    }
-
-    updateStreamingUi(tabId, true, "正在生成…");
-    renderTabs();
-
-    const answer = await streamCompletion(
-      apiConfig,
-      contextMessages,
-      {
-        onUsage: (value) => {
-          tokenUsage = value;
-        },
-        onDelta: (textNow) => {
-          latest = textNow;
-          if (frame) return;
-          frame = window.requestAnimationFrame(() => {
-            frame = 0;
-            const target = messagesEl?.querySelector<HTMLElement>(
-              `.message[data-message-index="${assistantIndex}"] .message-content`,
-            );
-            if (target) {
-              target.innerHTML = renderMarkdown(latest);
-              hardenCodeBlocks(target);
-            }
-            scrollToBottom(tabId);
-          });
-        },
-      },
-      controller.signal,
-    );
-    if (frame) window.cancelAnimationFrame(frame);
-    assistantMessage.content = answer || latest || "（模型没有返回内容）";
-    assistantMessage.createdAt = Date.now();
-    assistantMessage.usage = tokenUsage;
-    if (tokenUsage) {
-      recordUsage(provider, tokenUsage);
-    }
-    conversation.updatedAt = Date.now();
-    try {
-      await putConversation(conversation);
-    } catch (error) {
-      // 落盘失败：不刷新界面，避免看起来「已保存」。
-      streamingTabId = null;
-      activeAbort = null;
-      updateStreamingUi(tabId, false);
-      showSaveFailure(error);
-      return;
-    }
-    streamingTabId = null;
-    activeAbort = null;
-    summaryMode.delete(tabId);
-    clearApiError(tabId);
-    await reloadConversations(false);
-    refreshConversationPanel(tab);
-    refreshDashboard();
-    updateStreamingUi(tabId, false);
-    renderSidebar();
-    renderTabs();
-    scrollToBottom(tabId);
-  } catch (error) {
-    streamingTabId = null;
-    activeAbort = null;
-    if (frame) window.cancelAnimationFrame(frame);
-    // 用户点「停止生成」不是失败：已生成的内容必须保留并落库。
-    if (isAbortError(error)) {
-      const partial = (latest || assistantMessage?.content || "").trim();
-      if (assistantMessage && partial) {
-        assistantMessage.content = partial;
-        assistantMessage.createdAt = Date.now();
-        if (tokenUsage) {
-          assistantMessage.usage = tokenUsage;
-          recordUsage(provider, tokenUsage);
-        }
-      } else if (assistantMessage) {
-        conversation.messages = conversation.messages.filter((item) => item.id !== assistantMessage?.id);
-      }
-      conversation.updatedAt = Date.now();
-      let persisted = true;
-      try {
-        await putConversation(conversation);
-      } catch (error) {
-        persisted = false;
-        showSaveFailure(error);
-      }
-      if (persisted) await reloadConversations(false);
-      summaryMode.delete(tabId);
-      clearApiError(tabId);
-      refreshConversationPanel(tab);
-      updateStreamingUi(tabId, false);
-      renderSidebar();
-      renderTabs();
-      refreshDashboard();
-      scrollToBottom(tabId);
-      if (persisted) showToast(partial ? "已停止生成，已保留上面的内容" : "已停止生成", "info");
-      return;
-    }
-    const message = error instanceof Error ? error.message : String(error);
-    if (assistantMessage && !assistantMessage.content.trim()) {
-      conversation.messages = conversation.messages.filter((item) => item.id !== assistantMessage?.id);
-    }
-    conversation.updatedAt = Date.now();
-    try {
-      await putConversation(conversation);
-    } catch (saveError) {
-      showSaveFailure(saveError);
-      refreshConversationPanel(tab);
-      updateStreamingUi(tabId, false, `生成失败：${message}`);
-      showApiError(tabId, error);
-      return;
-    }
-    await reloadConversations(false);
-    refreshConversationPanel(tab);
-    updateStreamingUi(tabId, false, `生成失败：${message}`);
-    showApiError(tabId, error);
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* 记忆挂载 / 模板 / 防呆                                             */
+/* 记忆挂载 / 错误提示                                                */
 /* ------------------------------------------------------------------ */
 
 function clearApiError(tabId: string): void {
@@ -2029,12 +1538,11 @@ async function deleteCurrentConversation(tabId: string): Promise<void> {
     panelState.get(item.id)?.element.remove();
     panelState.delete(item.id);
     summaryMode.delete(item.id);
-    draftAssistant.delete(item.id);
   }
   tabs = tabs.filter((item) => item.conversationId !== conversation.id);
   conversations = conversations.filter((item) => item.id !== conversation.id);
   await reloadConversations(false);
-  renderSidebar();
+  sidebar.renderList();
   refreshDashboard();
   setActiveTab(DASHBOARD_TAB);
   renderTabs();
@@ -2103,51 +1611,36 @@ async function deleteMessageAt(tabId: string, index: number): Promise<void> {
   const idx = conversations.findIndex((item) => item.id === conversation.id);
   if (idx >= 0) conversations[idx] = updated;
   refreshConversationPanel(tab);
-  renderSidebar();
+  sidebar.renderList();
   refreshDashboard();
   showToast(`已删除 ${removedCount} 条消息`);
 }
 
-function templateItemHtml(template: PromptTemplate): string {
-  return `<button type="button" class="template-item" data-template-id="${escapeHtml(template.id)}">
-    <span class="template-item-title">${escapeHtml(template.title)}</span>
-    <span class="template-item-preview">${escapeHtml(template.content.slice(0, 140))}</span>
-    <span class="template-item-meta">${formatDate(template.createdAt)} · 点击填入输入框</span>
-  </button>`;
+/** 复制指定消息的正文（聊天区操作栏「复制」）。 */
+function copyMessageAt(tabId: string, index: number): void {
+  const tab = tabs.find((item) => item.id === tabId);
+  const message = tab ? getConversation(tab)?.messages[index] : undefined;
+  if (!message) return;
+  void navigator.clipboard.writeText(message.content).then(
+    () => showToast("已复制到剪贴板"),
+    () => showToast("复制失败", "error"),
+  );
 }
 
-function renderTemplateList(): void {
-  if (!templateList) return;
-  templateList.innerHTML = templates.length
-    ? templates.map(templateItemHtml).join("")
-    : `<div class="template-empty"><span>还没有模板</span><span>在任意 AI 回答上悬停，点击「提取为模板」</span></div>`;
-}
-
-async function openTemplateModal(): Promise<void> {
-  templates = await listPromptTemplates();
-  renderTemplateList();
-  templateModal.classList.remove("hidden");
-}
-
-function closeTemplateModal(): void {
-  templateModal.classList.add("hidden");
-}
-
-function applyTemplate(templateId: string): void {
-  const template = templates.find((item) => item.id === templateId);
-  const active = getActiveTab();
-  if (!template || active.kind !== "conversation") {
-    if (template) showToast("请先打开一个对话，再调用模板");
-    return;
-  }
-  const input = panelState.get(active.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
-  if (!input) return;
-  input.value = template.content;
-  active.inputDraft = template.content;
-  autoGrowComposer(input);
-  input.focus();
-  closeTemplateModal();
-  showToast("模板已填入输入框，请替换 {{变量}}");
+/** 切换重新生成产生的候选版本 `< 1/2 >`。 */
+function changeMessageVariant(tabId: string, index: number, direction: "prev" | "next"): void {
+  const tab = tabs.find((item) => item.id === tabId);
+  if (!tab) return;
+  const conversation = getConversation(tab);
+  const message = conversation?.messages[index];
+  if (!conversation || !message?.alternatives?.length) return;
+  const total = message.alternatives.length;
+  const next = direction === "next" ? (message.activeVariant ?? 0) + 1 : (message.activeVariant ?? 0) - 1;
+  message.activeVariant = Math.min(Math.max(next, 0), total - 1);
+  message.content = message.alternatives[message.activeVariant]?.content ?? message.content;
+  void putConversation(conversation)
+    .then(() => refreshConversationPanel(tab))
+    .catch(() => refreshConversationPanel(tab));
 }
 
 async function extractTemplate(tabId: string, messageIndex: number): Promise<void> {
@@ -2206,11 +1699,10 @@ function providerStatusText(status: ProviderStatus): string {
 }
 
 function renderProviderList(): void {
+  const addButton = document.getElementById("provider-add") as HTMLButtonElement | null;
+  if (addButton) addButton.hidden = settings.providers.length === 0;
   if (settings.providers.length === 0) {
-    providerList.innerHTML = `<div class="provider-empty">
-      <strong>还没有模型提供商</strong>
-      <span>添加 DeepSeek、Kimi 或任意 OpenAI 兼容服务，之后可在对话顶部随时切换。</span>
-    </div>`;
+    providerList.innerHTML = `<button class="provider-empty-add" type="button" data-provider-add="1">＋ 添加模型提供商</button>`;
     return;
   }
   const activeId = activeProvider()?.id;
@@ -2364,6 +1856,19 @@ function applySidebarCollapsed(collapsed: boolean, persist = true): void {
   sidebarToggle.setAttribute("aria-label", collapsed ? "展开侧边栏" : "折叠侧边栏");
   sidebarToggle.title = collapsed ? "展开侧边栏" : "折叠侧边栏";
   if (persist) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
+}
+
+/** 桌面窄屏（769–1024）自动收成 64px 图标轨；手机（≤768）用抽屉，保持完整内容；宽屏按用户偏好还原。 */
+function applyResponsiveSidebar(): void {
+  const mobile = window.matchMedia("(max-width: 768px)").matches;
+  const narrow = window.matchMedia("(max-width: 1024px)").matches;
+  if (mobile) {
+    applySidebarCollapsed(false, false);
+  } else if (narrow) {
+    applySidebarCollapsed(true, false);
+  } else {
+    applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+  }
 }
 
 function isTauriRuntime(): boolean {
@@ -2555,7 +2060,7 @@ async function reloadNativeStore(): Promise<void> {
   const nativeSettings = await loadNativeSettings().catch(() => null);
   if (nativeSettings) settings = normalizeSettings(nativeSettings);
   if (isTauriRuntime()) await saveNativeSettings(settings).catch(() => undefined);
-  renderSidebar();
+  sidebar.renderList();
   refreshDashboard();
   updateModelBadge();
   updateProviderSelects();
@@ -2632,19 +2137,117 @@ async function closeLanSync(): Promise<void> {
   document.getElementById("lan-sync-modal")?.classList.add("hidden");
 }
 
+let settingsGroup: "account" | "data" | "access" | "appearance" = "account";
+
+function setSettingsGroup(group: string): void {
+  settingsGroup = (["account", "data", "access", "appearance"].includes(group) ? group : "account") as typeof settingsGroup;
+  document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.settingsGroup === settingsGroup);
+  });
+  document.querySelectorAll<HTMLElement>("[data-settings-section]").forEach((section) => {
+    section.hidden = section.dataset.settingsSection !== settingsGroup;
+  });
+}
+
+function renderSettingsUsage(): void {
+  const el = document.getElementById("settings-usage");
+  if (!el) return;
+  if (usageStats.requests === 0) {
+    el.innerHTML = `<p class="settings-empty">暂无用量记录。发起一次对话后这里会出现统计。</p>`;
+    return;
+  }
+  const models = Object.entries(usageStats.models).slice(0, 5);
+  const max = Math.max(1, ...models.map(([, count]) => count));
+  el.innerHTML = `
+    <div class="settings-kv"><span>累计请求</span><strong>${usageStats.requests}</strong></div>
+    <div class="settings-kv"><span>Prompt tokens</span><strong>${formatNumber(usageStats.promptTokens)}</strong></div>
+    <div class="settings-kv"><span>Completion tokens</span><strong>${formatNumber(usageStats.completionTokens)}</strong></div>
+    <div class="settings-usage-models">
+      ${models
+        .map(
+          ([model, count]) => `<div class="settings-usage-row">
+            <span>${escapeHtml(model)}</span>
+            <i><b style="width:${Math.round((count / max) * 100)}%"></b></i>
+            <em>${count}</em>
+          </div>`,
+        )
+        .join("")}
+    </div>`;
+}
+
+async function refreshSettingsLicense(): Promise<void> {
+  const statusEl = document.getElementById("settings-license-status");
+  const machineEl = document.getElementById("settings-machine-id");
+  const errorEl = document.getElementById("settings-license-error");
+  if (!statusEl || !machineEl || !errorEl) return;
+  if (!isTauriRuntime()) {
+    statusEl.textContent = "浏览器预览 · 无需激活";
+    statusEl.className = "settings-ok";
+    machineEl.textContent = "浏览器环境";
+    errorEl.textContent = "";
+    return;
+  }
+  statusEl.textContent = "校验中…";
+  statusEl.className = "";
+  try {
+    const [verified, machineId] = await Promise.all([verifyLicense(), getMachineId()]);
+    machineEl.textContent = machineId;
+    statusEl.textContent = verified.ok ? (verified.offline ? "已激活 · 离线" : "已激活") : "未激活";
+    statusEl.className = verified.ok ? "settings-ok" : "settings-warn";
+    errorEl.textContent = verified.ok ? "" : verified.reason ?? "";
+  } catch (error) {
+    statusEl.textContent = "无法校验";
+    statusEl.className = "settings-warn";
+    errorEl.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+function ensureSettingsPanel(tab: TabState): HTMLElement {
+  const existing = panelState.get(tab.id);
+  if (existing) return existing.element;
+  const section = document.createElement("section");
+  section.className = "tab-panel settings-panel";
+  section.dataset.tabId = tab.id;
+  const card = settingsModal.querySelector<HTMLElement>(".modal-card");
+  if (card) section.appendChild(card);
+  panelsEl.appendChild(section);
+  panelState.set(tab.id, { element: section });
+  return section;
+}
+
+function openSettingsTab(): void {
+  let tab = tabs.find((item) => item.kind === "settings");
+  if (!tab) {
+    tab = { id: "settings", kind: "settings", title: "设置" };
+    tabs.push(tab);
+  }
+  setActiveTab(tab.id);
+}
+
 function openSettings(): void {
   renderProviderList();
   applyTheme();
+  setSettingsGroup(settingsGroup);
+  renderSettingsUsage();
+  void refreshSettingsLicense();
   settingsStorage.textContent = isTauriRuntime()
     ? `${conversations.length} 条对话 · database.json · 本机`
     : `${conversations.length} 条对话 · IndexedDB · 本机`;
   void refreshStorageInfo();
   void updateTrashCount();
-  settingsModal.classList.remove("hidden");
+  if (isMobileLayout()) {
+    setMobileView("settings");
+    settingsModal.classList.remove("hidden");
+    return;
+  }
+  openSettingsTab();
 }
 
 function closeSettings(): void {
+  const tab = tabs.find((item) => item.kind === "settings");
+  if (tab) closeTab(tab.id);
   settingsModal.classList.add("hidden");
+  if (isMobileLayout()) setMobileView("conversation");
 }
 
 /* ------------------------------- 回收站 ------------------------------- */
@@ -2756,7 +2359,7 @@ async function reloadConversations(render = true): Promise<void> {
   conversations = await listConversations();
   keywordCache.clear();
   if (render) {
-    renderSidebar();
+    sidebar.renderList();
     refreshDashboard();
   }
   updateMobileEmptyState();
@@ -2776,10 +2379,7 @@ function updateTabTitles(): void {
 /* ------------------------------------------------------------------ */
 
 function bindEvents(): void {
-  document.getElementById("new-chat")?.addEventListener("click", createDraftTab);
-  document.getElementById("open-dashboard")?.addEventListener("click", () => setActiveTab(DASHBOARD_TAB));
-  document.getElementById("open-settings")?.addEventListener("click", openSettings);
-  document.getElementById("lan-sync-button")?.addEventListener("click", () => void openLanSync());
+  document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("lan-sync-close")?.addEventListener("click", () => void closeLanSync());
   document.getElementById("lan-sync-close-2")?.addEventListener("click", () => void closeLanSync());
   document.getElementById("lan-sync-stop")?.addEventListener("click", () => void closeLanSync());
@@ -2788,9 +2388,47 @@ function bindEvents(): void {
   });
 
   // 移动端底部导航栏：视图切换统一在 initMobileShell() 里绑定（见文件末尾）
-  document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
+  document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
+    button.addEventListener("click", () => setSettingsGroup(button.dataset.settingsGroup ?? "account"));
+  });
+  providerList.addEventListener("click", (event) => {
+    if ((event.target as HTMLElement).closest("[data-provider-add]")) openProviderEditor();
+  });
+  document.getElementById("settings-copy-machine")?.addEventListener("click", () => {
+    const machineId = document.getElementById("settings-machine-id")?.textContent?.trim() ?? "";
+    if (!machineId) return;
+    void navigator.clipboard.writeText(machineId).then(
+      () => showToast("机器码已复制"),
+      () => showToast("复制失败", "error"),
+    );
+  });
+  document.getElementById("settings-activate")?.addEventListener("click", () => {
+    void (async () => {
+      const input = document.getElementById("settings-license-input") as HTMLInputElement | null;
+      const errorEl = document.getElementById("settings-license-error");
+      const code = input?.value.trim() ?? "";
+      if (!code) {
+        if (errorEl) errorEl.textContent = "请先输入激活码";
+        return;
+      }
+      if (errorEl) errorEl.textContent = "正在激活…";
+      try {
+        const result = await activateLicense(code);
+        if (!result.ok) {
+          if (errorEl) errorEl.textContent = result.error ?? "激活失败，请检查激活码";
+          return;
+        }
+        if (input) input.value = "";
+        await refreshSettingsLicense();
+        showToast("激活成功");
+      } catch (error) {
+        if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+      }
+    })();
+  });
+  document.getElementById("settings-lan-sync")?.addEventListener("click", () => void openLanSync());
 
   // 备份与恢复
   void refreshLastBackupTime();
@@ -2844,6 +2482,10 @@ function bindEvents(): void {
     })();
   });
   sidebarToggle.addEventListener("click", () => applySidebarCollapsed(!app.classList.contains("is-sidebar-collapsed")));
+  document.getElementById("sidebar-search-rail")?.addEventListener("click", () => {
+    applySidebarCollapsed(false);
+    (document.getElementById("global-search") as HTMLInputElement | null)?.focus();
+  });
   changeStoragePath.addEventListener("click", () => void chooseStoragePath());
   document.getElementById("inherit-close")?.addEventListener("click", closeForkDialog);
   document.getElementById("inherit-modal")?.addEventListener("click", (event) => {
@@ -2909,14 +2551,7 @@ function bindEvents(): void {
     }
     if (event.target === settingsModal) closeSettings();
   });
-  document.getElementById("template-close")?.addEventListener("click", closeTemplateModal);
-  templateModal.addEventListener("click", (event) => {
-    if (event.target === templateModal) closeTemplateModal();
-    const item = (event.target as HTMLElement).closest<HTMLElement>("[data-template-id]");
-    if (item?.dataset.templateId) applyTemplate(item.dataset.templateId);
-  });
 
-  searchEl.addEventListener("input", handleSearchInput);
   searchEl.addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -2935,13 +2570,6 @@ function bindEvents(): void {
     }
     searchEl.blur();
     (event.currentTarget as HTMLElement).blur(); // 移除按钮本身的蓝框
-  });
-  document.getElementById("select-mode-button")?.addEventListener("click", () => toggleSelectionMode());
-  document.getElementById("selection-select-all")?.addEventListener("click", () => toggleSelectAll());
-  document.getElementById("selection-cancel")?.addEventListener("click", () => toggleSelectionMode(false));
-  document.getElementById("selection-export")?.addEventListener("click", () => {
-    const format = document.getElementById("selection-format") as HTMLSelectElement | null;
-    exportSelectedConversations((format?.value ?? "all") as ExportFormatChoice);
   });
   document.getElementById("open-output-dir")?.addEventListener("click", () => {
     void openOutputFolder().catch((error: unknown) => {
@@ -2984,47 +2612,11 @@ function bindEvents(): void {
       if (!settingsModal.classList.contains("hidden")) closeSettings();
       else if (!document.getElementById("inherit-modal")?.classList.contains("hidden")) closeForkDialog();
       else if (document.activeElement === searchEl) {
-        searchEl.value = "";
-        renderSidebar();
-        searchEl.blur();
+        sidebar.clearSearch();
       }
     }
   });
 
-  historyEl.addEventListener("click", (event) => {
-    const pin = (event.target as HTMLElement).closest<HTMLElement>("[data-pin-id]");
-    if (pin?.dataset.pinId) {
-      event.stopPropagation();
-      void togglePinned(pin.dataset.pinId);
-      return;
-    }
-    const toggle = (event.target as HTMLElement).closest<HTMLElement>("[data-toggle-parent]");
-    if (toggle?.dataset.toggleParent) {
-      event.stopPropagation();
-      const pid = toggle.dataset.toggleParent;
-      if (expandedBranchParents.has(pid)) expandedBranchParents.delete(pid);
-      else expandedBranchParents.add(pid);
-      renderSidebar();
-      return;
-    }
-    const parent = (event.target as HTMLElement).closest<HTMLElement>("[data-open-parent]");
-    if (parent?.dataset.openParent) {
-      event.stopPropagation();
-      openConversation(parent.dataset.openParent);
-      return;
-    }
-    const entry = (event.target as HTMLElement).closest<HTMLElement>("[data-conversation-id]");
-    if (selectionMode && entry?.dataset.conversationId) {
-      event.preventDefault();
-      toggleConversationSelection(entry.dataset.conversationId);
-      return;
-    }
-    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-open-conversation]");
-    if (target?.dataset.openConversation) {
-      if (isMobileLayout()) setDrawer(false);
-      openConversation(target.dataset.openConversation);
-    }
-  });
   tabsEl.addEventListener("click", (event) => {
     const close = (event.target as HTMLElement).closest<HTMLElement>("[data-close-tab]");
     if (close?.dataset.closeTab) {
@@ -3067,32 +2659,52 @@ function bindEvents(): void {
     const target = event.target as HTMLElement;
     const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
     const active = getActiveTab();
-    if (action === "open-drawer") setDrawer(true);
+    if (action === "open-drawer") sidebar.openDrawer();
+    if (action === "filter-platform") {
+      const platform = target.closest<HTMLElement>("[data-platform]")?.dataset.platform;
+      if (platform && PLATFORM_META.some((item) => item.id === platform)) {
+        dashboardPlatform = platform as ChatPlatform | "all";
+        refreshDashboard();
+      }
+    }
+    if (action === "open-recent") {
+      const conversationId = target.closest<HTMLElement>("[data-conversation-id]")?.dataset.conversationId;
+      if (conversationId) openConversation(conversationId);
+    }
+    if (action === "ask-model") {
+      const query = active.searchQuery?.trim() ?? "";
+      createDraftTab();
+      const draft = getActiveTab();
+      draft.inputDraft = query;
+      const input = panelState.get(draft.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+      if (input) {
+        input.value = query;
+        composer.autoGrow(input);
+        input.focus();
+      }
+    }
+    if (action === "exit-read-mode") {
+      localStorage.setItem(READ_MODE_KEY, "chat");
+      applyReadModeClass();
+      showToast("已切回对话模式", "info");
+      window.setTimeout(() => chatArea.scrollToBottom(activeTabId), 80);
+    }
+    if (action === "toggle-read-toc") {
+      const app = document.getElementById("app");
+      const trigger = target.closest<HTMLElement>("[data-action='toggle-read-toc']");
+      const open = app?.dataset.readToc !== "open";
+      if (app) app.dataset.readToc = open ? "open" : "";
+      trigger?.setAttribute("aria-expanded", String(open));
+    }
     if (action === "mobile-new-chat") {
-      setDrawer(false);
+      sidebar.closeDrawer();
       createDraftTab();
       setMobileView("conversation");
-    }
-    if (action === "variant-prev" || action === "variant-next") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      const conversation = getConversation(active);
-      const message = Number.isInteger(index) ? conversation?.messages[index] : undefined;
-      if (conversation && message?.alternatives?.length) {
-        const total = message.alternatives.length;
-        const next = action === "variant-next" ? (message.activeVariant ?? 0) + 1 : (message.activeVariant ?? 0) - 1;
-        message.activeVariant = Math.min(Math.max(next, 0), total - 1);
-        message.content = message.alternatives[message.activeVariant]?.content ?? message.content;
-        void putConversation(conversation).then(() => refreshConversationPanel(active)).catch(() => refreshConversationPanel(active));
-      }
     }
     if (action === "import-history") fileInput.click();
     if (action === "load-demo") void loadDemoData();
     if (action === "open-settings") openSettings();
-    if (action === "open-templates") void openTemplateModal();
-    if (action === "fork-message") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (Number.isInteger(index)) openForkDialog(index);
-    }
+    if (action === "open-templates") void composer.openTemplates();
     if (action === "toggle-export-menu") {
       const menu = target.closest<HTMLElement>(".export-menu-wrap")?.querySelector<HTMLElement>("[data-export-menu]");
       const trigger = target.closest<HTMLElement>('[data-action="toggle-export-menu"]');
@@ -3108,31 +2720,8 @@ function bindEvents(): void {
       if (menu) menu.hidden = true;
       void exportActiveConversation(exportButton.dataset.exportFormat as ExportFormat);
     }
-    if (action === "toggle-memory") {
-      active.memoryMounted = active.memoryMounted === false;
-      refreshConversationPanel(active);
-      showToast(active.memoryMounted === false ? "已关闭历史记忆挂载" : "已开启历史记忆挂载");
-    }
-    if (action === "extract-template") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (Number.isInteger(index)) void extractTemplate(active.id, index);
-    }
+    if (action === "toggle-memory") composer.toggleMemory(active);
     if (action === "delete-conversation") void deleteCurrentConversation(active.id);
-    if (action === "copy-message") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      const conversation = getConversation(active);
-      if (Number.isInteger(index) && conversation?.messages[index]) {
-        const text = conversation.messages[index].content;
-        void navigator.clipboard.writeText(text).then(
-          () => showToast("已复制到剪贴板"),
-          () => showToast("复制失败", "error"),
-        );
-      }
-    }
-    if (action === "delete-message") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (Number.isInteger(index)) void deleteMessageAt(active.id, index);
-    }
     // ---- 消息多选模式 ----
     if (action === "enter-multiselect") {
       const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
@@ -3209,11 +2798,9 @@ function bindEvents(): void {
       showToast("已启用摘要模式；下一次发送会先提炼历史");
     }
     if (action === "send") {
-      void sendMessage(active.id);
+      void composer.send(active.id);
     }
-    if (action === "stop" && activeAbort) {
-      activeAbort.abort();
-    }
+    if (action === "stop") composer.stop();
     const outlineItem = target.closest<HTMLElement>("[data-outline-index]");
     if (outlineItem?.dataset.outlineIndex) {
       const index = Number(outlineItem.dataset.outlineIndex);
@@ -3232,6 +2819,17 @@ function bindEvents(): void {
     if (searchRef?.dataset.searchConversation) {
       pushJumpPoint(active.conversationId);
       openConversation(searchRef.dataset.searchConversation);
+      const hitIndex = Number(searchRef.dataset.searchMessage);
+      if (Number.isInteger(hitIndex) && hitIndex >= 0) {
+        window.requestAnimationFrame(() => {
+          const tab = getActiveTab();
+          const scroller = panelState.get(tab.id)?.element.querySelector<HTMLElement>(".conv-scroll");
+          const messageEl = panelState.get(tab.id)?.element.querySelector<HTMLElement>(
+            `.message[data-message-index="${hitIndex}"]`,
+          );
+          if (scroller && messageEl) scroller.scrollTo({ top: messageEl.offsetTop - 18, behavior: "smooth" });
+        });
+      }
       return;
     }
     const parentRef = target.closest<HTMLElement>("[data-open-parent]");
@@ -3241,25 +2839,8 @@ function bindEvents(): void {
     }
   });
 
-  panelsEl.addEventListener("keydown", (event) => {
-    const target = event.target as HTMLElement;
-    if (target.matches("[data-composer]")) {
-      if (event.key === "Enter" && !event.shiftKey) {
-        event.preventDefault();
-        void sendMessage(getActiveTab().id);
-      }
-      const tab = getActiveTab();
-      tab.inputDraft = (target as HTMLTextAreaElement).value;
-    }
-  });
-
-  panelsEl.addEventListener("input", (event) => {
-    const target = event.target as HTMLElement;
-    if (target.matches("[data-composer]")) {
-      const tab = getActiveTab();
-      tab.inputDraft = (target as HTMLTextAreaElement).value;
-    }
-  });
+  chatArea.bindActions(panelsEl);
+  composer.bindPanelEvents(panelsEl);
 
   panelsEl.addEventListener("scroll", (event) => {
     const target = event.target as HTMLElement;
@@ -3341,12 +2922,12 @@ function setMobileView(view: MobileView): void {
   if (!app) return;
   app.dataset.mobileView = view;
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
-    const tabName = view === "settings" ? "settings" : "chats";
+    const tabName = view === "settings" ? "settings" : view === "insights" ? "insights" : "chats";
     button.classList.toggle("is-active", button.dataset.mobileTab === tabName);
   });
   const capsule = document.getElementById("mobile-mode-toggle");
   if (capsule) capsule.hidden = view !== "conversation";
-  if (view === "conversation") setDrawer(false);
+  if (view === "conversation") sidebar.closeDrawer();
   updateMobileEmptyState();
 }
 
@@ -3374,7 +2955,7 @@ function initMobileShell(): void {
     if (safeTopPx > 0) document.documentElement.style.setProperty("--safe-top", `${toCss(safeTopPx)}px`);
     const keyboard = keyboardPx > 0 ? toCss(keyboardPx) : 0;
     document.getElementById("app")?.style.setProperty("--keyboard-inset", `${keyboard}px`);
-    if (keyboard > 0) scrollToBottom(activeTabId);
+    if (keyboard > 0) chatArea.scrollToBottom(activeTabId);
   };
   window.__handleAndroidBack = handleAndroidBack;
   setMobileView("conversation");
@@ -3391,22 +2972,23 @@ function initMobileShell(): void {
     button.addEventListener("click", () => {
       const view = button.dataset.mobileTab;
       if (view === "settings") {
-        setDrawer(false);
+        sidebar.closeDrawer();
         closeMobileInsights();
         openMobileSettings();
         return;
       }
-      // 只剩「对话」一个主 Tab：回主区域，历史靠抽屉。
+      if (view === "insights") {
+        sidebar.closeDrawer();
+        openMobileInsights();
+        return;
+      }
+      // 「对话」：回主区域，历史靠抽屉。
       closeMobileSettings();
       closeMobileInsights();
       setMobileView("conversation");
     });
   });
-  // ── 历史抽屉：顶部只有搜索框 + 列表；新建/导出/删除都收在别处 ──
-  document.getElementById("drawer-backdrop")?.addEventListener("click", () => setDrawer(false));
-  bindDrawerSwipe();
-  // ── 长按历史列表项：导出 / 删除 ──
-  bindConversationLongPress();
+  // 历史抽屉的开关、滑动手势与长按菜单由 components/sidebar.ts 自行绑定。
   document.querySelectorAll<HTMLElement>("[data-conv-sheet]").forEach((button) => {
     button.addEventListener("click", () => {
       const action = button.dataset.convSheet;
@@ -3450,8 +3032,14 @@ function initMobileShell(): void {
     setMobileView("conversation");
   });
   // 洞察与统计二级页
-  document.getElementById("mobile-insights-entry")?.addEventListener("click", openMobileInsights);
-  document.getElementById("mobile-insights-back")?.addEventListener("click", closeMobileInsights);
+  document.getElementById("mobile-scan-fab")?.addEventListener("click", () => void startMobileScanSync());
+  document.getElementById("mobile-insights")?.addEventListener("click", (event) => {
+    const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-platform]");
+    const platform = pill?.dataset.platform;
+    if (!platform || !PLATFORM_META.some((item) => item.id === platform)) return;
+    dashboardPlatform = platform as ChatPlatform | "all";
+    refreshMobileInsights();
+  });
   // 扫码同步按钮
   document.getElementById("mobile-scan-btn")?.addEventListener("click", () => {
     void startMobileScanSync();
@@ -3679,6 +3267,9 @@ function ensureMobileInsightsCharts(): void {
 }
 
 function refreshMobileInsights(): void {
+  const page = document.getElementById("mobile-insights");
+  const pills = page?.querySelector<HTMLElement>("[data-mplatform-pills]");
+  if (pills) pills.innerHTML = platformPillsHtml();
   ensureMobileInsightsCharts();
   if (!mobileInsightsCharts) return;
   const stats = buildDashboardStats();
@@ -3709,19 +3300,6 @@ function closeMobileInsights(): void {
   setMobileView("conversation");
 }
 
-function isDrawerOpen(): boolean {
-  return document.getElementById("app")?.dataset.drawer === "open";
-}
-
-function setDrawer(open: boolean): void {
-  const app = document.getElementById("app");
-  const backdrop = document.getElementById("drawer-backdrop");
-  if (!app) return;
-  if (open) app.dataset.drawer = "open";
-  else delete app.dataset.drawer;
-  if (backdrop) backdrop.hidden = !open;
-}
-
 /** 阅读模式（小说流）与对话模式（DeepSeek 气泡）由 `#app[data-read-mode]` 切换。 */
 function applyReadModeClass(): void {
   const app = document.getElementById("app");
@@ -3729,7 +3307,11 @@ function applyReadModeClass(): void {
   const read = localStorage.getItem(READ_MODE_KEY) === "read";
   app.dataset.readMode = read ? "read" : "chat";
   const capsule = document.getElementById("mobile-mode-toggle");
-  if (capsule) capsule.textContent = read ? "💬" : "📖";
+  if (capsule) {
+    capsule.innerHTML = read
+      ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
+  }
 }
 
 function toggleReadMode(): void {
@@ -3737,7 +3319,7 @@ function toggleReadMode(): void {
   localStorage.setItem(READ_MODE_KEY, read ? "chat" : "read");
   applyReadModeClass();
   showToast(read ? "已切回对话模式" : "已进入阅读模式", "info");
-  window.setTimeout(() => scrollToBottom(activeTabId), 80);
+  window.setTimeout(() => chatArea.scrollToBottom(activeTabId), 80);
 }
 
 function openMessageSheet(index: number): void {
@@ -3783,7 +3365,7 @@ async function deleteConversationById(conversationId: string): Promise<void> {
     return;
   }
   await reloadConversations(false);
-  renderSidebar();
+  sidebar.renderList();
   refreshDashboard();
   showUndoToast(`对话《${title}》已移至回收站`, () => {
     void (async () => {
@@ -3798,145 +3380,6 @@ async function deleteConversationById(conversationId: string): Promise<void> {
       showToast("已恢复对话");
     })();
   });
-}
-
-/** 长按历史列表项 500ms 弹操作表；移动超过 12px 视为滚动，取消。 */
-function bindConversationLongPress(): void {
-  let timer = 0;
-  let originX = 0;
-  let originY = 0;
-  const cancel = () => {
-    if (timer) window.clearTimeout(timer);
-    timer = 0;
-  };
-  document.addEventListener(
-    "touchstart",
-    (event) => {
-      if (!isMobileLayout()) return;
-      const entry = (event.target as HTMLElement).closest<HTMLElement>(".history-entry[data-conversation-id]");
-      if (!entry?.dataset.conversationId) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      originX = touch.clientX;
-      originY = touch.clientY;
-      cancel();
-      timer = window.setTimeout(() => {
-        timer = 0;
-        openConversationSheet(entry.dataset.conversationId as string);
-      }, 500);
-    },
-    { passive: true },
-  );
-  document.addEventListener(
-    "touchmove",
-    (event) => {
-      if (!timer) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      if (Math.abs(touch.clientX - originX) > 12 || Math.abs(touch.clientY - originY) > 12) cancel();
-    },
-    { passive: true },
-  );
-  document.addEventListener("touchend", cancel, { passive: true });
-  document.addEventListener("touchcancel", cancel, { passive: true });
-}
-
-/**
- * 原生抽拉抽屉：左缘向右滑拉出，抽屉内向左滑收起。
- * 手势判定先看方向——只有横向位移明显大于纵向时才接管并 preventDefault，
- * 因此手势外的上下滚动不会被吞掉。
- */
-function bindDrawerSwipe(): void {
-  const EDGE = 40;
-  const DIRECTION_SLOP = 8;
-  let sidebar: HTMLElement | null = null;
-  let tracking = false;
-  let dragging = false;
-  let opened = false;
-  let startX = 0;
-  let startY = 0;
-  let width = 0;
-
-  const resetInline = () => {
-    if (!sidebar) return;
-    sidebar.style.transition = "";
-    sidebar.style.translate = "";
-  };
-
-  document.addEventListener(
-    "touchstart",
-    (event) => {
-      if (!isMobileLayout() || event.touches.length !== 1) return;
-      const touch = event.touches[0];
-      sidebar = document.querySelector<HTMLElement>(".sidebar");
-      if (!sidebar) return;
-      opened = isDrawerOpen();
-      // 关闭态只允许从屏幕左缘起手，避免误触横向滚动的内容
-      if (!opened && touch.clientX > EDGE) return;
-      startX = touch.clientX;
-      startY = touch.clientY;
-      width = sidebar.getBoundingClientRect().width || 300;
-      tracking = true;
-      dragging = false;
-    },
-    { passive: true },
-  );
-
-  document.addEventListener(
-    "touchmove",
-    (event) => {
-      if (!tracking || !sidebar) return;
-      const touch = event.touches[0];
-      if (!touch) return;
-      const dx = touch.clientX - startX;
-      const dy = touch.clientY - startY;
-
-      if (!dragging) {
-        // 纵向意图优先：立刻放行给页面滚动
-        if (Math.abs(dy) > DIRECTION_SLOP && Math.abs(dy) >= Math.abs(dx)) {
-          tracking = false;
-          return;
-        }
-        if (Math.abs(dx) < DIRECTION_SLOP) return;
-        // 关闭态向左、开启态向右都不该跟手
-        if (!opened && dx <= 0) {
-          tracking = false;
-          return;
-        }
-        if (opened && dx >= 0) {
-          tracking = false;
-          return;
-        }
-        dragging = true;
-        sidebar.style.transition = "none";
-      }
-
-      const base = opened ? 0 : -width;
-      const next = Math.max(-width, Math.min(0, base + dx));
-      sidebar.style.translate = `${next}px 0`;
-      if (event.cancelable) event.preventDefault();
-    },
-    { passive: false },
-  );
-
-  const finish = (event: TouchEvent) => {
-    if (!tracking) return;
-    tracking = false;
-    if (!dragging || !sidebar) {
-      resetInline();
-      return;
-    }
-    dragging = false;
-    const touch = event.changedTouches[0];
-    const dx = touch ? touch.clientX - startX : 0;
-    // 拖过抽屉宽度的 35% 即视为「要开 / 要关」
-    const shouldOpen = opened ? dx > -width * 0.35 : dx > width * 0.35;
-    resetInline();
-    setDrawer(shouldOpen);
-  };
-
-  document.addEventListener("touchend", finish, { passive: true });
-  document.addEventListener("touchcancel", finish, { passive: true });
 }
 
 /** 长按气泡 500ms 弹出【复制 / 删除】操作表（移动端替代 hover 工具栏）。 */
@@ -3990,11 +3433,11 @@ function openMobileSettings(): void {
   }
   // 恢复备份 / 桌面端改动后，手机设置页里的模型列表可能是旧的，打开时重画一次。
   refreshMobileProviderList?.();
-  setDrawer(false);
+  sidebar.closeDrawer();
   setMobileView("settings");
   const status = document.getElementById("mobile-sync-status");
   if (status) {
-    status.textContent = "⚠️ 未同步";
+    status.textContent = "未同步";
     status.classList.remove("is-synced");
   }
   void refreshMobileBackupTime();
@@ -4030,13 +3473,13 @@ function updateMobileEmptyState(): void {
   state.id = MOBILE_EMPTY_ID;
   state.className = "mobile-empty-state";
   state.innerHTML = `
-    <div class="empty-icon">💬</div>
+    <div class="empty-icon"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
     <div class="empty-title">记忆库还是空的</div>
     <div class="empty-desc">从电脑端扫码同步，或在左下角 ☰ 里新建一条对话。</div>
     <button class="button primary empty-action" type="button" data-empty-action="open-drawer">打开历史抽屉</button>
   `;
   state.querySelector<HTMLElement>('[data-empty-action="open-drawer"]')?.addEventListener("click", () => {
-    setDrawer(true);
+    sidebar.openDrawer();
   });
   app.appendChild(state);
 }
@@ -4053,7 +3496,7 @@ async function startMobileScanSync(): Promise<void> {
     }
     const status = document.getElementById("mobile-sync-status");
     if (status) {
-      status.textContent = "✅ 已同步";
+      status.textContent = "已同步";
       status.classList.add("is-synced");
     }
     showToast(`授权与数据同步成功（${result.imported} 条对话）`, "success");
@@ -4118,8 +3561,12 @@ function handleAndroidBack(): boolean {
     closeMessageSheet();
     return true;
   }
-  if (isDrawerOpen()) {
-    setDrawer(false);
+  if (sidebar.isOpen()) {
+    sidebar.closeDrawer();
+    return true;
+  }
+  if (document.getElementById("app")?.dataset.readToc === "open") {
+    document.getElementById("app")!.dataset.readToc = "";
     return true;
   }
   const insights = document.getElementById("mobile-insights");
@@ -4151,8 +3598,8 @@ function handleAndroidBack(): boolean {
   // 系统「返回」手势会先于网页吃掉左缘右滑：统一解释成「拉出历史抽屉」，
   // 这样真机上从左缘划一下同样能得到抽屉，而不是直接弹退出提示。
   if (isMobileLayout() && document.getElementById("app")?.dataset.mobileView !== "chats") {
-    if (!isDrawerOpen()) {
-      setDrawer(true);
+    if (!sidebar.isOpen()) {
+      sidebar.openDrawer();
       return true;
     }
   }
@@ -4210,7 +3657,11 @@ async function boot(): Promise<void> {
       if (nativeSettings) settings = normalizeSettings(nativeSettings);
     });
     await bootStep("绑定界面", () => {
-      applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+      applyResponsiveSidebar();
+      const narrowQuery = window.matchMedia("(max-width: 1024px)");
+      const mobileQuery = window.matchMedia("(max-width: 768px)");
+      narrowQuery.addEventListener("change", applyResponsiveSidebar);
+      mobileQuery.addEventListener("change", applyResponsiveSidebar);
       bindEvents();
       applyTheme();
       updateModelBadge();
@@ -4243,7 +3694,7 @@ async function boot(): Promise<void> {
   } finally {
     // 前面任何一步失败都要把主界面渲染出来，否则用户看到的是纯白/纯黑屏。
     await bootStep("渲染界面", () => {
-      renderSidebar();
+      sidebar.renderList();
       ensureDashboardPanel();
       setActiveTab(DASHBOARD_TAB);
       updateTabTitles();

@@ -152,11 +152,13 @@ API 流式回答 ──┐
 
 V4 仍是 **vanilla TypeScript + DOM**，不是 React/Vue。为避免引入新的运行时，聊天区按原生 Tailwind utility 重构（`tailwind.config.cjs` + `postcss.config.cjs` + `@tailwind utilities`）：
 
+> **v4.1.0-ui 变更中（2026-11-02）**：以下为 v4.0 的历史写法，已不再作为视觉规范。v4.1.0-ui 起以 `REQUIREMENTS.md` + `stitch/design-systems/` 为准：用户气泡 `#4D6BFE` 底 / `#EEF2FF` 字 / 12px 圆角右下直角；AI 气泡 `#161B22`（亮色 `#FFFFFF`）/ `#E6EDF3` 字 / 1px 边框 / 12px 圆角左下直角；禁止 `rounded-2xl`、`bg-blue-600`、Emoji 标签与 `🍴` 字样。
+
 - 聊天 AI 气泡：`bg-[#161b22] border border-[#30363d] text-[#c9d1d9] rounded-2xl rounded-tl-sm p-4 max-w-[85%]`；
 - 用户气泡：`bg-blue-600 text-white rounded-2xl rounded-tr-sm p-4 max-w-[85%] self-end`；
 - 消息外层 `flex items-start gap-3`，用户 `flex-row-reverse`，头像 `w-8 h-8 shrink-0`；代码/引用块统一 `#0b0f19`。
 
-标签标题自动区分 `[📖 阅读]` / `[💬 对话]`。阅读模式下头部显示「🍴 创建继承分支」：可选最近 10 条或完整历史，克隆到新的 `[继承]` 标签，原对话不变。消息数超过 10 条时右侧出现用户消息大纲，点击滚动并用 `IntersectionObserver` 高亮当前条目。输入框保持 100–260px 自动增高，底部工具栏为模型 / 记忆 / 模板 / 发送。
+标签标题在 v4.0 用 Emoji 前缀区分阅读 / 对话，v4.1.0-ui 起改为 SVG 图标 + 文字。阅读模式下头部显示「创建继承分支」：可选最近 10 条或完整历史，克隆到新的 `[继承]` 标签，原对话不变。消息数超过 10 条时右侧出现用户消息大纲，点击滚动并用 `IntersectionObserver` 高亮当前条目。输入框保持 100–260px 自动增高，底部工具栏为模型 / 记忆 / 模板 / 发送。
 
 > 由于现有项目没有 React/Vue 运行时，无法直接接入 Vue/React SFC/TSX。以上是同一结构与行为的 vanilla DOM 等价实现；若必须使用 React/Vue 组件，需要先做框架迁移，而不是只替换样式。
 

@@ -7,27 +7,40 @@
 //! 未通过 `/api/verify` 的 license 一律视为未激活，前端强制显示激活遮罩。
 
 use std::{
-    fs,
+    fs::{self, File},
+    io::Write,
     path::PathBuf,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
+use hmac::{Hmac, Mac};
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use tauri::{AppHandle, Manager};
+
+type HmacSha256 = Hmac<Sha256>;
 
 /// 机器码盐值：必须固定，随机盐会导致同一台机器每次算出的机器码都不一样。
 const MACHINE_ID_SALT: &str = "memory-terminal-v4-license-9f2c";
+/// 授权文件签名盐：只防「手工改 JSON」，强校验仍需服务端签发。
+const LICENSE_SIGN_KEY: &[u8] = b"aimemory-v4-license-2026-sign";
+const LICENSE_MIGRATED: &str = "license.migrated";
 const API_BASE: &str = "http://114.215.205.205:3000";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const LICENSE_FILE: &str = "license.json";
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LicenseRecord {
     pub code: String,
     pub machine_id: String,
     /// Unix 秒(字符串)，避免为一次写文件再引入时间格式化依赖。
     pub activated_at: String,
+    /// 本地 HMAC 签名，旧版本文件没有该字段。
+    #[serde(default)]
+    pub sig: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,7 +86,30 @@ fn license_file(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(LICENSE_FILE))
 }
 
-/// 读取授权文件；文件不存在或内容损坏都当作「未激活」。
+fn payload(record: &LicenseRecord) -> String {
+    format!("{}|{}|{}", record.code, record.machine_id, record.activated_at)
+}
+
+fn sign(record: &LicenseRecord) -> String {
+    let mut mac = HmacSha256::new_from_slice(LICENSE_SIGN_KEY).expect("hmac key");
+    mac.update(payload(record).as_bytes());
+    B64.encode(mac.finalize().into_bytes())
+}
+
+fn sig_ok(record: &LicenseRecord) -> bool {
+    let expected = sign(record);
+    if expected.len() != record.sig.len() {
+        return false;
+    }
+    // 恒定时间比较，避免逐字符比较的时序差异。
+    expected
+        .bytes()
+        .zip(record.sig.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+/// 读取授权文件；文件不存在、内容损坏或签名不匹配都当作「未激活」。
 fn read_license(app: &AppHandle) -> Result<Option<LicenseRecord>, String> {
     let path = license_file(app)?;
     if !path.exists() {
@@ -86,15 +122,34 @@ fn read_license(app: &AppHandle) -> Result<Option<LicenseRecord>, String> {
     if record.code.trim().is_empty() || record.machine_id.trim().is_empty() {
         return Ok(None);
     }
+    if record.sig.is_empty() {
+        // 旧版本文件的一次性迁移（带标记，避免被反复利用）。
+        let marker = path.with_file_name(LICENSE_MIGRATED);
+        if !marker.exists() {
+            write_license(app, &record)?;
+            let _ = fs::write(&marker, b"1");
+            return read_license(app);
+        }
+        return Ok(None); // 标记之后 sig 缺失 = 被篡改
+    }
+    if !sig_ok(&record) {
+        return Ok(None);
+    }
     Ok(Some(record))
 }
 
 /// 原子写：先写临时文件再改名，避免写一半崩溃留下坏文件。
 fn write_license(app: &AppHandle, record: &LicenseRecord) -> Result<(), String> {
+    let mut record = record.clone();
+    record.sig = sign(&record);
     let path = license_file(app)?;
-    let bytes = serde_json::to_vec_pretty(record).map_err(|error| format!("序列化授权信息失败：{error}"))?;
+    let bytes = serde_json::to_vec_pretty(&record).map_err(|error| format!("序列化授权信息失败：{error}"))?;
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, &bytes).map_err(|error| format!("写入授权文件失败：{error}"))?;
+    {
+        let mut handle = File::create(&tmp).map_err(|error| format!("写入授权文件失败：{error}"))?;
+        handle.write_all(&bytes).map_err(|error| format!("写入授权文件失败：{error}"))?;
+        handle.sync_all().map_err(|error| format!("同步授权文件失败：{error}"))?;
+    }
     fs::rename(&tmp, &path).map_err(|error| {
         let _ = fs::remove_file(&tmp);
         format!("保存授权文件失败：{error}")
@@ -109,9 +164,10 @@ fn clear_license(app: &AppHandle) -> Result<(), String> {
     fs::remove_file(&path).map_err(|error| format!("删除授权文件失败：{error}"))
 }
 
-fn current_machine_id() -> Result<String, String> {
+fn current_machine_id(app: &AppHandle) -> Result<String, String> {
     #[cfg(not(target_os = "android"))]
     {
+        let _ = app;
         let raw = mid::get(MACHINE_ID_SALT).map_err(|error| format!("获取机器码失败：{error}"))?;
         let value = raw.trim().to_string();
         if value.is_empty() {
@@ -121,8 +177,24 @@ fn current_machine_id() -> Result<String, String> {
     }
     #[cfg(target_os = "android")]
     {
-        // Android 端通过扫码授权，不走机器码绑定
-        Ok("android-sync-license".to_string())
+        // 每台设备生成并持久化一份随机 ID（私有配置目录，卸载后失效），不再共用同一个常量。
+        let dir = app
+            .path()
+            .app_config_dir()
+            .map_err(|error| format!("无法定位配置目录：{error}"))?;
+        fs::create_dir_all(&dir).map_err(|error| format!("创建配置目录失败：{error}"))?;
+        let file = dir.join("device-id");
+        if let Ok(raw) = fs::read_to_string(&file) {
+            let value = raw.trim().to_string();
+            if !value.is_empty() {
+                return Ok(value);
+            }
+        }
+        let mut bytes = [0u8; 16];
+        rand::thread_rng().fill_bytes(&mut bytes);
+        let value = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        fs::write(&file, &value).map_err(|error| format!("写入设备 ID 失败：{error}"))?;
+        Ok(value)
     }
 }
 
@@ -152,25 +224,53 @@ pub fn read_license_code(app: &AppHandle) -> Result<String, String> {
     Ok(read_license(app)?.map(|r| r.code).unwrap_or_default())
 }
 
-/// 移动端扫码后直接保存激活码（电脑端已联网验证过，手机端不再重复请求服务器）。
+/// 移动端扫码后保存激活码：必须先通过 `/api/verify`，不能凭二维码直接解锁。
 #[tauri::command]
-pub fn save_license_code(app: AppHandle, code: String) -> Result<(), String> {
+pub async fn save_license_code(app: AppHandle, code: String) -> Result<(), String> {
     let code = code.trim().to_string();
     if code.is_empty() {
         return Err("激活码为空".to_string());
     }
-    let machine_id = current_machine_id().unwrap_or_else(|_| "mobile".to_string());
+    let machine_id = current_machine_id(&app)?;
+    let client = http_client()?;
+    let response = client
+        .post(format!("{API_BASE}/api/verify"))
+        .json(&serde_json::json!({ "code": code, "machineId": machine_id }))
+        .send()
+        .await
+        .map_err(|error| network_error_text(&error))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "授权服务器返回错误（HTTP {}），请稍后重试",
+            response.status().as_u16()
+        ));
+    }
+    let body: VerifyResponse = response
+        .json()
+        .await
+        .map_err(|error| format!("解析授权响应失败：{error}"))?;
+    if !body.ok {
+        return Err("激活码无效、已过期，或已绑定其他设备".to_string());
+    }
     let activated_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs().to_string())
         .unwrap_or_else(|_| "0".to_string());
-    write_license(&app, &LicenseRecord { code, machine_id, activated_at })
+    write_license(
+        &app,
+        &LicenseRecord {
+            code,
+            machine_id,
+            activated_at,
+            sig: String::new(),
+        },
+    )
 }
 
 /// 返回稳定的机器码（同盐值下同一台机器每次结果一致）。
 #[tauri::command]
-pub fn get_machine_id() -> Result<String, String> {
-    current_machine_id()
+pub fn get_machine_id(app: AppHandle) -> Result<String, String> {
+    current_machine_id(&app)
 }
 
 #[tauri::command]
@@ -182,7 +282,7 @@ pub async fn activate_license(app: AppHandle, code: String) -> Result<ActivateRe
             error: Some("请输入激活码".to_string()),
         });
     }
-    let machine_id = current_machine_id()?;
+    let machine_id = current_machine_id(&app)?;
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/activate"))
@@ -232,6 +332,7 @@ pub async fn activate_license(app: AppHandle, code: String) -> Result<ActivateRe
             code,
             machine_id,
             activated_at,
+            sig: String::new(),
         },
     )?;
 
@@ -251,11 +352,22 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
         });
     };
 
-    let machine_id = match current_machine_id() {
+    let machine_id = match current_machine_id(&app) {
         Ok(value) => value,
         // 取不到机器码时用授权文件里记录的，交给服务器判定，避免硬件抖动直接锁死用户。
         Err(_) => record.machine_id.clone(),
     };
+
+    // Android：授权文件里的机器码必须与当前设备一致，防止把 license.json 拷到别的手机。
+    #[cfg(target_os = "android")]
+    if record.machine_id != machine_id {
+        clear_license(&app)?;
+        return Ok(VerifyResult {
+            ok: false,
+            reason: Some("machine_mismatch".to_string()),
+            offline: None,
+        });
+    }
 
     let client = http_client()?;
     let response = client

@@ -7,9 +7,15 @@ export const BRANCH_TITLE_PREFIX = "[分支] ";
 /** 最近 10 条模式下最多复制的消息数量（含被点击的那条）。 */
 export const BRANCH_RECENT_LIMIT = 10;
 
-/** 去掉旧的 “[分支] / [继承]” 前缀，避免层层嵌套。 */
+/** 去掉所有旧的 “[分支] / [继承]” 前缀，避免层层嵌套。 */
 export function stripBranchPrefix(title: string): string {
-  return title.replace(/^\s*\[(?:分支|继承)\]\s*/u, "").trim();
+  let result = title.trim();
+  while (true) {
+    const stripped = result.replace(/^\[(?:分支|继承)\]\s*/u, "").trimStart();
+    if (stripped === result) break;
+    result = stripped;
+  }
+  return result;
 }
 
 export function branchTitle(source: UniversalConversation): string {
