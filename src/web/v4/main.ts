@@ -2,6 +2,7 @@ import * as echarts from "echarts";
 import QRCode from "qrcode";
 import "echarts-wordcloud";
 import { escapeHtml } from "../html";
+import { icon, type IconName } from "../icons";
 import { setupWindowChrome, listenTauriEvent, tauriInvoke } from "../tauri";
 import { extractKeywords } from "../keywords";
 import { hardenCodeBlocks, renderMarkdown } from "../markdown";
@@ -47,7 +48,6 @@ import { retrieveMemory } from "./memory";
 import { createDemoConversations } from "./demo";
 import {
   buildBranchConversation,
-  stripBranchPrefix,
   type BranchMode,
 } from "./fork";
 import {
@@ -619,14 +619,19 @@ async function togglePinned(conversationId: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 function tabTitle(tab: TabState): string {
-  if (tab.kind === "dashboard") return "全局洞察";
+  if (tab.kind === "dashboard") return "洞察";
   if (tab.kind === "search") return "AI 搜索";
   const conversation = getConversation(tab);
   if (!conversation) return tab.title || "新对话";
-  const title = conversationTitle(conversation);
-  if (stripBranchPrefix(title) !== title) return title;
-  const prefix = conversation.importedFrom || conversation.source === "import" ? "[📖 阅读] " : "[💬 对话] ";
-  return prefix + title;
+  return conversationTitle(conversation);
+}
+
+function tabIcon(tab: TabState): IconName {
+  if (tab.kind === "dashboard") return "bar-chart";
+  if (tab.kind === "search") return "search";
+  const conversation = getConversation(tab);
+  const imported = conversation?.importedFrom || conversation?.source === "import";
+  return imported ? "book-open" : "message-circle";
 }
 
 function renderTabs(): void {
@@ -640,12 +645,12 @@ function renderTabs(): void {
         draggable="true"
         title="${escapeHtml(tabTitle(tab))}"
       >
-        <span class="tab-dot"></span>
+        <span class="tab-icon">${icon(tabIcon(tab))}</span>
         <span class="tab-label">${escapeHtml(tabTitle(tab))}</span>
         ${
           tab.kind === "dashboard"
-            ? `<span class="tab-lock">◫</span>`
-            : `<button class="tab-close" type="button" data-close-tab="${escapeHtml(tab.id)}" aria-label="关闭标签">×</button>`
+            ? ""
+            : `<button class="tab-close" type="button" data-close-tab="${escapeHtml(tab.id)}" aria-label="关闭标签">${icon("x")}</button>`
         }
       </div>`,
     )
