@@ -266,6 +266,8 @@ function applyTheme(): void {
     const mode = button.dataset.themeMode ?? button.dataset.themeSet;
     button.classList.toggle("is-active", mode === settings.theme);
   });
+  const badge = document.getElementById("mobile-settings-badge");
+  if (badge) badge.textContent = theme === "light" ? "WINTER" : "STARRY";
 }
 
 function setTheme(mode: AppSettings["theme"]): void {
@@ -1029,7 +1031,7 @@ function buildHeatmapOption(): echarts.EChartsOption {
       right: 14,
       top: 28,
       bottom: 8,
-      cellSize: ["auto", 11],
+      cellSize: 10,
       splitLine: { show: false },
       itemStyle: { color: emptyCell, borderColor: cellBorder, borderWidth: 1 },
       dayLabel: { color: chartText, fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
@@ -1177,12 +1179,17 @@ function ensureDashboardPanel(): HTMLElement {
           </div>
           <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
         </header>
+        <form class="dashboard-recall" data-recall-form>
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="dashboard-recall-input" type="search" autocomplete="off" placeholder="描述你的想法，我来帮你回忆" aria-label="描述你的想法，我来帮你回忆" />
+          <button class="button primary" type="button" data-action="recall">回忆</button>
+        </form>
         <nav class="platform-pills" data-platform-pills aria-label="按平台筛选">${platformPillsHtml()}</nav>
         <div class="stats-grid">
-          <article class="stat-card"><span class="stat-label">对话数</span><strong data-stat="conversations">0</strong><span class="stat-foot">本地对话</span></article>
-          <article class="stat-card"><span class="stat-label">消息数</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
-          <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">不含思考内容</span></article>
-          <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有记录日期</span></article>
+          <article class="stat-card"><header><span class="stat-label">对话数</span><svg class="stat-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></header><strong data-stat="conversations">0</strong><span class="stat-foot">本地对话</span></article>
+          <article class="stat-card"><header><span class="stat-label">消息数</span><svg class="stat-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h16v12H7l-3 3z"/></svg></header><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
+          <article class="stat-card"><header><span class="stat-label">正文字符</span><svg class="stat-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7V5h16v2"/><path d="M12 5v14"/><path d="M9 19h6"/></svg></header><strong data-stat="characters">0</strong><span class="stat-foot">不含思考内容</span></article>
+          <article class="stat-card"><header><span class="stat-label">活跃天</span><svg class="stat-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/></svg></header><strong data-stat="activeDays">0</strong><span class="stat-foot">有记录日期</span></article>
         </div>
         <section class="chart-card heat-card">
           <header class="chart-head"><div><h2>活跃度热力图</h2><p>最近 365 天 · 每天的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
@@ -1331,19 +1338,22 @@ function renderConversationOutline(tab: TabState, conversation: UniversalConvers
   const userMessages = conversation
     ? conversation.messages.map((message, index) => ({ message, index })).filter((item) => item.message.role === "user")
     : [];
-  if (!conversation || conversation.messages.length <= 10 || userMessages.length === 0) {
-    outline.hidden = true;
-    outline.innerHTML = "";
-    return;
-  }
+  // 桌面阅读三栏：大纲常驻，不再按消息条数隐藏；没有提问时给出空态，避免右栏塌陷。
   outline.hidden = false;
-  outline.innerHTML = `<p class="outline-title">对话大纲</p>${userMessages
-    .map(
-      (item) => `<button type="button" class="outline-item" data-outline-index="${item.index}" title="${escapeHtml(item.message.content.slice(0, 80))}">
-        <span>${String(item.index + 1).padStart(3, "0")}</span>${escapeHtml(item.message.content.replace(/\s+/g, " ").slice(0, 52))}
+  outline.innerHTML = `<div class="outline-head">
+      <p class="outline-title">大纲</p>
+      <span class="outline-count">${userMessages.length} 项</span>
+    </div>
+    ${userMessages.length === 0
+      ? `<p class="outline-empty">还没有用户提问</p>`
+      : `<div class="outline-list">${userMessages
+          .map(
+            (item, order) => `<button type="button" class="outline-item" data-outline-index="${item.index}" title="${escapeHtml(item.message.content.slice(0, 80))}">
+        <span>${String(order + 1).padStart(2, "0")}</span>${escapeHtml(item.message.content.replace(/\s+/g, " ").slice(0, 52))}
       </button>`,
-    )
-    .join("")}`;
+          )
+          .join("")}</div>`}`;
+  if (userMessages.length === 0) return;
   const items = Array.from(outline.querySelectorAll<HTMLButtonElement>(".outline-item"));
   items[0]?.classList.add("is-active");
   items.forEach((item) => {
@@ -1986,6 +1996,20 @@ async function doExportBackup(): Promise<void> {
   }
 }
 
+async function exportAllMemories(format: ExportFormat): Promise<void> {
+  if (conversations.length === 0) {
+    showToast("还没有可导出的记忆", "error");
+    return;
+  }
+  showToast("正在打包导出…", "info");
+  try {
+    const result = await exportConversations(conversations, format, "全部记忆");
+    showToast(summarizeExportResult(result), result.failures.length > 0 ? "error" : "success");
+  } catch (error) {
+    showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
 async function doRestoreBackup(): Promise<void> {
   if (!isTauriRuntime()) { showToast("网页版不支持恢复", "error"); return; }
   if (hasAndroidBackupBridge()) {
@@ -2199,6 +2223,66 @@ async function refreshSettingsLicense(): Promise<void> {
     statusEl.textContent = "无法校验";
     statusEl.className = "settings-warn";
     errorEl.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function refreshMobileLicense(): Promise<void> {
+  const statusEl = document.getElementById("mobile-license-status");
+  const machineEl = document.getElementById("mobile-machine-id");
+  const errorEl = document.getElementById("mobile-license-error");
+  if (!statusEl || !machineEl) return;
+  statusEl.classList.remove("is-ok", "is-warn");
+  if (!isTauriRuntime()) {
+    statusEl.textContent = "浏览器预览 · 无需激活";
+    machineEl.textContent = "浏览器环境";
+    if (errorEl) errorEl.textContent = "";
+    return;
+  }
+  statusEl.textContent = "校验中…";
+  try {
+    const [verified, machineId] = await Promise.all([verifyLicense(), getMachineId()]);
+    machineEl.textContent = machineId;
+    statusEl.textContent = verified.ok ? (verified.offline ? "已激活 · 离线" : "已激活") : "未激活";
+    statusEl.classList.toggle("is-ok", verified.ok);
+    statusEl.classList.toggle("is-warn", !verified.ok);
+    if (errorEl) errorEl.textContent = verified.ok ? "" : verified.reason ?? "";
+  } catch (error) {
+    statusEl.textContent = "无法校验";
+    statusEl.classList.add("is-warn");
+    if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function refreshMobileStorageInfo(): Promise<void> {
+  const pathEl = document.getElementById("mobile-storage-path");
+  const countEl = document.getElementById("mobile-index-count");
+  if (pathEl) {
+    if (!isTauriRuntime()) {
+      pathEl.textContent = "IndexedDB · 本机浏览器";
+    } else {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const info = await invoke<{ path: string }>("get_storage_info");
+        pathEl.textContent = info.path;
+      } catch {
+        pathEl.textContent = "无法读取数据目录";
+      }
+    }
+  }
+  if (countEl) {
+    const nodes = conversations.reduce((total, conversation) => total + conversation.messages.length, 0);
+    countEl.textContent = `已索引 ${nodes} 条交互记忆节点`;
+  }
+}
+
+async function refreshMobileTrashCount(): Promise<void> {
+  const el = document.getElementById("mobile-trash-count");
+  if (!el) return;
+  try {
+    const deleted = await listDeletedConversations();
+    el.textContent = `${deleted.length} 条待清理`;
+  } catch {
+    el.textContent = "";
   }
 }
 
@@ -2671,6 +2755,11 @@ function bindEvents(): void {
       const conversationId = target.closest<HTMLElement>("[data-conversation-id]")?.dataset.conversationId;
       if (conversationId) openConversation(conversationId);
     }
+    if (action === "recall") {
+      const input = document.getElementById("dashboard-recall-input") as HTMLInputElement | null;
+      const query = input?.value.trim() ?? "";
+      if (query) openIntentSearch(query);
+    }
     if (action === "ask-model") {
       const query = active.searchQuery?.trim() ?? "";
       createDraftTab();
@@ -2907,7 +2996,7 @@ async function migrateLegacyNativeDatabase(): Promise<void> {
 
 // ─── 移动端壳层：底部导航 / 安全区 / 键盘顶起 / 物理返回键 ───
 
-type MobileView = "conversation" | "settings" | "insights";
+type MobileView = "chats" | "conversation" | "settings" | "insights";
 
 function isMobileLayout(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
@@ -2917,10 +3006,47 @@ function isMobileLayout(): boolean {
  * 移动端视图：主区域常驻「对话」，历史列表是左边缘滑出的抽屉。
  * settings / insights 是覆盖全屏的二级页。
  */
+function renderMobileHome(): void {
+  const page = document.getElementById("mobile-home");
+  if (!page) return;
+  const pills = page.querySelector<HTMLElement>("[data-mhome-pills]");
+  if (pills) pills.innerHTML = platformPillsHtml();
+  const query = (document.getElementById("mobile-home-search") as HTMLInputElement | null)?.value.trim().toLowerCase() ?? "";
+  const source = dashboardConversations()
+    .filter((conversation) => {
+      if (!query) return true;
+      return `${conversation.title}\n${conversation.messages.map((message) => message.content).join("\n")}`
+        .toLowerCase()
+        .includes(query);
+    })
+    .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
+  const list = page.querySelector<HTMLElement>("#mobile-home-list");
+  if (!list) return;
+  list.innerHTML = source.length
+    ? source
+        .slice(0, 60)
+        .map((conversation) => {
+          const sourceLabel = conversation.source === "api" ? "API" : "IMPORT";
+          return `<button class="mobile-home-item" type="button" data-home-conversation="${escapeHtml(conversation.id)}">
+            <strong>${escapeHtml(conversationTitle(conversation))}</strong>
+            <div class="mobile-home-meta">
+              <span class="history-source ${sourceLabel === "API" ? "is-api" : "is-import"}">${sourceLabel}</span>
+              <span>${escapeHtml(platformLabel(conversation.platform))}</span>
+              <span>${escapeHtml(formatDate(conversation.updatedAt))}</span>
+              <span>${conversation.messages.length} 条</span>
+            </div>
+          </button>`;
+        })
+        .join("")
+    : `<div class="mobile-home-empty">还没有对话。点上方「开启新对话」或从菜单导入历史。</div>`;
+}
+
 function setMobileView(view: MobileView): void {
   const app = document.getElementById("app");
   if (!app) return;
   app.dataset.mobileView = view;
+  const home = document.getElementById("mobile-home");
+  if (home) home.hidden = view !== "chats";
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
     const tabName = view === "settings" ? "settings" : view === "insights" ? "insights" : "chats";
     button.classList.toggle("is-active", button.dataset.mobileTab === tabName);
@@ -2958,14 +3084,8 @@ function initMobileShell(): void {
     if (keyboard > 0) chatArea.scrollToBottom(activeTabId);
   };
   window.__handleAndroidBack = handleAndroidBack;
-  setMobileView("conversation");
-  // 手机端默认落在「对话」：桌面主页是全局洞察面板，移动端不应把它当首屏。
-  if (getActiveTab().kind === "dashboard") {
-    const recent = [...conversations].sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt))[0];
-    if (recent) openConversation(recent.id);
-    else createDraftTab();
-    setMobileView("conversation");
-  }
+  setMobileView("chats");
+  renderMobileHome();
   applyReadModeClass();
   updateMobileEmptyState();
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
@@ -2982,10 +3102,11 @@ function initMobileShell(): void {
         openMobileInsights();
         return;
       }
-      // 「对话」：回主区域，历史靠抽屉。
+      // 「对话」：回到列表首页。
       closeMobileSettings();
       closeMobileInsights();
-      setMobileView("conversation");
+      setMobileView("chats");
+      renderMobileHome();
     });
   });
   // 历史抽屉的开关、滑动手势与长按菜单由 components/sidebar.ts 自行绑定。
@@ -3029,7 +3150,7 @@ function initMobileShell(): void {
   // 设置页返回按钮
   document.getElementById("mobile-settings-back")?.addEventListener("click", () => {
     closeMobileSettings();
-    setMobileView("conversation");
+    setMobileView("chats");
   });
   // 洞察与统计二级页
   document.getElementById("mobile-scan-fab")?.addEventListener("click", () => void startMobileScanSync());
@@ -3039,6 +3160,34 @@ function initMobileShell(): void {
     if (!platform || !PLATFORM_META.some((item) => item.id === platform)) return;
     dashboardPlatform = platform as ChatPlatform | "all";
     refreshMobileInsights();
+  });
+  // M1 对话首页
+  const homeSearch = document.getElementById("mobile-home-search") as HTMLInputElement | null;
+  homeSearch?.addEventListener("input", () => renderMobileHome());
+  document.getElementById("mobile-home-new")?.addEventListener("click", () => {
+    createDraftTab();
+    setMobileView("conversation");
+  });
+  document.getElementById("mobile-home-menu")?.addEventListener("click", () => sidebar.openDrawer());
+  document.getElementById("mobile-drawer-scan")?.addEventListener("click", () => {
+    sidebar.closeDrawer();
+    void startMobileScanSync();
+  });
+  document.getElementById("mobile-drawer-import")?.addEventListener("click", () => {
+    sidebar.closeDrawer();
+    fileInput.click();
+  });
+  document.getElementById("mobile-home-list")?.addEventListener("click", (event) => {
+    const row = (event.target as HTMLElement).closest<HTMLElement>("[data-home-conversation]");
+    if (row?.dataset.homeConversation) openConversation(row.dataset.homeConversation);
+  });
+  document.getElementById("mobile-home")?.addEventListener("click", (event) => {
+    const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-platform]");
+    const platform = pill?.dataset.platform;
+    if (!platform || !PLATFORM_META.some((item) => item.id === platform)) return;
+    dashboardPlatform = platform as ChatPlatform | "all";
+    renderMobileHome();
+    refreshDashboard();
   });
   // 扫码同步按钮
   document.getElementById("mobile-scan-btn")?.addEventListener("click", () => {
@@ -3060,6 +3209,43 @@ function initMobileShell(): void {
       const value = button.dataset.themeSet;
       if (value === "dark" || value === "light" || value === "system") setTheme(value);
     });
+  });
+  // M5 设置卡组：存储路径 / 回收站 / 洞察 / 批量导出 / 本地授权
+  document.getElementById("mobile-copy-storage")?.addEventListener("click", () => {
+    const path = document.getElementById("mobile-storage-path")?.textContent?.trim() ?? "";
+    if (!path) return;
+    void navigator.clipboard.writeText(path).then(
+      () => showToast("存储路径已复制"),
+      () => showToast("复制失败", "error"),
+    );
+  });
+  document.getElementById("mobile-open-trash")?.addEventListener("click", () => void openTrash());
+  document.getElementById("mobile-open-insights")?.addEventListener("click", () => openMobileInsights());
+  document.getElementById("mobile-export-json")?.addEventListener("click", () => void exportAllMemories("json"));
+  document.getElementById("mobile-export-markdown")?.addEventListener("click", () => void exportAllMemories("markdown"));
+  document.getElementById("mobile-license-activate")?.addEventListener("click", () => {
+    void (async () => {
+      const input = document.getElementById("mobile-license-input") as HTMLInputElement | null;
+      const errorEl = document.getElementById("mobile-license-error");
+      const code = input?.value.trim() ?? "";
+      if (!code) {
+        if (errorEl) errorEl.textContent = "请先输入激活码";
+        return;
+      }
+      if (errorEl) errorEl.textContent = "正在激活…";
+      try {
+        const result = await activateLicense(code);
+        if (!result.ok) {
+          if (errorEl) errorEl.textContent = result.error ?? "激活失败，请检查激活码";
+          return;
+        }
+        if (input) input.value = "";
+        await refreshMobileLicense();
+        showToast("激活成功");
+      } catch (error) {
+        if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+      }
+    })();
   });
   // 模型提供商（API Key）卡片
   initMobileProviderCard();
@@ -3114,28 +3300,77 @@ function initMobileProviderCard(): void {
 
   const renderList = () => {
     listEl.innerHTML = "";
+    const enabledCount = settings.providers.filter((item) => item.enabled).length;
+    const countEl = document.getElementById("mobile-provider-count");
+    if (countEl) countEl.textContent = `${enabledCount} 已启用`;
     if (settings.providers.length === 0) {
-      listEl.innerHTML = '<p style="font-size:13px;color:var(--text-dim);padding:8px 0">还没有配置模型，点击下方按钮添加。</p>';
+      listEl.innerHTML = `<p class="mobile-provider-empty">还没有配置模型，选择预设即可开始。</p>
+        <div class="mobile-provider-quick">
+          <button type="button" data-mobile-provider-preset="deepseek">DeepSeek</button>
+          <button type="button" data-mobile-provider-preset="kimi">Kimi</button>
+          <button type="button" data-mobile-provider-preset="custom">OpenAI 兼容</button>
+        </div>`;
+      listEl.querySelectorAll<HTMLElement>("[data-mobile-provider-preset]").forEach((button) => {
+        button.addEventListener("click", () => {
+          openAdd((button.dataset.mobileProviderPreset ?? "deepseek") as ProviderPreset);
+        });
+      });
       return;
     }
+    const activeId = activeProvider()?.id;
     for (const p of settings.providers) {
       const item = document.createElement("div");
       item.className = "mobile-provider-item";
       item.innerHTML = `
+        <span class="provider-status-dot is-${p.status}" title="${escapeHtml(providerStatusText(p.status))}"></span>
         <div class="mobile-provider-item-info">
-          <div class="mobile-provider-item-name">${escapeHtml(p.alias || providerLabel(p))}</div>
-          <div class="mobile-provider-item-model">${escapeHtml(p.model)} · ${p.enabled ? "已启用" : "已禁用"}</div>
+          <div class="mobile-provider-item-name"><span class="mobile-provider-item-alias">${escapeHtml(p.alias || providerLabel(p))}</span>${p.id === activeId ? '<span class="mobile-provider-active">当前</span>' : ""}</div>
+          <div class="mobile-provider-item-model">${escapeHtml(presetInfo(p.preset).label)} · ${escapeHtml(p.model)}${p.enabled ? "" : " · 已停用"}</div>
+          <div class="mobile-provider-item-actions">
+            <button class="mobile-provider-action" type="button" data-mobile-provider-test="${escapeHtml(p.id)}">测试连接</button>
+            <button class="mobile-provider-action" type="button" data-mobile-provider-edit="${escapeHtml(p.id)}">编辑</button>
+            <button class="mobile-provider-action is-danger" type="button" data-mobile-provider-delete="${escapeHtml(p.id)}">删除</button>
+          </div>
         </div>
-        <button class="mobile-provider-edit" type="button">编辑</button>
-        <div class="mobile-provider-toggle ${p.enabled ? "is-on" : ""}" data-id="${p.id}"></div>
+        <div class="mobile-provider-toggle ${p.enabled ? "is-on" : ""}" data-id="${escapeHtml(p.id)}" role="switch" aria-checked="${p.enabled}" aria-label="启用 ${escapeHtml(p.alias || providerLabel(p))}"></div>
       `;
+      const updateStatus = (status: ProviderStatus) => {
+        settings.providers = settings.providers.map((entry) =>
+          entry.id === p.id ? { ...entry, status, lastTestedAt: Date.now() } : entry,
+        );
+        saveSettings();
+        renderList();
+        renderProviderList();
+        refreshAllConversationPanels();
+      };
       item.querySelector(".mobile-provider-toggle")?.addEventListener("click", () => {
         p.enabled = !p.enabled;
         if (p.enabled && !settings.activeProviderId) settings.activeProviderId = p.id;
         saveSettings();
         renderList();
       });
-      item.querySelector(".mobile-provider-edit")?.addEventListener("click", () => {
+      item.addEventListener("click", (event) => {
+        if ((event.target as HTMLElement).closest("button, .mobile-provider-toggle")) return;
+        if (p.id === activeProvider()?.id) return;
+        switchProvider(p.id);
+        renderList();
+      });
+      item.querySelector<HTMLButtonElement>("[data-mobile-provider-test]")?.addEventListener("click", (event) => {
+        const button = event.currentTarget as HTMLButtonElement;
+        button.disabled = true;
+        button.textContent = "测试中…";
+        void (async () => {
+          try {
+            await testConnection({ baseUrl: p.baseUrl, apiKey: p.apiKey, model: p.model });
+            updateStatus("ok");
+            showToast("连接成功 · API 可用");
+          } catch (error) {
+            updateStatus("error");
+            showToast(apiErrorText(error), "error");
+          }
+        })();
+      });
+      item.querySelector("[data-mobile-provider-edit]")?.addEventListener("click", () => {
         editingId = p.id;
         if (titleEl) titleEl.textContent = "编辑模型";
         if (aliasEl) aliasEl.value = p.alias;
@@ -3146,22 +3381,26 @@ function initMobileProviderCard(): void {
         if (statusEl) statusEl.textContent = "";
         setModalOpen(true);
       });
+      item.querySelector("[data-mobile-provider-delete]")?.addEventListener("click", () => {
+        deleteProvider(p.id);
+        refreshMobileProviderList?.();
+      });
       listEl.appendChild(item);
     }
   };
 
-  const openAdd = () => {
+  const openAdd = (preset: ProviderPreset = "deepseek") => {
     editingId = null;
     if (titleEl) titleEl.textContent = "添加模型";
     if (aliasEl) aliasEl.value = "";
-    presetEl.value = "deepseek";
+    presetEl.value = preset;
     keyEl.value = "";
-    fillDefaults("deepseek");
+    fillDefaults(preset);
     if (statusEl) statusEl.textContent = "";
     setModalOpen(true);
   };
 
-  addBtn.addEventListener("click", openAdd);
+  addBtn.addEventListener("click", () => openAdd());
   cancelBtn?.addEventListener("click", () => setModalOpen(false));
   modal.addEventListener("click", (e) => { if (e.target === modal) setModalOpen(false); });
 
@@ -3441,6 +3680,9 @@ function openMobileSettings(): void {
     status.classList.remove("is-synced");
   }
   void refreshMobileBackupTime();
+  void refreshMobileLicense();
+  void refreshMobileStorageInfo();
+  void refreshMobileTrashCount();
 }
 
 function closeMobileSettings(): void {
@@ -3485,8 +3727,10 @@ function updateMobileEmptyState(): void {
 }
 
 async function startMobileScanSync(): Promise<void> {
-  const btn = document.getElementById("mobile-scan-btn") as HTMLButtonElement | null;
-  if (btn) btn.disabled = true;
+  const buttons = ["mobile-scan-btn", "mobile-scan-fab", "mobile-drawer-scan"]
+    .map((id) => document.getElementById(id) as HTMLButtonElement | null)
+    .filter((button): button is HTMLButtonElement => Boolean(button));
+  buttons.forEach((button) => { button.disabled = true; });
   showToast("正在打开扫码…", "info");
   try {
     const result = await runScanSync();
@@ -3507,7 +3751,7 @@ async function startMobileScanSync(): Promise<void> {
   } catch (error) {
     showToast(`同步失败：${error instanceof Error ? error.message : String(error)}`, "error");
   } finally {
-    if (btn) btn.disabled = false;
+    buttons.forEach((button) => { button.disabled = false; });
   }
 }
 
@@ -3567,6 +3811,11 @@ function handleAndroidBack(): boolean {
   }
   if (document.getElementById("app")?.dataset.readToc === "open") {
     document.getElementById("app")!.dataset.readToc = "";
+    return true;
+  }
+  if (document.getElementById("app")?.dataset.mobileView === "conversation") {
+    setMobileView("chats");
+    renderMobileHome();
     return true;
   }
   const insights = document.getElementById("mobile-insights");

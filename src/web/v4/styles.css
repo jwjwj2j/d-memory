@@ -668,7 +668,7 @@ h1, h2, h3 { line-height: 1.25; }
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
-  max-width: 1680px;
+  max-width: 1240px;
   margin: 0 auto;
 }
 .dashboard-head {
@@ -680,6 +680,31 @@ h1, h2, h3 { line-height: 1.25; }
 }
 .dashboard-head h1 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.01em; }
 .dashboard-subtitle { margin: 8px 0 0; color: var(--text-dim); font-size: 13px; }
+.dashboard-recall {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 56px;
+  padding: 0 8px 0 16px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--input-bg);
+}
+.dashboard-recall > svg { flex: 0 0 auto; color: var(--text-muted); }
+.dashboard-recall input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+}
+.dashboard-recall input::placeholder { color: var(--text-muted); }
+.dashboard-recall .button.primary { height: 40px; padding: 0 18px; border-radius: 18px; }
+.stat-card header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.stat-icon { flex: 0 0 auto; color: var(--text-muted); }
 .platform-pills {
   grid-column: 1 / -1;
   display: flex;
@@ -2029,37 +2054,65 @@ html[data-theme="light"] .composer-shell .composer {
 .stop-button[hidden] {
   display: none !important;
 }
+/* 桌面阅读三栏：右侧常驻大纲（卡片式，与阅读列同底色分层） */
 .conv-outline {
-  width: 216px;
-  flex: 0 0 216px;
-  border-left: 1px solid var(--border-soft);
-  padding: 14px 10px;
+  width: 232px;
+  flex: 0 0 232px;
+  align-self: flex-start;
+  max-height: calc(100% - 48px);
+  margin: 24px 26px 24px 0;
+  padding: 14px 12px;
   overflow: auto;
-  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.outline-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
 }
 .outline-title {
-  margin: 0 6px 10px;
-  color: var(--text-dim);
-  font: 600 11px/1.4 "Geist Mono", monospace;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
 }
+.outline-count {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: .04em;
+}
+.outline-list { display: flex; flex-direction: column; gap: 2px; }
 .outline-item {
   display: flex;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
   border: 0;
   border-left: 2px solid transparent;
+  border-radius: 0 6px 6px 0;
   background: transparent;
   color: var(--text-dim);
-  padding: 7px 6px;
+  padding: 7px 7px;
   text-align: left;
-  font: 12px/1.45 "Noto Sans SC", sans-serif;
+  font-size: 11.5px;
+  line-height: 1.5;
   cursor: pointer;
 }
 .outline-item span {
+  flex: 0 0 auto;
   color: var(--text-muted);
-  font: 10px/1.6 "Geist Mono", monospace;
+  font-family: var(--mono);
+  font-size: 9px;
+  line-height: 1.9;
 }
 .outline-item:hover { color: var(--text); background: var(--panel-soft); }
 .outline-item.is-active {
@@ -2068,6 +2121,12 @@ html[data-theme="light"] .composer-shell .composer {
   background: var(--panel-soft);
 }
 .outline-item.is-active span { color: var(--accent); }
+.outline-empty {
+  margin: 10px 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
 .inherit-branch-button {
   font-size: 12px;
   padding: 6px 10px;
@@ -2808,6 +2867,7 @@ html[data-theme="light"] .composer-shell .composer {
 .composer-toolbar .stop-button:hover { background: var(--danger); filter: brightness(.95); }
 
 .mobile-tabbar { display: none; }
+.mobile-drawer-actions { display: none; }
 
 @media (max-width: 768px) {
   /* 全局：禁用 hover 态，改用 :active */
@@ -2862,10 +2922,10 @@ html[data-theme="light"] .composer-shell .composer {
     z-index: 500;
     height: calc(56px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
     padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px));
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    backdrop-filter: blur(20px) saturate(1.4);
-    -webkit-backdrop-filter: blur(20px) saturate(1.4);
-    border-top: 0;
+    background: var(--bg);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-top: 1px solid var(--border-soft);
   }
   .mobile-tab {
     flex: 1;
@@ -2883,6 +2943,43 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-tab-icon { font-size: 20px; line-height: 0; }
   .mobile-tab-icon svg { display: block; width: 20px; height: 20px; }
   .mobile-tab-label { font-size: 11px; font-weight: 500; }
+
+  /* M1 抽屉：列表已承担历史入口，抽屉只留扫码同步与导入 */
+  #sidebar .sidebar-new,
+  #sidebar .sidebar-rail-actions,
+  #sidebar .search-wrap,
+  #sidebar #select-mode-slot,
+  #sidebar #history,
+  #sidebar .selection-bar { display: none; }
+  .mobile-drawer-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 16px;
+  }
+  .mobile-drawer-title {
+    margin: 4px 2px 2px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .12em;
+    text-transform: uppercase;
+  }
+  .mobile-drawer-action {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    text-align: left;
+  }
+  .mobile-drawer-action:active { background: var(--panel-soft); }
+  .mobile-drawer-action-icon { flex: 0 0 auto; display: inline-flex; color: var(--accent); }
+  .mobile-drawer-action > span:last-child { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+  .mobile-drawer-action strong { color: var(--text); font-size: 13px; font-weight: 600; }
+  .mobile-drawer-action em { color: var(--text-dim); font-size: 11px; font-style: normal; }
 
   /* 对话列表页：单列平铺，隐藏树状分支 */
   .history-entry.is-child { display: none; }
@@ -2936,8 +3033,8 @@ html[data-theme="light"] .composer-shell .composer {
   }
   .modal { padding-top: calc(env(safe-area-inset-top) + 8px); }
   .mobile-tabbar {
-    background: color-mix(in srgb, var(--bg) 82%, transparent);
-    border-top: 0;
+    background: var(--bg);
+    border-top: 1px solid var(--border-soft);
   }
 
   /* 2. 触控：禁用误选中、放大热区、按下反馈 */
@@ -3127,14 +3224,27 @@ html[data-theme="light"] .composer-shell .composer {
     backdrop-filter: blur(16px);
     border-bottom: 1px solid var(--border-soft);
   }
-  .mobile-settings-header h2 { font-size: 17px; font-weight: 600; margin: 0; }
+  .mobile-settings-title { flex: 1 1 auto; min-width: 0; }
+  .mobile-settings-header h2 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
   .mobile-settings-back {
-    width: 36px; height: 36px;
+    width: 34px; height: 34px;
+    flex: 0 0 auto;
     border-radius: 50%;
     border: 1px solid var(--border);
-    background: var(--panel);
-    font-size: 18px;
+    background: transparent;
+    color: var(--text-dim);
     display: flex; align-items: center; justify-content: center;
+  }
+  .mobile-settings-back svg { width: 16px; height: 16px; }
+  .mobile-settings-badge {
+    flex: 0 0 auto;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .08em;
   }
   .mobile-settings-body { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
   .mobile-settings-card {
@@ -3143,55 +3253,247 @@ html[data-theme="light"] .composer-shell .composer {
     border-radius: 14px;
     padding: 16px;
   }
-  .mobile-settings-card h3 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
-  .mobile-settings-card p { font-size: 13px; color: var(--text-dim); margin: 0 0 12px; line-height: 1.5; }
-  .mobile-theme-row { display: flex; gap: 8px; }
+  .mobile-card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 10px;
+  }
+  .mobile-card-icon {
+    flex: 0 0 auto;
+    display: inline-flex;
+    color: var(--text-dim);
+  }
+  .mobile-settings-card h3 { flex: 1 1 auto; min-width: 0; font-size: 14px; font-weight: 600; margin: 0; }
+  .mobile-card-meta {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+  }
+  .mobile-settings-card p { font-size: 12px; color: var(--text-dim); margin: 0 0 12px; line-height: 1.55; }
+  .mobile-settings-sub { margin: 2px 0 0; font-size: 11px; color: var(--text-muted); }
+  .mobile-kv { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; color: var(--text-dim); }
+  .mobile-kv > span { flex: 0 0 72px; color: var(--text-muted); }
+  .mobile-kv strong, .mobile-kv code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 12px; font-weight: 500; }
+  .mobile-license-form { display: flex; gap: 8px; margin-top: 10px; }
+  .mobile-license-form input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--input-bg);
+    color: var(--text);
+    font-size: 12px;
+  }
+  .mobile-license-badge {
+    flex: 0 0 auto;
+    max-width: 52%;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--panel-soft);
+    color: var(--text-muted);
+    font-size: 9px;
+    letter-spacing: .02em;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mobile-license-badge.is-ok { background: rgba(63, 185, 80, 0.12); color: var(--green); }
+  .mobile-license-badge.is-warn { background: rgba(248, 81, 73, 0.12); color: var(--danger); }
+  .mobile-storage-path-row { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+  .mobile-storage-path-row code {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 10.5px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mobile-storage-path-row .mobile-icon-btn {
+    flex: 0 0 auto;
+    width: 34px; height: 34px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text-dim);
+  }
+  .mobile-storage-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 1px solid var(--border-soft);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text-dim);
+    font-size: 11px;
+  }
+  .mobile-storage-status strong { color: var(--text); font-weight: 500; }
+  .mobile-storage-status em { margin-left: auto; color: var(--text-muted); font-style: normal; text-align: right; }
+  .mobile-status-dot { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
+  .mobile-settings-rows { display: flex; flex-direction: column; margin-top: -4px; }
+  .mobile-settings-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--border-soft);
+    text-align: left;
+  }
+  .mobile-settings-row:last-child { border-bottom: 0; padding-bottom: 2px; }
+  .mobile-settings-row:active { opacity: .72; }
+  .mobile-row-icon { flex: 0 0 auto; display: inline-flex; color: var(--text-dim); }
+  .mobile-row-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .mobile-row-copy strong { color: var(--text); font-size: 13px; font-weight: 500; }
+  .mobile-row-copy em { color: var(--text-muted); font-size: 10.5px; font-style: normal; }
+  .mobile-row-value { flex: 0 0 auto; color: var(--text-muted); font-family: var(--mono); font-size: 9.5px; }
+  .mobile-row-value.is-synced { color: var(--green); }
+  .mobile-row-chevron { flex: 0 0 auto; color: var(--text-muted); font-size: 16px; line-height: 1; }
+  .mobile-export-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mobile-export-tile {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--bg);
+    text-align: left;
+  }
+  .mobile-export-tile:active { background: var(--panel-soft); }
+  .mobile-export-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .mobile-export-title svg { color: var(--text-muted); }
+  .mobile-export-tile em { color: var(--text-muted); font-size: 10.5px; font-style: normal; line-height: 1.45; }
+  .mobile-settings-wide { width: 100%; padding: 10px; }
+  .mobile-settings-footer {
+    padding: 10px 4px 4px;
+    text-align: center;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .1em;
+  }
+  .mobile-settings-footer span::before,
+  .mobile-settings-footer span::after { content: " ◆ "; color: var(--accent); opacity: .55; }
+  .mobile-settings-footer p { margin: 6px 0 0; font-size: 10.5px; letter-spacing: .02em; color: var(--text-muted); font-family: var(--sans); }
+  .mobile-theme-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
   .mobile-theme-btn {
-    flex: 1; padding: 8px 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 8px 0;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: var(--panel);
-    font-size: 13px;
+    background: var(--bg);
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+  .mobile-theme-btn em { color: var(--text-muted); font-family: var(--mono); font-size: 8px; font-style: normal; letter-spacing: .08em; }
+  .mobile-theme-btn.is-active {
+    background: var(--primary-soft);
+    border-color: var(--accent);
     color: var(--text);
   }
-  .mobile-theme-btn.is-active { background: var(--accent); color: #fff; border-color: var(--accent); }
-  .mobile-sync-status {
-    font-size: 13px; font-weight: 500;
-    padding: 6px 12px; border-radius: 8px;
-    background: rgba(255, 193, 7, 0.12);
-    color: #b8860b;
-    margin-bottom: 12px;
-    display: inline-block;
-  }
-  .mobile-sync-status.is-synced { background: rgba(34, 197, 94, 0.12); color: #16a34a; }
-  .mobile-scan-btn { width: 100%; padding: 12px; font-size: 14px; font-weight: 600; }
-  .mobile-backup-btn, .mobile-backup-share-btn, .mobile-restore-btn { width: 100%; margin-bottom: 8px; padding: 10px; }
-  .mobile-last-backup { font-size: 13px; color: var(--text-muted); margin: 6px 0 10px; }
+  .mobile-theme-btn.is-active em { color: var(--accent); }
+  .mobile-last-backup { margin: 10px 0 0; font-size: 11px; color: var(--text-muted); }
 
   /* 多模型池 */
-  .mobile-provider-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+  .mobile-provider-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 6px; }
   .mobile-provider-item {
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 12px; border-radius: 10px;
+    display: flex; align-items: flex-start; gap: 9px;
+    padding: 11px 12px; border-radius: 10px;
     background: var(--bg); border: 1px solid var(--border-soft);
   }
+  .mobile-provider-item > .provider-status-dot { margin-top: 5px; }
   .mobile-provider-item-info { flex: 1; min-width: 0; }
-  .mobile-provider-item-name { font-size: 14px; font-weight: 600; color: var(--text); }
-  .mobile-provider-item-model { font-size: 12px; color: var(--text-dim); margin-top: 2px; }
+  .mobile-provider-item-name {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .mobile-provider-active {
+    flex: 0 0 auto;
+    padding: 1px 5px;
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 8px;
+    font-weight: 400;
+  }
+  .mobile-provider-item-alias { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-provider-empty { margin: 0; padding: 8px 0 8px; font-size: 11.5px; text-align: center; }
+  .mobile-provider-quick { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 4px; }
+  .mobile-provider-quick button {
+    padding: 9px 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text-dim);
+    font-size: 11px;
+  }
+  .mobile-provider-quick button:active { border-color: var(--accent); color: var(--accent); }
+  .mobile-provider-item-model { font-size: 11px; color: var(--text-dim); margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mobile-provider-item-actions { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
+  .mobile-provider-action {
+    padding: 2px 7px;
+    border: 1px solid var(--border-soft);
+    border-radius: 5px;
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.7;
+  }
+  .mobile-provider-action:active { background: var(--panel-soft); }
+  .mobile-provider-action.is-danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, transparent); }
   .mobile-provider-toggle {
-    width: 40px; height: 22px; border-radius: 11px;
+    width: 38px; height: 21px; border-radius: 11px;
+    margin-top: 2px;
     background: var(--border); position: relative; cursor: pointer;
     transition: background 0.2s; flex-shrink: 0;
   }
   .mobile-provider-toggle::after {
     content: ""; position: absolute; top: 2px; left: 2px;
-    width: 18px; height: 18px; border-radius: 50%;
+    width: 17px; height: 17px; border-radius: 50%;
     background: #fff; transition: transform 0.2s;
   }
   .mobile-provider-toggle.is-on { background: var(--accent); }
-  .mobile-provider-toggle.is-on::after { transform: translateX(18px); }
-  .mobile-provider-edit { font-size: 12px; color: var(--text-dim); padding: 4px 8px; }
-  .mobile-add-provider { width: 100%; margin-top: 4px; }
+  .mobile-provider-toggle.is-on::after { transform: translateX(17px); }
+  .mobile-settings-add {
+    width: 100%;
+    padding: 10px 0 2px;
+    border-top: 1px solid var(--border-soft);
+    color: var(--text-dim);
+    font-size: 12px;
+    text-align: center;
+  }
+  .mobile-settings-add:active { color: var(--accent); }
   .mobile-provider-modal {
     position: fixed; inset: 0; z-index: 500;
     background: rgba(0,0,0,0.5);
@@ -3995,9 +4297,109 @@ html[data-theme="light"] .composer-shell .composer {
     color: var(--text-on-accent);
     box-shadow: var(--shadow-overlay);
   }
-  .mobile-platform-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-  .mobile-platform-pills .platform-pill { height: 28px; padding: 0 10px; font-size: 11px; }
+  .mobile-platform-pills {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-platform-pills::-webkit-scrollbar { display: none; }
+  .mobile-platform-pills .platform-pill { flex: 0 0 auto; height: 28px; padding: 0 10px; font-size: 11px; }
   #app[data-mobile-view="insights"] .composer-wrap { display: none !important; }
+
+  /* M1 对话首页：列表优先 */
+  .mobile-home {
+    position: fixed;
+    inset: 0;
+    z-index: 449;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: calc(max(env(safe-area-inset-top), var(--safe-top, 0px)) + 12px) 16px calc(72px + env(safe-area-inset-bottom));
+    background: var(--bg);
+    overflow-y: auto;
+  }
+  /* 列表内容超过一屏时，flex 子项会被压缩：搜索/胶囊/新建按钮必须保持原高度 */
+  .mobile-home > * { flex-shrink: 0; }
+  .mobile-home-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .mobile-home-eyebrow { margin: 0 0 2px; color: var(--accent); font-family: var(--mono); font-size: 9px; letter-spacing: .16em; }
+  .mobile-home-head h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  .mobile-home-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--input-bg);
+    color: var(--text-muted);
+  }
+  .mobile-home-search input { flex: 1 1 auto; min-width: 0; border: 0; background: transparent; color: var(--text); font-size: 13px; outline: none; }
+  .mobile-home-pills {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin: 0 -16px;
+    padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-home-pills::-webkit-scrollbar { display: none; }
+  .mobile-home-pills .platform-pill { flex: 0 0 auto; height: 28px; padding: 0 10px; font-size: 11px; }
+  .mobile-home-new {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 42px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--panel);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .mobile-home-list { display: flex; flex-direction: column; gap: 8px; }
+  .mobile-home-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    padding: 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    text-align: left;
+  }
+  .mobile-home-item:active { background: var(--primary-soft); }
+  .mobile-home-item strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 14px; font-weight: 600; }
+  .mobile-home-meta { display: flex; align-items: center; gap: 8px; color: var(--text-muted); font-size: 11px; }
+  .mobile-home-meta .history-source { flex: 0 0 auto; }
+  .mobile-home-empty { padding: 24px 12px; color: var(--text-muted); font-size: 12px; text-align: center; }
+  .mobile-home-sync {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 4px 0 0;
+    color: var(--text-muted);
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .04em;
+    text-align: center;
+  }
+  .mobile-home-sync::before,
+  .mobile-home-sync::after {
+    content: "";
+    flex: 1 1 auto;
+    height: 1px;
+    background: var(--border-soft);
+  }
 
   /* 对话态（M2）：88% 气泡 + 28px 头像；阅读态继续走无气泡正文 */
   #app[data-read-mode="chat"] .message-avatar {
@@ -4028,6 +4430,8 @@ html[data-theme="light"] .composer-shell .composer {
 
   /* 设置页层级高于洞察页，且给底栏留出空间 */
   .mobile-settings { z-index: 450; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  /* 从设置页打开的回收站弹窗要盖过设置页(450)与底栏(500)，关闭后回到设置页 */
+  .modal { z-index: 700; }
   /* 添加/编辑模型弹层是设置页的子元素，450 的层叠上下文会把它压在底栏(500)下，
      保存/取消按钮被 Tab 挡住点不到；弹层打开时把整页抬到底栏和操作表之上。 */
   .mobile-settings.is-modal-open { z-index: 620; }
@@ -4108,27 +4512,27 @@ body { background: var(--bg) !important; }
 
 /* AI 回复：面板底 + 1px 边框，左下直角 */
 .message.is-assistant .message-content {
-  background: var(--bubble-ai) !important;
-  border: 1px solid var(--border) !important;
-  box-shadow: none !important;
-  padding: 12px 16px !important;
-  border-radius: 12px 12px 12px 0 !important;
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
+  background: var(--bubble-ai);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  padding: 12px 16px;
+  border-radius: 12px 12px 12px 0;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
 /* 用户提问：主色底 + 浅色字，右下直角 */
 .message.is-user .message-content {
-  background: var(--bubble-user) !important;
-  color: var(--bubble-user-text) !important;
-  border: 0 !important;
-  box-shadow: none !important;
-  padding: 10px 14px !important;
-  border-radius: 12px 12px 0 12px !important;
+  background: var(--bubble-user);
+  color: var(--bubble-user-text);
+  border: 0;
+  box-shadow: none;
+  padding: 10px 14px;
+  border-radius: 12px 12px 0 12px;
 }
 html[data-theme="light"] .message.is-user .message-content {
-  background: var(--bubble-user) !important;
-  color: var(--bubble-user-text) !important;
+  background: var(--bubble-user);
+  color: var(--bubble-user-text);
 }
 
 /* 消息列表：彻底剔除边框与阴影 */
@@ -4169,11 +4573,65 @@ html[data-theme="light"] .message.is-user .message-content {
   }
 }
 
-/*
- * 显隐兜底：组件自己的 `display` 值（如 .export-menu{display:flex}、.selection-bar{display:flex}）
- * 会盖掉浏览器默认样式表里的 `[hidden]{display:none}`，导致 `el.hidden = true` 或 `.hidden` 类
- * 完全不生效——表现就是「弹层一出现就关不上」。这条必须留在文件最后。
- */
+/* ================================================================== */
+/* 桌面阅读（D2）：三栏 · 去气泡 · 右侧常驻大纲                        */
+/* ================================================================== */
+@media (min-width: 769px) {
+  #app .conversation-panel .message-avatar { display: none; }
+  #app .conversation-panel .message { gap: 0; margin: 0; }
+  #app .conversation-panel .message-body {
+    width: 100%;
+    max-width: 100%;
+    align-items: flex-start;
+  }
+  #app .conversation-panel .message.is-user { justify-content: flex-start; }
+  #app .conversation-panel .message.is-user .message-body {
+    margin-left: 0;
+    align-items: flex-start;
+  }
+  #app .conversation-panel .message.is-user .message-meta { justify-content: flex-start; }
+  /* 用户提问：浅灰引言块 + 左侧主色线，与移动阅读模式同一语言 */
+  #app .conversation-panel .message.is-user .message-content,
+  html[data-theme="light"] #app .conversation-panel .message.is-user .message-content {
+    max-width: 100%;
+    background: rgba(0, 0, 0, 0.045);
+    border: 0;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 10px 10px 0;
+    padding: 10px 14px;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.7;
+    text-align: left;
+  }
+  html[data-theme="dark"] #app .conversation-panel .message.is-user .message-content {
+    background: rgba(255, 255, 255, 0.07);
+  }
+  /* AI 回答：卡片承载「模型 / token / 时间」页眉与正文，元信息不再悬在卡片外 */
+  #app .conversation-panel .message.is-assistant .message-body {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  #app .conversation-panel .message.is-assistant .message-content {
+    max-width: 100%;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+  }
+  #app .conversation-panel .message.is-assistant .message-meta {
+    width: 100%;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-soft);
+  }
+  #app .conversation-panel .message-meta { opacity: 1; }
+  #app .conversation-panel .messages { gap: 28px; }
+}
+
+
 .hidden,
 [hidden] {
   display: none !important;

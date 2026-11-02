@@ -151,9 +151,9 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       : isSystem
         ? "is-system-bubble"
         : "is-ai-bubble";
-    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""} w-full !flex !items-start !gap-3 ${isUser ? "!justify-end" : "!justify-start"}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
+    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
-    <div class="message-body !flex !flex-col !min-w-0 ${isUser ? "!items-end" : "!items-start !w-full"}">
+    <div class="message-body ${isUser ? "items-end" : "items-start"}">
       <header class="message-meta">
         <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
         ${metaInfo}

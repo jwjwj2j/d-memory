@@ -115,6 +115,19 @@
           </div>
         </div>
 
+        <!-- 移动端抽屉：列表已是主入口，抽屉只保留扫码同步与导入 -->
+        <div class="mobile-drawer-actions" id="mobile-drawer-actions">
+          <p class="mobile-drawer-title">同步与导入</p>
+          <button class="mobile-drawer-action" id="mobile-drawer-scan" type="button">
+            <span class="mobile-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg></span>
+            <span><strong>扫码同步电脑端</strong><em>导入记忆与本地授权</em></span>
+          </button>
+          <button class="mobile-drawer-action" id="mobile-drawer-import" type="button">
+            <span class="mobile-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>
+            <span><strong>导入历史</strong><em>支持 JSON / ZIP 归档</em></span>
+          </button>
+        </div>
+
         <footer class="sidebar-footer shrink-0 px-3 py-2">
           <div class="footer-row footer-tools">
             <button id="import-button" type="button" class="footer-button" title="导入历史 JSON / ZIP" aria-label="导入历史">
@@ -394,27 +407,61 @@
       </section>
     </div>
 
+    <!-- 移动端 M1 对话首页：列表优先 -->
+    <section id="mobile-home" class="mobile-home" hidden>
+      <header class="mobile-home-head">
+        <div>
+          <p class="mobile-home-eyebrow">LOCAL MEMORY</p>
+          <h1>对话</h1>
+        </div>
+        <button id="mobile-home-menu" class="mobile-header-btn" type="button" aria-label="打开菜单">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+        </button>
+      </header>
+      <div class="mobile-home-search">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <input id="mobile-home-search" type="search" autocomplete="off" placeholder="搜索标题与正文" aria-label="搜索标题与正文" />
+      </div>
+      <nav class="platform-pills mobile-home-pills" data-mhome-pills aria-label="按平台筛选"></nav>
+      <button id="mobile-home-new" class="mobile-home-new" type="button">＋ 开启新对话</button>
+      <div id="mobile-home-list" class="mobile-home-list"></div>
+      <p class="mobile-home-sync">已同步至本地最新快照</p>
+    </section>
+
     <!-- 移动端设置页（独立视图，非 modal） -->
     <div id="mobile-settings" class="mobile-settings" hidden>
       <div class="mobile-settings-header">
-        <button class="mobile-settings-back" id="mobile-settings-back" type="button">←</button>
-        <h2>设置</h2>
+        <button class="mobile-settings-back" id="mobile-settings-back" type="button" aria-label="返回">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        </button>
+        <div class="mobile-settings-title">
+          <h2>系统设置</h2>
+          <p class="mobile-settings-sub">本地记忆 · 模型接入 · 数据安全</p>
+        </div>
+        <span id="mobile-settings-badge" class="mobile-settings-badge">STARRY</span>
       </div>
       <div class="mobile-settings-body">
         <section class="mobile-settings-card">
-          <h3>主题模式</h3>
-          <p>界面与图表会随主题无缝切换</p>
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="19" cy="13" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="10" cy="19" r="2.5"/></svg></span>
+            <h3>界面主题</h3>
+            <span class="mobile-card-meta">THEME</span>
+          </header>
           <div class="mobile-theme-row">
-            <button class="mobile-theme-btn" data-theme-set="dark" type="button">暗色</button>
-            <button class="mobile-theme-btn" data-theme-set="light" type="button">亮色</button>
-            <button class="mobile-theme-btn" data-theme-set="system" type="button">跟随系统</button>
+            <button class="mobile-theme-btn" data-theme-set="dark" type="button"><span>星辰</span><em>STARRY</em></button>
+            <button class="mobile-theme-btn" data-theme-set="light" type="button"><span>冬季</span><em>WINTER</em></button>
+            <button class="mobile-theme-btn" data-theme-set="system" type="button"><span>跟随系统</span><em>AUTO</em></button>
           </div>
         </section>
         <section class="mobile-settings-card mobile-provider-card">
-          <h3>模型提供商</h3>
-          <p id="mobile-provider-hint">管理多个 API 端点，聊天时可切换。</p>
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2"/><path d="M15 2v2"/><path d="M9 20v2"/><path d="M15 20v2"/><path d="M2 9h2"/><path d="M2 15h2"/><path d="M20 9h2"/><path d="M20 15h2"/></svg></span>
+            <h3>模型提供商</h3>
+            <span class="mobile-card-meta" id="mobile-provider-count">0 已启用</span>
+          </header>
+          <p id="mobile-provider-hint">DeepSeek / Kimi / 任意 OpenAI 兼容端点，对话时可随时切换。</p>
           <div class="mobile-provider-list" id="mobile-provider-list"></div>
-          <button class="button secondary mobile-add-provider" id="mobile-add-provider" type="button">+ 添加模型提供商</button>
+          <button class="mobile-settings-add" id="mobile-add-provider" type="button">+ 添加提供商</button>
           <!-- 添加/编辑弹窗 -->
           <div class="mobile-provider-modal" id="mobile-provider-modal" hidden>
             <div class="mobile-provider-modal-card">
@@ -438,20 +485,110 @@
             </div>
           </div>
         </section>
-        <section class="mobile-settings-card mobile-sync-card">
-          <h3>设备同步与授权</h3>
-          <p>手机端数据与授权需通过电脑端同步。请在电脑端点击「手机同步」生成二维码，然后扫码。</p>
-          <div class="mobile-sync-status" id="mobile-sync-status">未同步</div>
-          <button class="button primary mobile-scan-btn" id="mobile-scan-btn" type="button">扫码同步电脑端数据与授权</button>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
+            <h3>本地数据存储</h3>
+            <span class="mobile-card-meta">LOCAL</span>
+          </header>
+          <div class="mobile-storage-path-row">
+            <code id="mobile-storage-path">IndexedDB · 本机</code>
+            <button class="mobile-icon-btn" id="mobile-copy-storage" type="button" aria-label="复制存储路径">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+            </button>
+          </div>
+          <div class="mobile-storage-status">
+            <span class="mobile-status-dot" aria-hidden="true"></span>
+            <strong>当前状态良好</strong>
+            <em id="mobile-index-count">已索引 0 条交互记忆节点</em>
+          </div>
+          <p class="mobile-last-backup">上次备份：<span id="mobile-last-backup-time">从未备份</span></p>
         </section>
         <section class="mobile-settings-card">
-          <h3>数据与安全</h3>
-          <p>本地备份与恢复（备份文件可发到微信 / QQ 或存到「下载」）</p>
-          <p class="mobile-last-backup">上次备份时间：<span id="mobile-last-backup-time">从未备份</span></p>
-          <button class="button secondary mobile-backup-btn" id="mobile-backup-btn" type="button">一键备份到手机</button>
-          <button class="button secondary mobile-backup-share-btn" id="mobile-backup-share-btn" type="button">导出备份文件（分享）</button>
-          <button class="button secondary mobile-restore-btn" id="mobile-restore-btn" type="button">从文件恢复</button>
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <h3>数据与安全</h3>
+            <span class="mobile-card-meta">SYNC</span>
+          </header>
+          <div class="mobile-settings-rows">
+            <button class="mobile-settings-row" id="mobile-scan-btn" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="3" height="3"/><rect x="14" y="7" width="3" height="3"/><rect x="7" y="14" width="3" height="3"/><path d="M14 14h3v3"/></svg></span>
+              <span class="mobile-row-copy"><strong>扫码同步</strong><em>连接电脑端，导入记忆与授权</em></span>
+              <span class="mobile-row-value" id="mobile-sync-status">未同步</span>
+            </button>
+            <button class="mobile-settings-row" id="mobile-backup-btn" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
+              <span class="mobile-row-copy"><strong>备份到本机</strong><em>完整快照归档到本地文档</em></span>
+              <span class="mobile-row-chevron" aria-hidden="true">›</span>
+            </button>
+            <button class="mobile-settings-row" id="mobile-backup-share-btn" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></svg></span>
+              <span class="mobile-row-copy"><strong>导出备份文件</strong><em>系统分享，可发微信 / QQ</em></span>
+              <span class="mobile-row-chevron" aria-hidden="true">›</span>
+            </button>
+            <button class="mobile-settings-row" id="mobile-restore-btn" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
+              <span class="mobile-row-copy"><strong>从文件恢复</strong><em>从备份文件覆盖当前记忆</em></span>
+              <span class="mobile-row-chevron" aria-hidden="true">›</span>
+            </button>
+          </div>
         </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></span>
+            <h3>数据与记忆导出</h3>
+            <span class="mobile-card-meta">EXPORT</span>
+          </header>
+          <div class="mobile-export-grid">
+            <button class="mobile-export-tile" id="mobile-export-json" type="button">
+              <span class="mobile-export-title">导出 JSON
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
+              </span>
+              <em>包含全部对话与元数据</em>
+            </button>
+            <button class="mobile-export-tile" id="mobile-export-markdown" type="button">
+              <span class="mobile-export-title">导出 Markdown
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>
+              </span>
+              <em>便于人类可读与归档</em>
+            </button>
+          </div>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
+            <h3>会话回收站</h3>
+            <span class="mobile-card-meta" id="mobile-trash-count">0 条待清理</span>
+          </header>
+          <p>删除的对话保留 3 天，之后自动永久清理。</p>
+          <button class="button secondary mobile-settings-wide" id="mobile-open-trash" type="button">打开回收站</button>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
+            <h3>记忆洞察与统计</h3>
+            <span class="mobile-card-meta">INSIGHT</span>
+          </header>
+          <p>查看 365 天对话热力图与词云。</p>
+          <button class="button secondary mobile-settings-wide" id="mobile-open-insights" type="button">打开洞察</button>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <h3>账户与本地授权</h3>
+            <span id="mobile-license-status" class="mobile-license-badge">浏览器预览 · 无需激活</span>
+          </header>
+          <div class="mobile-kv"><span>机器码</span><code id="mobile-machine-id">浏览器环境</code></div>
+          <div class="mobile-license-form">
+            <input id="mobile-license-input" type="text" placeholder="输入激活码" autocomplete="off" />
+            <button id="mobile-license-activate" class="button primary" type="button">激活</button>
+          </div>
+          <p id="mobile-license-error" class="settings-error"></p>
+        </section>
+        <footer class="mobile-settings-footer">
+          <span>AI 记忆中枢 · SYSTEM SPECIFICATION</span>
+          <p>Flat Minimalist Engine · Edge Storage Enabled · Zero Emoji</p>
+        </footer>
       </div>
     </div>
 

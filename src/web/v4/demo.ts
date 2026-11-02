@@ -88,7 +88,7 @@ function conversation(
 
 export function createDemoConversations(): UniversalConversation[] {
   counter = 0;
-  return [
+  const base: UniversalConversation[] = [
     conversation("demo-memory", "记忆中枢 V4 的方向", 1, "产品设计", [
       [
         "我想做一个只属于我的 AI 记忆中枢，不要让数据离开电脑。",
@@ -190,4 +190,40 @@ export function createDemoConversations(): UniversalConversation[] {
       ],
     ]),
   ];
+
+  // 扩充示例密度：让热力图出现多级色阶、最近记忆有 3 条。
+  const platforms: ChatPlatform[] = ["deepseek", "chatgpt", "claude", "gemini", "kimi", "doubao", "yuanbao", "qwen", "glm"];
+  const extraTitles = [
+    "团队周会纪要归档", "竞品分析草稿", "数据库迁移复盘", "前端设计系统梳理", "Rust 异步 IO 笔记",
+    "客户访谈逐字稿", "运营活动复盘", "接口契约评审", "数据看板需求", "移动端适配记录",
+    "提示词评测集", "授权与合规备忘", "发布流程清单", "故障演练记录",
+  ];
+  const extras = extraTitles.map((title, index) => {
+    const pairCount = 2 + (index % 4);
+    const daysAgo = 1 + (index % 12);
+    const conv = conversation(
+      `demo-extra-${index}`,
+      title,
+      daysAgo,
+      "归档",
+      Array.from({ length: pairCount }, (_, pairIndex) => [
+        `关于「${title}」的第 ${pairIndex + 1} 个问题是什么？`,
+        `这是「${title}」的第 ${pairIndex + 1} 条回答。要点：先明确边界，再给出可执行的下一步，并保留本地记录以便回看。`,
+      ] as [string, string]),
+    );
+    conv.platform = platforms[index % platforms.length];
+    const assistants = conv.messages.filter((item) => item.role === "assistant");
+    assistants.forEach((item) => {
+      item.usage = { promptTokens: 210, completionTokens: 120, totalTokens: 330 };
+    });
+    if (index < 3 && assistants[0]) {
+      assistants[0].memoryRefs = [
+        { conversationId: "demo-memory", title: "记忆中枢 V4 的方向", snippet: "本地优先、按需检索。", score: 0.7 },
+        { conversationId: "demo-guard", title: "商业级防呆清单", snippet: "错误态与撤销要明确。", score: 0.5 },
+      ];
+    }
+    return conv;
+  });
+
+  return [...base, ...extras];
 }
