@@ -143,90 +143,117 @@
     <input id="file-input" type="file" accept=".json,.zip,application/json,application/zip" hidden />
 
     <div class="modal hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <section class="modal-card">
+      <section class="modal-card settings-card">
         <header class="modal-head">
           <div>
             <p class="eyebrow">CONFIGURATION</p>
-            <h2 id="settings-title">终端设置</h2>
-            <p>模型连接、本地记忆库与数据边界。</p>
+            <h2 id="settings-title">设置</h2>
+            <p>账户、数据、模型接入与外观偏好。</p>
           </div>
           <button id="settings-close" class="icon-button" type="button" aria-label="关闭">×</button>
         </header>
 
-        <div class="settings-body">
-          <div class="settings-block">
-            <h3>主题模式</h3>
-            <p>界面与图表会随主题无缝切换，也可以在系统深浅色间自动跟随。</p>
-            <div class="theme-switch" role="radiogroup" aria-label="主题模式">
-              <button type="button" data-theme-mode="dark">暗色</button>
-              <button type="button" data-theme-mode="light">亮色</button>
-              <button type="button" data-theme-mode="system">跟随系统</button>
-            </div>
-          </div>
+        <div class="settings-layout">
+          <nav class="settings-menu" aria-label="设置分组">
+            <button class="settings-menu-item is-active" type="button" data-settings-group="account">账户与授权</button>
+            <button class="settings-menu-item" type="button" data-settings-group="data">数据与安全</button>
+            <button class="settings-menu-item" type="button" data-settings-group="access">数据接入</button>
+            <button class="settings-menu-item" type="button" data-settings-group="appearance">外观与偏好</button>
+          </nav>
 
-          <div class="settings-divider"></div>
+          <div class="settings-content">
+            <section class="settings-section" data-settings-section="account">
+              <article class="settings-card-block">
+                <h3>授权状态</h3>
+                <p class="settings-card-desc">一机一码，激活后解锁本机全部功能。</p>
+                <div class="settings-kv"><span>当前状态</span><strong id="settings-license-status">校验中…</strong></div>
+                <div class="settings-kv"><span>机器码</span><code id="settings-machine-id">读取中…</code><button id="settings-copy-machine" class="button ghost" type="button">复制</button></div>
+                <div class="settings-inline-form">
+                  <input id="settings-license-input" class="field-input" type="text" placeholder="输入激活码" autocomplete="off" />
+                  <button id="settings-activate" class="button primary" type="button">激活</button>
+                </div>
+                <p id="settings-license-error" class="settings-error" role="alert"></p>
+              </article>
+            </section>
 
-          <div class="settings-block">
-            <h3>模型提供商</h3>
-            <p>多套 API 配置保存在本机；聊天顶部可随时切换，后续请求立即使用新模型。</p>
-            <div id="provider-list" class="provider-list"></div>
-            <button id="provider-add" class="provider-add" type="button">＋ 添加模型提供商</button>
-          </div>
+            <section class="settings-section" data-settings-section="data" hidden>
+              <article class="settings-card-block">
+                <h3>存储目录</h3>
+                <p class="settings-card-desc">所有对话与备份都保存在本机，不上传云端。</p>
+                <div class="storage-path-row">
+                  <code id="storage-path" class="storage-path">读取中…</code>
+                  <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
+                </div>
+                <div class="settings-row">
+                  <button id="open-output-dir" class="button secondary" type="button">打开目录</button>
+                </div>
+                <span id="storage-path-hint" class="field-hint"></span>
+              </article>
+              <article class="settings-card-block">
+                <h3>备份与恢复</h3>
+                <p class="settings-card-desc">备份当前数据到本地，或从备份文件恢复。</p>
+                <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
+                <div class="settings-row">
+                  <button id="btn-backup-now" class="button primary" type="button">一键备份</button>
+                  <button id="btn-backup-export" class="button secondary" type="button">导出备份</button>
+                  <button id="btn-backup-restore" class="button secondary" type="button">从文件恢复</button>
+                </div>
+              </article>
+              <article class="settings-card-block">
+                <h3>回收站</h3>
+                <p class="settings-card-desc">已删除对话保留 3 天，到期自动永久清理。</p>
+                <div class="settings-row">
+                  <button id="open-trash" class="button secondary" type="button">打开回收站</button>
+                  <span id="trash-count" class="field-hint"></span>
+                </div>
+              </article>
+            </section>
 
-          <div class="settings-divider"></div>
+            <section class="settings-section" data-settings-section="access" hidden>
+              <article class="settings-card-block">
+                <h3>模型提供商</h3>
+                <p class="settings-card-desc">只支持 DeepSeek、Kimi 与任意 OpenAI 兼容服务。</p>
+                <div id="provider-list" class="provider-list"></div>
+                <button id="provider-add" class="provider-add" type="button">＋ 添加模型提供商</button>
+              </article>
+              <article class="settings-card-block">
+                <h3>手机同步</h3>
+                <p class="settings-card-desc">在电脑端生成二维码，手机扫码后临时传输本地数据；传输结束服务立即关闭。</p>
+                <div class="settings-row">
+                  <button id="settings-lan-sync" class="button secondary" type="button">生成同步二维码</button>
+                </div>
+              </article>
+              <article class="settings-card-block">
+                <h3>导入历史</h3>
+                <p class="settings-card-desc">支持 9 个平台的 JSON / ZIP 导出文件，重复导入自动去重。</p>
+                <div class="settings-row">
+                  <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
+                  <button id="settings-info" class="button ghost" type="button">数据说明</button>
+                </div>
+                <p id="settings-storage" class="field-hint"></p>
+              </article>
+            </section>
 
-          <div class="settings-block">
-            <h3>数据安全</h3>
-            <p>桌面端数据快照与备份文件保存在本机目录，不上传云端。更换目录后可选择迁移旧数据。</p>
-            <div class="storage-path-row">
-              <code id="storage-path" class="storage-path">读取中…</code>
-              <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
-            </div>
-            <div class="settings-row">
-              <button id="open-output-dir" class="button secondary" type="button">打开输出文件夹</button>
-            </div>
-            <span id="storage-path-hint" class="field-hint"></span>
-          </div>
-
-          <div class="settings-divider"></div>
-
-          <div class="settings-block">
-            <h3>备份与恢复</h3>
-            <p>一键备份当前数据到本地沙盒，也可导出到手机公共目录，或从备份文件恢复。</p>
-            <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
-            <div class="settings-row">
-              <button id="btn-backup-now" class="button primary" type="button">💾 一键备份</button>
-              <button id="btn-backup-export" class="button secondary" type="button">📤 导出备份文件</button>
-              <button id="btn-backup-restore" class="button secondary" type="button">📥 从文件恢复</button>
-            </div>
-          </div>
-
-          <div class="settings-divider"></div>
-
-          <div class="settings-block">
-            <h3>回收站</h3>
-            <p>已删除的对话会先进入回收站，3 天后自动永久清理。可随时恢复或彻底删除。</p>
-            <div class="settings-row">
-              <button id="open-trash" class="button secondary" type="button">打开回收站</button>
-              <span id="trash-count" class="field-hint"></span>
-            </div>
-          </div>
-
-          <div class="settings-divider"></div>
-
-          <div class="settings-block">
-            <h3>本地记忆库</h3>
-            <p>API 对话与导入历史统一存入本机 IndexedDB。手机同步只在会话期间临时开启局域网 HTTP，结束后立即关闭。</p>
-            <div class="settings-row">
-              <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
-              <button id="settings-info" class="button ghost" type="button">数据说明</button>
-            </div>
-            <p id="settings-storage" class="field-hint"></p>
+            <section class="settings-section" data-settings-section="appearance" hidden>
+              <article class="settings-card-block">
+                <h3>主题模式</h3>
+                <p class="settings-card-desc">界面与图表随主题切换，也可以跟随系统。</p>
+                <div class="theme-switch" role="radiogroup" aria-label="主题模式">
+                  <button type="button" data-theme-mode="dark">暗色</button>
+                  <button type="button" data-theme-mode="light">亮色</button>
+                  <button type="button" data-theme-mode="system">跟随系统</button>
+                </div>
+              </article>
+              <article class="settings-card-block">
+                <h3>Token 用量</h3>
+                <p class="settings-card-desc">仅在本机展示，不上报。</p>
+                <div id="settings-usage" class="settings-usage"></div>
+              </article>
+            </section>
           </div>
         </div>
 
         <footer class="settings-actions">
-          <span class="build-stamp">构建标记 BUILD-20261029-2110</span>
           <button id="settings-save" class="button primary" type="button">完成</button>
         </footer>
       </section>

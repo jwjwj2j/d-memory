@@ -36,7 +36,7 @@ import {
   SaveFailedError,
 } from "./data";
 import { importHistoryFile } from "./import";
-import { ensureLicenseGate } from "./license";
+import { ensureLicenseGate, verifyLicense, activateLicense, getMachineId } from "./license";
 import { runScanSync } from "./sync-import";
 import {
   hasAndroidBackupBridge,
@@ -803,14 +803,31 @@ function refreshSearchPanel(tab: TabState): void {
   countEl.textContent = `${refs.length} 个片段`;
   localEl.innerHTML = refs.length
     ? refs
-        .map(
-          (ref) => `<button class="search-local-item" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}">
-            <strong>${escapeHtml(ref.title)}</strong>
-            <span>${escapeHtml(ref.snippet)}</span>
-          </button>`,
-        )
+        .map((ref) => {
+          const conversation = conversations.find((item) => item.id === ref.conversationId);
+          const hitIndex = conversation?.messages.findIndex((message) =>
+            message.content.includes(ref.snippet.slice(0, 24)),
+          ) ?? -1;
+          const platform = conversation ? platformLabel(conversation.platform) : "本地";
+          const date = conversation ? formatDate(conversation.updatedAt) : "";
+          return `<button class="search-hit" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
+            <div class="search-hit-head">
+              <strong>${escapeHtml(ref.title)}</strong>
+              <span class="search-hit-score">${ref.score.toFixed(2)}</span>
+            </div>
+            <span class="search-hit-snippet">${escapeHtml(ref.snippet)}</span>
+            <div class="search-hit-meta">
+              <span>${escapeHtml(platform)}</span>
+              <span>${escapeHtml(date)}</span>
+              <svg class="search-hit-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+            </div>
+          </button>`;
+        })
         .join("")
-    : `<div class="search-empty">本地记忆里没有匹配片段；仍然可以向模型提问。</div>`;
+    : `<div class="search-empty-block">
+        <p>本地记忆里没有匹配片段。</p>
+        <button class="button primary" type="button" data-action="ask-model">直接问模型</button>
+      </div>`;
   if (!query) {
     summaryEl.innerHTML = `<p class="search-empty">输入一个较长的问题，自动触发本地检索与 AI 总结。</p>`;
     return;
@@ -1676,11 +1693,10 @@ function providerStatusText(status: ProviderStatus): string {
 }
 
 function renderProviderList(): void {
+  const addButton = document.getElementById("provider-add") as HTMLButtonElement | null;
+  if (addButton) addButton.hidden = settings.providers.length === 0;
   if (settings.providers.length === 0) {
-    providerList.innerHTML = `<div class="provider-empty">
-      <strong>还没有模型提供商</strong>
-      <span>添加 DeepSeek、Kimi 或任意 OpenAI 兼容服务，之后可在对话顶部随时切换。</span>
-    </div>`;
+    providerList.innerHTML = `<button class="provider-empty-add" type="button" data-provider-add="1">＋ 添加模型提供商</button>`;
     return;
   }
   const activeId = activeProvider()?.id;
@@ -2115,6 +2131,71 @@ async function closeLanSync(): Promise<void> {
   document.getElementById("lan-sync-modal")?.classList.add("hidden");
 }
 
+let settingsGroup: "account" | "data" | "access" | "appearance" = "account";
+
+function setSettingsGroup(group: string): void {
+  settingsGroup = (["account", "data", "access", "appearance"].includes(group) ? group : "account") as typeof settingsGroup;
+  document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
+    button.classList.toggle("is-active", button.dataset.settingsGroup === settingsGroup);
+  });
+  document.querySelectorAll<HTMLElement>("[data-settings-section]").forEach((section) => {
+    section.hidden = section.dataset.settingsSection !== settingsGroup;
+  });
+}
+
+function renderSettingsUsage(): void {
+  const el = document.getElementById("settings-usage");
+  if (!el) return;
+  if (usageStats.requests === 0) {
+    el.innerHTML = `<p class="settings-empty">暂无用量记录。发起一次对话后这里会出现统计。</p>`;
+    return;
+  }
+  const models = Object.entries(usageStats.models).slice(0, 5);
+  const max = Math.max(1, ...models.map(([, count]) => count));
+  el.innerHTML = `
+    <div class="settings-kv"><span>累计请求</span><strong>${usageStats.requests}</strong></div>
+    <div class="settings-kv"><span>Prompt tokens</span><strong>${formatNumber(usageStats.promptTokens)}</strong></div>
+    <div class="settings-kv"><span>Completion tokens</span><strong>${formatNumber(usageStats.completionTokens)}</strong></div>
+    <div class="settings-usage-models">
+      ${models
+        .map(
+          ([model, count]) => `<div class="settings-usage-row">
+            <span>${escapeHtml(model)}</span>
+            <i><b style="width:${Math.round((count / max) * 100)}%"></b></i>
+            <em>${count}</em>
+          </div>`,
+        )
+        .join("")}
+    </div>`;
+}
+
+async function refreshSettingsLicense(): Promise<void> {
+  const statusEl = document.getElementById("settings-license-status");
+  const machineEl = document.getElementById("settings-machine-id");
+  const errorEl = document.getElementById("settings-license-error");
+  if (!statusEl || !machineEl || !errorEl) return;
+  if (!isTauriRuntime()) {
+    statusEl.textContent = "浏览器预览 · 无需激活";
+    statusEl.className = "settings-ok";
+    machineEl.textContent = "浏览器环境";
+    errorEl.textContent = "";
+    return;
+  }
+  statusEl.textContent = "校验中…";
+  statusEl.className = "";
+  try {
+    const [verified, machineId] = await Promise.all([verifyLicense(), getMachineId()]);
+    machineEl.textContent = machineId;
+    statusEl.textContent = verified.ok ? (verified.offline ? "已激活 · 离线" : "已激活") : "未激活";
+    statusEl.className = verified.ok ? "settings-ok" : "settings-warn";
+    errorEl.textContent = verified.ok ? "" : verified.reason ?? "";
+  } catch (error) {
+    statusEl.textContent = "无法校验";
+    statusEl.className = "settings-warn";
+    errorEl.textContent = error instanceof Error ? error.message : String(error);
+  }
+}
+
 function ensureSettingsPanel(tab: TabState): HTMLElement {
   const existing = panelState.get(tab.id);
   if (existing) return existing.element;
@@ -2140,6 +2221,9 @@ function openSettingsTab(): void {
 function openSettings(): void {
   renderProviderList();
   applyTheme();
+  setSettingsGroup(settingsGroup);
+  renderSettingsUsage();
+  void refreshSettingsLicense();
   settingsStorage.textContent = isTauriRuntime()
     ? `${conversations.length} 条对话 · database.json · 本机`
     : `${conversations.length} 条对话 · IndexedDB · 本机`;
@@ -2300,6 +2384,45 @@ function bindEvents(): void {
   // 移动端底部导航栏：视图切换统一在 initMobileShell() 里绑定（见文件末尾）
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
+  document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
+    button.addEventListener("click", () => setSettingsGroup(button.dataset.settingsGroup ?? "account"));
+  });
+  providerList.addEventListener("click", (event) => {
+    if ((event.target as HTMLElement).closest("[data-provider-add]")) openProviderEditor();
+  });
+  document.getElementById("settings-copy-machine")?.addEventListener("click", () => {
+    const machineId = document.getElementById("settings-machine-id")?.textContent?.trim() ?? "";
+    if (!machineId) return;
+    void navigator.clipboard.writeText(machineId).then(
+      () => showToast("机器码已复制"),
+      () => showToast("复制失败", "error"),
+    );
+  });
+  document.getElementById("settings-activate")?.addEventListener("click", () => {
+    void (async () => {
+      const input = document.getElementById("settings-license-input") as HTMLInputElement | null;
+      const errorEl = document.getElementById("settings-license-error");
+      const code = input?.value.trim() ?? "";
+      if (!code) {
+        if (errorEl) errorEl.textContent = "请先输入激活码";
+        return;
+      }
+      if (errorEl) errorEl.textContent = "正在激活…";
+      try {
+        const result = await activateLicense(code);
+        if (!result.ok) {
+          if (errorEl) errorEl.textContent = result.error ?? "激活失败，请检查激活码";
+          return;
+        }
+        if (input) input.value = "";
+        await refreshSettingsLicense();
+        showToast("激活成功");
+      } catch (error) {
+        if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+      }
+    })();
+  });
+  document.getElementById("settings-lan-sync")?.addEventListener("click", () => void openLanSync());
 
   // 备份与恢复
   void refreshLastBackupTime();
@@ -2542,6 +2665,18 @@ function bindEvents(): void {
       const conversationId = target.closest<HTMLElement>("[data-conversation-id]")?.dataset.conversationId;
       if (conversationId) openConversation(conversationId);
     }
+    if (action === "ask-model") {
+      const query = active.searchQuery?.trim() ?? "";
+      createDraftTab();
+      const draft = getActiveTab();
+      draft.inputDraft = query;
+      const input = panelState.get(draft.id)?.element.querySelector<HTMLTextAreaElement>("[data-composer]");
+      if (input) {
+        input.value = query;
+        composer.autoGrow(input);
+        input.focus();
+      }
+    }
     if (action === "mobile-new-chat") {
       sidebar.closeDrawer();
       createDraftTab();
@@ -2665,6 +2800,17 @@ function bindEvents(): void {
     if (searchRef?.dataset.searchConversation) {
       pushJumpPoint(active.conversationId);
       openConversation(searchRef.dataset.searchConversation);
+      const hitIndex = Number(searchRef.dataset.searchMessage);
+      if (Number.isInteger(hitIndex) && hitIndex >= 0) {
+        window.requestAnimationFrame(() => {
+          const tab = getActiveTab();
+          const scroller = panelState.get(tab.id)?.element.querySelector<HTMLElement>(".conv-scroll");
+          const messageEl = panelState.get(tab.id)?.element.querySelector<HTMLElement>(
+            `.message[data-message-index="${hitIndex}"]`,
+          );
+          if (scroller && messageEl) scroller.scrollTo({ top: messageEl.offsetTop - 18, behavior: "smooth" });
+        });
+      }
       return;
     }
     const parentRef = target.closest<HTMLElement>("[data-open-parent]");
