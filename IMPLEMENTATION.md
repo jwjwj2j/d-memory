@@ -2,7 +2,7 @@
 
 > 目标：把 `stitch/` 的「星辰 / 冬季」双主题落到现有 v4 前端。
 > 原则：只改 DOM 结构、CSS、图标与文案；不改数据、API、存储、导入导出等 TS 业务逻辑；不引入 React。
-> 本文是唯一事实源。`DESIGN.md` 为空，视觉口径以 `stitch/design-systems/*` 与 `stitch/screens/` 基准图为准；冲突时以本文与 `REQUIREMENTS.md` 为准。
+> 本文是唯一事实源。`DESIGN.md` 仅有占位内容，视觉口径以 `stitch/design-systems/*` 与 `stitch/screens/` 基准图为准；冲突时以本文与 `REQUIREMENTS.md` 为准。
 
 基线：分支 `feat/ui-v5`，起点提交 `chore: baseline before ui v5`。
 当前规模：`main.ts` 3368 行、`styles.css` 3689 行、`index.html` 485 行、`components/` 三件共 1416 行。
@@ -49,6 +49,20 @@
 19. 最近记忆纳入洞察页：`memoryRefs` 最多的 3 条，点击跳阅读 Tab；无数据隐藏整卡；删除「查看全部归档」假链接。
 20. 移动端 M1–M6 全做，一级 Tab 改「对话 / 洞察 / 设置」；M2 只作对话内直连态；扫码沿用 `lan-sync`。
 21. stitch 未覆盖页（回收站、提供商编辑、分支/模板、激活、Token 明细）只套 token 与组件语言，保留业务结构。
+
+**规范优先级与冲突裁决（2026-11-02 文档对照结论）**
+
+- 业务规则：`REQUIREMENTS.md` > 本文件 > `README.md` / `docs/HANDOFF.md` / `docs/ANDROID.md`（后三者是历史记录）。
+- 视觉口径：`stitch/design-systems/*` + `stitch/screens/` > README 里的 v4.0 Tailwind 写法。
+- 已被本轮作废的历史约束（已在源文档就地标注）：
+  - `docs/HANDOFF.md` §5 第 5 条：侧栏不得显示消息数/分支数 → **作废**（WP1 两行列表需要）。
+  - `docs/ANDROID.md` §5：移动端「书架」Tab、阅读→书架返回链 → **作废**（Q9 统一为对话 / 洞察 / 设置）。
+  - `README.md` §Tailwind：`rounded-2xl`、`bg-blue-600`、Emoji 标签与 `🍴` → **作废**（改用 12px 圆角、`#4D6BFE`、SVG）。
+- `AGENTS.md` 的 `.scratch` issue 约定只约束新建 issue / ticket；本特性沿用根目录产品文档，不新建 `.scratch/*/spec.md`。
+- `GLOSSARY.md` / `docs/adr/` 当前不存在（`docs/agents/domain.md` 允许缺失时静默）；术语以 `REQUIREMENTS.md` 第 2 节为准，不阻塞执行。
+- CI 口径（`.github/workflows/ci.yml`）：`typecheck` + `test` + `build:web` + `build:chrome` + `build:firefox`；每 WP 至少三绿（typecheck / test / build:web），WP10 跑齐 CI 五项。
+- `docs/HANDOFF.md` 历史修补记录中的移动端发送键 56×56 / 圆角 18px 是旧视觉，按 stitch「发送键 32×32 / 圆角 8」执行。
+- `docs/HANDOFF.md` 的「全局兜底 CSS 必须留在 `styles.css` 末尾」仍是有效实现约束，WP 改动不得移动或删除该段。
 
 ---
 
@@ -345,7 +359,10 @@
 #### WP10 验收
 
 - [ ] `npm run typecheck`
+- [ ] `npm test`
 - [ ] `npm run build:web`
+- [ ] `npm run build:chrome`
+- [ ] `npm run build:firefox`
 - [ ] `npm run preview:web` 后实测 1440×900、1000×900、390×844 三档。
 - [ ] 每 WP 交付暗色 / 亮色双截图，覆盖 1440 / 1000 / 390；截图放在 `visual-audit/`（已 gitignore）。
 - [ ] 暗色 / 亮色 / 跟随系统 三态切换无残留旧色。
@@ -400,4 +417,4 @@
 6. WP8 移动端 M1–M6（3 个一级 Tab）。
 7. WP9 图标清理 → WP10 全量验收 → 合 `master` + tag `v4.1.0-ui`。
 
-每完成一个 WP 打一次勾，交暗色 / 亮色双截图（1440 / 1000 / 390）并保持 typecheck + build:web 双绿；未通过验收不进入下一个 WP。
+每完成一个 WP 打一次勾，交暗色 / 亮色双截图（1440 / 1000 / 390）并保持 typecheck + test + build:web 三绿；未通过验收不进入下一个 WP。

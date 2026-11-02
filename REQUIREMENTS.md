@@ -130,6 +130,8 @@
 | C5 | 产品名"记忆中枢" vs 删除"记忆"功能词 | 品牌名保留；功能层统一"对话 / 检索 / 洞察 / 统计" |
 | C6 | 设计稿移动画布 395 / 断点 640 vs 现有 768 档位 | 画布统一 **390×844**，断点统一 **768**；640 与 395 不采用 |
 | C7 | 热力图现用 GitHub 蓝、词云含紫色 | 本轮一并改为 `#4D6BFE` 五级透明度；词云改单色阶 |
+| C8 | 历史文档与新一轮裁决冲突（README 的 `rounded-2xl`/`bg-blue-600`/Emoji、HANDOFF §5 禁消息数、ANDROID §5 书架 Tab） | 一律以本轮裁决为准；三个历史文档已就地标注"作废/覆盖"，仅作记录 |
+| C9 | CI 跑 `typecheck / test / build:web / build:chrome / build:firefox`，原验收只列两项 | 每 WP 至少 typecheck + test + build:web 三绿；WP10 跑齐 CI 五项 |
 
 ---
 
@@ -142,7 +144,7 @@
 5. 设置：切换主题（三态）后两侧同步；回收站恢复/清空生效。
 6. 移动：扫码同步成功；390×844 下无横向溢出、无遮挡。
 7. 两套主题下无紫色、无 Emoji、无 Material Symbols、无重阴影。
-8. `npm run typecheck` 与 `npm run build:web` 双绿。
+8. `npm run typecheck`、`npm test`、`npm run build:web` 三绿；WP10 另跑 `build:chrome` 与 `build:firefox`（对齐 CI）。
 
 ---
 
