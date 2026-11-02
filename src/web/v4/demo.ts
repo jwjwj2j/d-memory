@@ -64,10 +64,18 @@ function conversation(
       assistants[3].activeVariant = 0;
     }
   }
+  const platformById: Record<string, ChatPlatform> = {
+    "demo-memory": "deepseek",
+    "demo-prompt": "claude",
+    "demo-guard": "chatgpt",
+    "demo-import": "kimi",
+    "demo-prompt-eng": "gemini",
+    "demo-reading": "doubao",
+  };
   return {
     id,
     title,
-    platform: "deepseek" as ChatPlatform,
+    platform: platformById[id] ?? ("deepseek" as ChatPlatform),
     source: "import",
     model: "deepseek-chat",
     messages,

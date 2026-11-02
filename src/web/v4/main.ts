@@ -6,7 +6,9 @@ import { icon, type IconName } from "../icons";
 import { setupWindowChrome, listenTauriEvent, tauriInvoke } from "../tauri";
 import { extractKeywords } from "../keywords";
 import { hardenCodeBlocks, renderMarkdown } from "../markdown";
+import { PLATFORM_ICONS } from "../platform-icons";
 import { buildHeatmap } from "../stats";
+import { PLATFORM_META, type ChatPlatform } from "../../types";
 import { ApiError, apiErrorText, testConnection, completeOnce } from "./api";
 import { createChatArea } from "./components/chat-area";
 import { createComposer } from "./components/composer";
@@ -927,11 +929,19 @@ interface DashboardStats {
   activeDays: number;
 }
 
+/** 洞察页平台筛选；R16：仅前端状态，不持久化。 */
+let dashboardPlatform: ChatPlatform | "all" = "all";
+
+function dashboardConversations(): UniversalConversation[] {
+  if (dashboardPlatform === "all") return conversations;
+  return conversations.filter((conversation) => conversation.platform === dashboardPlatform);
+}
+
 function buildDashboardStats(): DashboardStats {
   const days = new Set<string>();
   let messages = 0;
   let characters = 0;
-  for (const conversation of conversations) {
+  for (const conversation of dashboardConversations()) {
     for (const message of conversation.messages) {
       messages += 1;
       characters += message.content.length;
@@ -939,7 +949,7 @@ function buildDashboardStats(): DashboardStats {
     }
   }
   return {
-    conversations: conversations.length,
+    conversations: dashboardConversations().length,
     messages,
     characters,
     activeDays: days.size,
@@ -954,20 +964,21 @@ function formatNumber(value: number): string {
 
 function buildHeatmapOption(): echarts.EChartsOption {
   const light = resolvedTheme() === "light";
-  const chartText = light ? "#57606a" : "#6e7681";
-  const tooltipBg = light ? "#ffffff" : "#161b22";
-  const tooltipBorder = light ? "#d8dee4" : "#30363d";
-  const tooltipText = light ? "#24292f" : "#c9d1d9";
-  const emptyCell = light ? "#f0f2f5" : "#0d1117";
-  const cellBorder = light ? "#e1e6ed" : "#21262d";
-  const heatInRange = light ? ["#eef2f7", "#79b8ff", "#0969da"] : ["#161b22", "#1f3a5f", "#2f81f7"];
+  const chartText = light ? "#6B7280" : "#8B949E";
+  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
+  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
+  const tooltipText = light ? "#111827" : "#E6EDF3";
+  const emptyCell = light ? "#F3F4F6" : "rgba(139,148,158,.10)";
+  const cellBorder = light ? "#E5E7EB" : "rgba(48,54,61,.6)";
   const dayCounts = new Map<string, number>();
-  for (const conversation of conversations) {
+  for (const conversation of dashboardConversations()) {
     for (const message of conversation.messages) {
       const key = dateKey(message.createdAt || conversation.updatedAt);
       dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
     }
   }
+  const maxCount = Math.max(1, ...dayCounts.values());
+  const at = (ratio: number) => Math.max(1, Math.round(maxCount * ratio));
   const days = buildHeatmap(dayCounts, new Date(), 365);
   const data = days.map((day) => [day.key, day.count]);
   const start = days[0]?.key ?? dateKey(Date.now());
@@ -985,9 +996,15 @@ function buildHeatmapOption(): echarts.EChartsOption {
     },
     visualMap: {
       show: false,
+      type: "piecewise",
       min: 0,
-      max: Math.max(4, ...dayCounts.values()),
-      inRange: { color: heatInRange },
+      max: maxCount,
+      pieces: [
+        { min: 1, max: at(0.2), color: "rgba(77,107,254,.15)" },
+        { min: at(0.2) + 1, max: at(0.4), color: "rgba(77,107,254,.30)" },
+        { min: at(0.4) + 1, max: at(0.6), color: "rgba(77,107,254,.50)" },
+        { min: at(0.6) + 1, color: "rgba(77,107,254,.80)" },
+      ],
     },
     calendar: {
       range: [start, end],
@@ -995,7 +1012,7 @@ function buildHeatmapOption(): echarts.EChartsOption {
       right: 14,
       top: 28,
       bottom: 8,
-      cellSize: ["auto", 12],
+      cellSize: ["auto", 11],
       splitLine: { show: false },
       itemStyle: { color: emptyCell, borderColor: cellBorder, borderWidth: 1 },
       dayLabel: { color: chartText, fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
@@ -1016,20 +1033,22 @@ function buildHeatmapOption(): echarts.EChartsOption {
 
 function buildWordCloudOption(): echarts.EChartsOption {
   const light = resolvedTheme() === "light";
-  const emptyText = light ? "#8c959f" : "#57606a";
-  const tooltipBg = light ? "#ffffff" : "#161b22";
-  const tooltipBorder = light ? "#d8dee4" : "#30363d";
-  const tooltipText = light ? "#24292f" : "#c9d1d9";
-  const palette = light
-    ? ["#0969da", "#1a7f37", "#8250df", "#bf3989", "#bc4c00", "#cf222e", "#57606a"]
-    : ["#58a6ff", "#79c0ff", "#a5d6ff", "#3fb950", "#d2a8ff", "#ffa657", "#f0883e"];
-  const cacheKey = conversations
+  const emptyText = light ? "#9CA3AF" : "#6E7681";
+  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
+  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
+  const tooltipText = light ? "#111827" : "#E6EDF3";
+  // 单色阶：次文字 → 主色，禁止彩虹。
+  const scaleColors = light
+    ? ["#9CA3AF", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"]
+    : ["#6E7681", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"];
+  const source = dashboardConversations();
+  const cacheKey = `${dashboardPlatform}|${source
     .map((conversation) => `${conversation.id}:${conversation.updatedAt}`)
-    .join("|");
+    .join("|")}`;
   let words = keywordCache.get(cacheKey);
   if (!words) {
     words = extractKeywords(
-      conversations.map((conversation) => ({
+      source.map((conversation) => ({
         title: conversation.title,
         platform: conversation.platform,
         messages: conversation.messages.map((message) => ({
@@ -1055,6 +1074,7 @@ function buildWordCloudOption(): echarts.EChartsOption {
       series: [],
     };
   }
+  const maxScore = Math.max(1, ...words.map((word) => word.score));
   return {
     backgroundColor: "transparent",
     tooltip: {
@@ -1074,18 +1094,53 @@ function buildWordCloudOption(): echarts.EChartsOption {
         top: "center",
         width: "94%",
         height: "94%",
-        sizeRange: [12, 46],
+        sizeRange: [12, 32],
         rotationRange: [0, 0],
         gridSize: 8,
         drawOutOfBound: false,
         textStyle: {
-          fontFamily: "ui-monospace, SFMono-Regular, Consolas, monospace",
-          color: () => palette[Math.floor(Math.random() * palette.length)],
+          fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
+          color: (params: { value?: number }) => {
+            const ratio = Math.max(0, Math.min(1, (params?.value ?? 0) / maxScore));
+            return scaleColors[Math.min(scaleColors.length - 1, Math.floor(ratio * scaleColors.length))];
+          },
         },
         data: words.map((word) => ({ name: word.word, value: word.score })),
       },
     ],
   };
+}
+
+interface RecentMemoryItem {
+  conversation: UniversalConversation;
+  refs: number;
+}
+
+function buildRecentMemories(): RecentMemoryItem[] {
+  return dashboardConversations()
+    .map((conversation) => ({
+      conversation,
+      refs: conversation.messages.reduce((total, message) => total + (message.memoryRefs?.length ?? 0), 0),
+    }))
+    .filter((item) => item.refs > 0)
+    .sort((a, b) => b.refs - a.refs || b.conversation.updatedAt - a.conversation.updatedAt)
+    .slice(0, 3);
+}
+
+function platformLabel(platform: ChatPlatform): string {
+  return PLATFORM_META.find((item) => item.id === platform)?.label ?? platform;
+}
+
+function platformPillsHtml(): string {
+  return PLATFORM_META.map((meta) => {
+    const active = meta.id === dashboardPlatform ? "is-active" : "";
+    const iconMarkup =
+      meta.id === "all"
+        ? ""
+        : `<img src="${PLATFORM_ICONS[meta.id as ChatPlatform]}" alt="" width="14" height="14" />`;
+    const label = meta.id === "all" ? "全部平台" : meta.label;
+    return `<button class="platform-pill ${active}" type="button" data-action="filter-platform" data-platform="${meta.id}" aria-pressed="${meta.id === dashboardPlatform}">${iconMarkup}<span>${escapeHtml(label)}</span></button>`;
+  }).join("");
 }
 
 function ensureDashboardPanel(): HTMLElement {
@@ -1096,38 +1151,45 @@ function ensureDashboardPanel(): HTMLElement {
   section.dataset.tabId = DASHBOARD_TAB;
   section.innerHTML = `
     <div class="dashboard-scroll">
-      <header class="dashboard-head">
-        <div>
-          <p class="eyebrow">INSIGHT / LOCAL MEMORY</p>
-          <h1>你的记忆地图</h1>
-          <p class="dashboard-subtitle">API 对话与导入历史在同一张本地地图上持续生长。</p>
+      <div class="dashboard-grid">
+        <header class="dashboard-head">
+          <div>
+            <p class="eyebrow">INSIGHT / LOCAL MEMORY</p>
+            <h1>统计</h1>
+            <p class="dashboard-subtitle">只统计本机 IndexedDB 中的对话，不上传、不估算。</p>
+          </div>
+          <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
+        </header>
+        <nav class="platform-pills" data-platform-pills aria-label="按平台筛选">${platformPillsHtml()}</nav>
+        <div class="stats-grid">
+          <article class="stat-card"><span class="stat-label">对话数</span><strong data-stat="conversations">0</strong><span class="stat-foot">本地对话</span></article>
+          <article class="stat-card"><span class="stat-label">消息数</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
+          <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">不含思考内容</span></article>
+          <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有记录日期</span></article>
         </div>
-        <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
-      </header>
-      <section class="onboarding-card" data-onboarding hidden>
-        <p class="eyebrow">FIRST RUN / 三十秒开始</p>
-        <h2>让本地记忆开始生长</h2>
-        <p>你的对话只保存在本机 IndexedDB。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
-        <div class="onboarding-actions">
-          <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
-          <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
-        </div>
-        <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
-      </section>
-      <div class="stats-grid">
-        <article class="stat-card"><span class="stat-label">对话</span><strong data-stat="conversations">0</strong><span class="stat-foot">全部记忆</span></article>
-        <article class="stat-card"><span class="stat-label">消息</span><strong data-stat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
-        <article class="stat-card"><span class="stat-label">正文字符</span><strong data-stat="characters">0</strong><span class="stat-foot">本地索引</span></article>
-        <article class="stat-card"><span class="stat-label">活跃天</span><strong data-stat="activeDays">0</strong><span class="stat-foot">有对话记录</span></article>
+        <section class="chart-card heat-card">
+          <header class="chart-head"><div><h2>活跃度热力图</h2><p>最近 365 天 · 每天的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
+          <div class="heatmap-chart" data-chart="heatmap"></div>
+        </section>
+        <section class="chart-card word-card">
+          <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
+          <div class="wordcloud-chart" data-chart="wordcloud"></div>
+        </section>
+        <section class="chart-card recent-card" data-recent-card hidden>
+          <header class="chart-head"><div><h2>最近记忆</h2><p>按引用条数排序，点击打开阅读</p></div><span class="chart-tag">MEMORY REFS</span></header>
+          <div class="recent-list" data-recent-list></div>
+        </section>
+        <section class="onboarding-card" data-onboarding hidden>
+          <p class="eyebrow">FIRST RUN / 三十秒开始</p>
+          <h2>让本地记忆开始生长</h2>
+          <p>你的对话只保存在本机。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
+          <div class="onboarding-actions">
+            <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
+            <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
+          </div>
+          <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
+        </section>
       </div>
-      <section class="chart-card">
-        <header class="chart-head"><div><h2>活跃度热力图</h2><p>每一天留下的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
-        <div class="heatmap-chart" data-chart="heatmap"></div>
-      </section>
-      <section class="chart-card">
-        <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
-        <div class="wordcloud-chart" data-chart="wordcloud"></div>
-      </section>
     </div>`;
   panelsEl.append(section);
   const heatEl = section.querySelector<HTMLElement>('[data-chart="heatmap"]');
@@ -1144,13 +1206,33 @@ function refreshDashboard(): void {
   const state = panelState.get(DASHBOARD_TAB);
   if (!state?.charts) return;
   const stats = buildDashboardStats();
-  const onboarding = state.element.querySelector<HTMLElement>("[data-onboarding]");
-  if (onboarding) onboarding.hidden = stats.conversations > 0;
-  state.element.querySelectorAll<HTMLElement>("[data-stat]").forEach((element) => {
-    const key = element.dataset.stat as keyof DashboardStats;
-    const value = stats[key] ?? 0;
-    element.textContent = key === "characters" ? formatNumber(value) : String(value);
+  const element = state.element;
+  const onboarding = element.querySelector<HTMLElement>("[data-onboarding]");
+  if (onboarding) onboarding.hidden = conversations.length > 0;
+  element.querySelectorAll<HTMLElement>("[data-platform-pill], .platform-pill").forEach((pill) => {
+    const active = pill.dataset.platform === dashboardPlatform;
+    pill.classList.toggle("is-active", active);
+    pill.setAttribute("aria-pressed", String(active));
   });
+  element.querySelectorAll<HTMLElement>("[data-stat]").forEach((statEl) => {
+    const key = statEl.dataset.stat as keyof DashboardStats;
+    const value = stats[key] ?? 0;
+    statEl.textContent = key === "characters" ? formatNumber(value) : String(value);
+  });
+  const recentCard = element.querySelector<HTMLElement>("[data-recent-card]");
+  const recentList = element.querySelector<HTMLElement>("[data-recent-list]");
+  if (recentCard && recentList) {
+    const items = buildRecentMemories();
+    recentCard.hidden = items.length === 0;
+    recentList.innerHTML = items
+      .map(
+        (item) => `<button class="recent-item" type="button" data-action="open-recent" data-conversation-id="${escapeHtml(item.conversation.id)}">
+          <span class="recent-title">${escapeHtml(conversationTitle(item.conversation))}</span>
+          <span class="recent-meta">${escapeHtml(platformLabel(item.conversation.platform))} · ${escapeHtml(formatDate(item.conversation.updatedAt))} · ${item.refs} 条引用</span>
+        </button>`,
+      )
+      .join("");
+  }
   state.charts.heat.setOption(buildHeatmapOption(), true);
   state.charts.word.setOption(buildWordCloudOption(), true);
 }
@@ -2449,6 +2531,17 @@ function bindEvents(): void {
     const action = target.closest<HTMLElement>("[data-action]")?.dataset.action;
     const active = getActiveTab();
     if (action === "open-drawer") sidebar.openDrawer();
+    if (action === "filter-platform") {
+      const platform = target.closest<HTMLElement>("[data-platform]")?.dataset.platform;
+      if (platform && PLATFORM_META.some((item) => item.id === platform)) {
+        dashboardPlatform = platform as ChatPlatform | "all";
+        refreshDashboard();
+      }
+    }
+    if (action === "open-recent") {
+      const conversationId = target.closest<HTMLElement>("[data-conversation-id]")?.dataset.conversationId;
+      if (conversationId) openConversation(conversationId);
+    }
     if (action === "mobile-new-chat") {
       sidebar.closeDrawer();
       createDraftTab();
