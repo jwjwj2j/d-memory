@@ -1,17 +1,16 @@
-import * as echarts from "echarts";
 import QRCode from "qrcode";
-import "echarts-wordcloud";
 import { escapeHtml } from "../html";
 import { icon, type IconName } from "../icons";
 import { setupWindowChrome, listenTauriEvent, tauriInvoke } from "../tauri";
-import { extractKeywords } from "../keywords";
 import { hardenCodeBlocks, renderMarkdown } from "../markdown";
 import { PLATFORM_ICONS } from "../platform-icons";
-import { buildHeatmap } from "../stats";
+import { localDateKey } from "../stats";
 import { PLATFORM_META, type ChatPlatform } from "../../types";
 import { ApiError, apiErrorText, testConnection, completeOnce } from "./api";
 import { createChatArea } from "./components/chat-area";
 import { createComposer } from "./components/composer";
+import { createInsightsView, type InsightsRange } from "./components/insights-view";
+import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
 import {
   deleteConversation as deleteConversationDb,
@@ -80,7 +79,6 @@ import {
 const SETTINGS_KEY = "ai-memory-v4-settings";
 const SIDEBAR_COLLAPSED_KEY = "ai-memory-v4-sidebar-collapsed";
 const DASHBOARD_TAB = "dashboard";
-const MAX_WORDS = 60;
 
 const app = document.getElementById("app") as HTMLElement;
 const tabsEl = document.getElementById("tabs") as HTMLElement;
@@ -128,15 +126,9 @@ let multiSelectModeTab: string | null = null;
 
 interface PanelState {
   element: HTMLElement;
-  charts?: {
-    heat: echarts.ECharts;
-    word: echarts.ECharts;
-    keywords: echarts.ECharts;
-  };
 }
 const panelState = new Map<string, PanelState>();
 const summaryMode = new Set<string>();
-const keywordCache = new Map<string, Array<{ word: string; score: number }>>();
 
 function normalizeProvider(raw: Partial<ProviderConfig>, index: number): ProviderConfig | null {
   if (!raw || typeof raw !== "object") return null;
@@ -275,10 +267,8 @@ function setTheme(mode: AppSettings["theme"]): void {
   settings.theme = mode;
   saveSettings();
   applyTheme();
+  // refreshDashboard 内部已调用 insights.refresh()，图表会按新主题重画，无需二次刷新。
   refreshDashboard();
-  // 图表颜色来自主题变量：桌面洞察面板与手机【洞察与统计】都要重画，
-  // 否则亮色下热力图仍是深底、词云仍是暗色系。
-  window.setTimeout(refreshAllCharts, 60);
 }
 
 function activeProvider(): ProviderConfig | undefined {
@@ -491,14 +481,6 @@ function formatDate(timestamp: number): string {
   }).format(new Date(timestamp));
 }
 
-function dateKey(timestamp: number): string {
-  const date = new Date(timestamp);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 function totalChars(conversation: UniversalConversation): number {
   return conversation.messages.reduce((sum, message) => sum + message.content.length, 0);
 }
@@ -708,12 +690,7 @@ function setActiveTab(id: string): void {
     const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
     if (scroller && tab.scrollTop) scroller.scrollTop = tab.scrollTop;
     if (tab.kind === "dashboard") {
-      window.requestAnimationFrame(() => {
-        const charts = panelState.get(DASHBOARD_TAB)?.charts;
-        charts?.heat.resize();
-        charts?.word.resize();
-        charts?.keywords.resize();
-      });
+      window.requestAnimationFrame(() => insights.resize());
     }
   }
   updateFooterState();
@@ -725,7 +702,7 @@ function updateFooterState(): void {
 }
 
 function recordUsage(provider: ProviderConfig, usage: TokenUsage): void {
-  const key = dateKey(Date.now());
+  const key = localDateKey(Date.now());
   const day = usageStats.daily[key] ?? {
     date: key,
     promptTokens: 0,
@@ -951,42 +928,21 @@ function closeTab(tabId: string): void {
 /* 洞察面板                                                            */
 /* ------------------------------------------------------------------ */
 
-interface DashboardStats {
-  conversations: number;
-  messages: number;
-  characters: number;
-  activeDays: number;
-}
-
 /** 洞察页平台筛选；R16：仅前端状态，不持久化。 */
 let dashboardPlatform: ChatPlatform | "all" = "all";
 /** 洞察页周期筛选：仅前端状态，默认全部，不持久化。 */
-type DashboardRange = "all" | "7" | "30" | "365";
-let dashboardRange: DashboardRange = "all";
+let dashboardRange: InsightsRange = "all";
 
-/** 平台筛选后的全集；热力图固定展示最近 365 天，不跟随周期筛选。 */
-function platformConversations(): UniversalConversation[] {
-  if (dashboardPlatform === "all") return conversations;
-  return conversations.filter((conversation) => conversation.platform === dashboardPlatform);
-}
-
-/** 周期起点（ms）；全部周期返回 0。 */
-function dashboardRangeStart(): number {
-  if (dashboardRange === "all") return 0;
-  return Date.now() - Number(dashboardRange) * 24 * 60 * 60 * 1000;
-}
-
-/** 平台 + 周期筛选后的对话：至少有一条消息落在周期内。 */
-function dashboardConversations(): UniversalConversation[] {
-  const start = dashboardRangeStart();
-  if (!start) return platformConversations();
-  return platformConversations().filter((conversation) =>
-    conversation.messages.some((message) => (message.createdAt || conversation.updatedAt) >= start),
-  );
-}
+/** 洞察 module：统计口径、关键词派生与双端图表生命周期都收在 insights-view 内。 */
+const insights = createInsightsView({
+  conversations: () => conversations,
+  platform: () => dashboardPlatform,
+  range: () => dashboardRange,
+  theme: () => resolvedTheme(),
+});
 
 function rangePillsHtml(): string {
-  const options: { value: DashboardRange; label: string }[] = [
+  const options: { value: InsightsRange; label: string }[] = [
     { value: "all", label: "全部" },
     { value: "7", label: "近 7 天" },
     { value: "30", label: "近 30 天" },
@@ -1000,278 +956,14 @@ function rangePillsHtml(): string {
     .join("");
 }
 
-function buildDashboardStats(): DashboardStats {
-  const days = new Set<string>();
-  const start = dashboardRangeStart();
-  let messages = 0;
-  let characters = 0;
-  for (const conversation of dashboardConversations()) {
-    for (const message of conversation.messages) {
-      const timestamp = message.createdAt || conversation.updatedAt;
-      // 周期筛选下只统计落在周期内的消息，避免导入的历史旧消息抬高近期数字。
-      if (start && timestamp < start) continue;
-      messages += 1;
-      characters += message.content.length;
-      days.add(dateKey(timestamp));
-    }
-  }
-  return {
-    conversations: dashboardConversations().length,
-    messages,
-    characters,
-    activeDays: days.size,
-  };
-}
-
-function formatNumber(value: number): string {
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
-  if (value >= 10_000) return `${(value / 1_000).toFixed(1)}k`;
-  return String(value);
-}
-
-function buildHeatmapOption(): echarts.EChartsOption {
-  const light = resolvedTheme() === "light";
-  const chartText = light ? "#6B7280" : "#8B949E";
-  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
-  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
-  const tooltipText = light ? "#111827" : "#E6EDF3";
-  const emptyCell = light ? "#F3F4F6" : "rgba(139,148,158,.10)";
-  const cellBorder = light ? "#E5E7EB" : "rgba(48,54,61,.6)";
-  const dayCounts = new Map<string, number>();
-  for (const conversation of platformConversations()) {
-    for (const message of conversation.messages) {
-      const key = dateKey(message.createdAt || conversation.updatedAt);
-      dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
-    }
-  }
-  const maxCount = Math.max(1, ...dayCounts.values());
-  const at = (ratio: number) => Math.max(1, Math.round(maxCount * ratio));
-  const days = buildHeatmap(dayCounts, new Date(), 365);
-  const data = days.map((day) => [day.key, day.count]);
-  const start = days[0]?.key ?? dateKey(Date.now());
-  const end = days[days.length - 1]?.key ?? start;
-  return {
-    backgroundColor: "transparent",
-    tooltip: {
-      backgroundColor: tooltipBg,
-      borderColor: tooltipBorder,
-      textStyle: { color: tooltipText, fontSize: 12 },
-      formatter: (params: unknown) => {
-        const value = params as { value?: [string, number] };
-        return `${value.value?.[0] ?? ""} · ${value.value?.[1] ?? 0} 条消息`;
-      },
-    },
-    visualMap: {
-      show: false,
-      type: "piecewise",
-      min: 0,
-      max: maxCount,
-      pieces: [
-        { min: 1, max: at(0.2), color: "rgba(77,107,254,.15)" },
-        { min: at(0.2) + 1, max: at(0.4), color: "rgba(77,107,254,.30)" },
-        { min: at(0.4) + 1, max: at(0.6), color: "rgba(77,107,254,.50)" },
-        { min: at(0.6) + 1, color: "rgba(77,107,254,.80)" },
-      ],
-    },
-    calendar: {
-      range: [start, end],
-      left: 42,
-      right: 14,
-      top: 28,
-      bottom: 8,
-      cellSize: 10,
-      splitLine: { show: false },
-      itemStyle: { color: emptyCell, borderColor: cellBorder, borderWidth: 1 },
-      dayLabel: { color: chartText, fontSize: 10, firstDay: 1, nameMap: ["日", "一", "二", "三", "四", "五", "六"] },
-      monthLabel: { color: chartText, fontSize: 10 },
-      yearLabel: { show: false },
-    },
-    series: [
-      {
-        type: "heatmap",
-        coordinateSystem: "calendar",
-        data,
-        itemStyle: { borderRadius: 2 },
-        emphasis: { itemStyle: { borderColor: chartText, borderWidth: 1 } },
-      },
-    ],
-  };
-}
-
-/** 平台 + 周期筛选后的 TF-IDF 关键词；词云与关键词分布卡共用同一份派生结果。 */
-function dashboardKeywords(): { word: string; score: number }[] {
-  const source = dashboardConversations();
-  const cacheKey = `${dashboardPlatform}|${dashboardRange}|${source
-    .map((conversation) => `${conversation.id}:${conversation.updatedAt}`)
-    .join("|")}`;
-  const cached = keywordCache.get(cacheKey);
-  if (cached) return cached;
-  const words = extractKeywords(
-    source.map((conversation) => ({
-      title: conversation.title,
-      platform: conversation.platform,
-      messages: conversation.messages.map((message) => ({
-        role: message.role,
-        content: message.content,
-        thinking: message.thinking,
-      })),
-    })),
-    { maxKeywords: MAX_WORDS, includeAssistant: false },
-  ).map((item) => ({ word: item.word, score: item.score }));
-  keywordCache.set(cacheKey, words);
-  return words;
-}
-
-function buildWordCloudOption(): echarts.EChartsOption {
-  const light = resolvedTheme() === "light";
-  const emptyText = light ? "#9CA3AF" : "#6E7681";
-  const tooltipBg = light ? "#FFFFFF" : "#1C212B";
-  const tooltipBorder = light ? "#E5E7EB" : "#30363D";
-  const tooltipText = light ? "#111827" : "#E6EDF3";
-  // 单色阶：次文字 → 主色，禁止彩虹。
-  const scaleColors = light
-    ? ["#9CA3AF", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"]
-    : ["#6E7681", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"];
-  const words = dashboardKeywords();
-  if (words.length === 0) {
-    return {
-      graphic: [
-        {
-          type: "text",
-          left: "center",
-          top: "middle",
-          style: { text: "还没有可分析的关键词", fill: emptyText, fontSize: 12 },
-        },
-      ],
-      series: [],
-    };
-  }
-  const maxScore = Math.max(1, ...words.map((word) => word.score));
-  return {
-    backgroundColor: "transparent",
-    tooltip: {
-      backgroundColor: tooltipBg,
-      borderColor: tooltipBorder,
-      textStyle: { color: tooltipText, fontSize: 12 },
-      formatter: (params: unknown) => {
-        const value = params as { name?: string; value?: number };
-        return `${value.name ?? ""} · ${(value.value ?? 0).toFixed(1)}`;
-      },
-    },
-    series: [
-      {
-        type: "wordCloud",
-        shape: "circle",
-        left: "center",
-        top: "center",
-        width: "94%",
-        height: "94%",
-        sizeRange: [12, 32],
-        rotationRange: [0, 0],
-        gridSize: 8,
-        drawOutOfBound: false,
-        textStyle: {
-          fontFamily: "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif",
-          color: (params: { value?: number }) => {
-            const ratio = Math.max(0, Math.min(1, (params?.value ?? 0) / maxScore));
-            return scaleColors[Math.min(scaleColors.length - 1, Math.floor(ratio * scaleColors.length))];
-          },
-        },
-        data: words.map((word) => ({ name: word.word, value: word.score })),
-      },
-    ],
-  };
-}
-
-/** 关键词分布：取 TF-IDF 权重最高的 8 个词做单色阶横向条形。 */
-function buildKeywordOption(): echarts.EChartsOption {
-  const light = resolvedTheme() === "light";
-  const emptyText = light ? "#9CA3AF" : "#6E7681";
-  const textColor = light ? "#6B7280" : "#8B949E";
-  const words = dashboardKeywords().slice(0, 8);
-  if (words.length === 0) {
-    return {
-      graphic: [
-        {
-          type: "text",
-          left: "center",
-          top: "middle",
-          style: { text: "还没有可分析的关键词", fill: emptyText, fontSize: 12 },
-        },
-      ],
-      series: [],
-    };
-  }
-  return {
-    backgroundColor: "transparent",
-    grid: { left: 12, right: 34, top: 10, bottom: 6, containLabel: true },
-    tooltip: {
-      backgroundColor: light ? "#FFFFFF" : "#1C212B",
-      borderColor: light ? "#E5E7EB" : "#30363D",
-      textStyle: { color: light ? "#111827" : "#E6EDF3", fontSize: 12 },
-      formatter: (params: unknown) => {
-        const value = params as { name?: string; value?: number };
-        return `${value.name ?? ""} · 权重 ${(value.value ?? 0).toFixed(1)}`;
-      },
-    },
-    xAxis: {
-      type: "value",
-      axisLabel: { color: textColor, fontSize: 10 },
-      splitLine: { lineStyle: { color: light ? "#F3F4F6" : "rgba(48,54,61,.45)" } },
-    },
-    yAxis: {
-      type: "category",
-      inverse: true,
-      data: words.map((word) => word.word),
-      axisLabel: { color: textColor, fontSize: 11 },
-      axisTick: { show: false },
-      axisLine: { show: false },
-    },
-    series: [
-      {
-        type: "bar",
-        data: words.map((word) => Number(word.score.toFixed(1))),
-        barWidth: 10,
-        label: { show: true, position: "right", color: textColor, fontSize: 10 },
-        itemStyle: { color: "rgba(77,107,254,.55)", borderRadius: [0, 4, 4, 0] },
-      },
-    ],
-  };
-}
-
-/** 数据源占比：按对话来源统计 API 生成与导入历史，只读派生。 */
-function buildSourceShare(): { label: string; count: number }[] {
-  const source = dashboardConversations();
-  const api = source.filter((conversation) => conversation.source === "api").length;
-  return [
-    { label: "API 生成", count: api },
-    { label: "导入历史", count: source.length - api },
-  ];
-}
-
-function sourceShareHtml(): string {
-  const items = buildSourceShare();
-  const total = items.reduce((sum, item) => sum + item.count, 0);
-  if (total === 0) return `<p class="source-share-empty">当前筛选范围内还没有对话</p>`;
-  return items
-    .map((item) => {
-      const percent = Math.round((item.count / total) * 100);
-      return `<div class="source-share-row">
-        <span class="source-share-label">${item.label}</span>
-        <span class="source-share-track"><span class="source-share-fill" style="width:${percent}%"></span></span>
-        <span class="source-share-value">${item.count} · ${percent}%</span>
-      </div>`;
-    })
-    .join("");
-}
-
 interface RecentMemoryItem {
   conversation: UniversalConversation;
   refs: number;
 }
 
 function buildRecentMemories(): RecentMemoryItem[] {
-  return dashboardConversations()
+  return insights
+    .filteredConversations()
     .map((conversation) => ({
       conversation,
       refs: conversation.messages.reduce((total, message) => total + (message.memoryRefs?.length ?? 0), 0),
@@ -1369,40 +1061,32 @@ function ensureDashboardPanel(): HTMLElement {
       </div>
     </div>`;
   panelsEl.append(section);
-  const heatEl = section.querySelector<HTMLElement>('[data-chart="heatmap"]');
-  const wordEl = section.querySelector<HTMLElement>('[data-chart="wordcloud"]');
-  const keywordEl = section.querySelector<HTMLElement>('[data-chart="keywords"]');
-  if (!heatEl || !wordEl || !keywordEl) throw new Error("洞察图表容器缺失");
-  const heat = echarts.init(heatEl, undefined, { renderer: "canvas" });
-  const word = echarts.init(wordEl, undefined, { renderer: "canvas" });
-  const keywords = echarts.init(keywordEl, undefined, { renderer: "canvas" });
-  panelState.set(DASHBOARD_TAB, { element: section, charts: { heat, word, keywords } });
+  panelState.set(DASHBOARD_TAB, { element: section });
+  insights.mountDesktop(section);
   refreshDashboard();
   return section;
 }
 
-function refreshDashboard(): void {
-  const state = panelState.get(DASHBOARD_TAB);
-  if (!state?.charts) return;
-  const stats = buildDashboardStats();
-  const element = state.element;
-  const onboarding = element.querySelector<HTMLElement>("[data-onboarding]");
-  if (onboarding) onboarding.hidden = conversations.length > 0;
-  element.querySelectorAll<HTMLElement>("[data-platform-pill], .platform-pill").forEach((pill) => {
+/** 筛选胶囊的选中态由筛选状态唯一决定，桌面与手机共用。 */
+function syncFilterPills(root: ParentNode): void {
+  root.querySelectorAll<HTMLElement>(".platform-pill").forEach((pill) => {
     const active = pill.dataset.platform === dashboardPlatform;
     pill.classList.toggle("is-active", active);
     pill.setAttribute("aria-pressed", String(active));
   });
-  element.querySelectorAll<HTMLElement>(".range-pill").forEach((pill) => {
+  root.querySelectorAll<HTMLElement>(".range-pill").forEach((pill) => {
     const active = pill.dataset.range === dashboardRange;
     pill.classList.toggle("is-active", active);
     pill.setAttribute("aria-pressed", String(active));
   });
-  element.querySelectorAll<HTMLElement>("[data-stat]").forEach((statEl) => {
-    const key = statEl.dataset.stat as keyof DashboardStats;
-    const value = stats[key] ?? 0;
-    statEl.textContent = key === "characters" ? formatNumber(value) : String(value);
-  });
+}
+
+function refreshDashboard(): void {
+  const element = panelState.get(DASHBOARD_TAB)?.element;
+  if (!element) return;
+  const onboarding = element.querySelector<HTMLElement>("[data-onboarding]");
+  if (onboarding) onboarding.hidden = conversations.length > 0;
+  syncFilterPills(element);
   const recentCard = element.querySelector<HTMLElement>("[data-recent-card]");
   const recentList = element.querySelector<HTMLElement>("[data-recent-list]");
   if (recentCard && recentList) {
@@ -1417,11 +1101,7 @@ function refreshDashboard(): void {
       )
       .join("");
   }
-  const sourceEl = element.querySelector<HTMLElement>("[data-source-share]");
-  if (sourceEl) sourceEl.innerHTML = sourceShareHtml();
-  state.charts.heat.setOption(buildHeatmapOption(), true);
-  state.charts.word.setOption(buildWordCloudOption(), true);
-  state.charts.keywords.setOption(buildKeywordOption(), true);
+  insights.refresh();
 }
 
 /* ------------------------------------------------------------------ */
@@ -2347,8 +2027,8 @@ function renderSettingsUsage(): void {
   const max = Math.max(1, ...models.map(([, count]) => count));
   el.innerHTML = `
     <div class="settings-kv"><span>累计请求</span><strong>${usageStats.requests}</strong></div>
-    <div class="settings-kv"><span>Prompt tokens</span><strong>${formatNumber(usageStats.promptTokens)}</strong></div>
-    <div class="settings-kv"><span>Completion tokens</span><strong>${formatNumber(usageStats.completionTokens)}</strong></div>
+    <div class="settings-kv"><span>Prompt tokens</span><strong>${formatCompactNumber(usageStats.promptTokens)}</strong></div>
+    <div class="settings-kv"><span>Completion tokens</span><strong>${formatCompactNumber(usageStats.completionTokens)}</strong></div>
     <div class="settings-usage-models">
       ${models
         .map(
@@ -2604,7 +2284,7 @@ async function importFile(file: File): Promise<void> {
 
 async function reloadConversations(render = true): Promise<void> {
   conversations = await listConversations();
-  keywordCache.clear();
+  insights.invalidate();
   if (render) {
     sidebar.renderList();
     refreshDashboard();
@@ -3124,10 +2804,7 @@ function bindEvents(): void {
   }, true);
 
   window.addEventListener("resize", () => {
-    const charts = panelState.get(DASHBOARD_TAB)?.charts;
-    charts?.heat.resize();
-    charts?.word.resize();
-    charts?.keywords.resize();
+    insights.resize();
   });
   window.matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => {
     if (settings.theme === "system") {
@@ -3197,7 +2874,8 @@ function renderMobileHome(): void {
   const pills = page.querySelector<HTMLElement>("[data-mhome-pills]");
   if (pills) pills.innerHTML = platformPillsHtml();
   const query = (document.getElementById("mobile-home-search") as HTMLInputElement | null)?.value.trim().toLowerCase() ?? "";
-  const source = dashboardConversations()
+  const source = insights
+    .filteredConversations()
     .filter((conversation) => {
       if (!query) return true;
       return `${conversation.title}\n${conversation.messages.map((message) => message.content).join("\n")}`
@@ -3273,6 +2951,8 @@ function initMobileShell(): void {
   renderMobileHome();
   applyReadModeClass();
   updateMobileEmptyState();
+  const insightsPage = document.getElementById("mobile-insights");
+  if (insightsPage) insights.mountMobile(insightsPage);
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       const view = button.dataset.mobileTab;
@@ -3657,55 +3337,19 @@ function initMobileProviderCard(): void {
 
 /** 切到洞察页 / 手机旋转 / 键盘收起后，ECharts 需要重新按容器尺寸布局。 */
 function resizeDashboardCharts(): void {
-  const state = panelState.get(DASHBOARD_TAB);
-  state?.charts?.heat.resize();
-  state?.charts?.word.resize();
-  state?.charts?.keywords.resize();
-  mobileInsightsCharts?.heat.resize();
-  mobileInsightsCharts?.word.resize();
-  mobileInsightsCharts?.keywords.resize();
+  insights.resize();
 }
 
 /* ────────────────────────────────────────────────────────────── */
 /* 移动端：历史抽屉 / 双模式阅读 / 洞察二级页 / 长按消息菜单      */
 /* ────────────────────────────────────────────────────────────── */
 
-let mobileInsightsCharts: {
-  heat: echarts.ECharts;
-  word: echarts.ECharts;
-  keywords: echarts.ECharts;
-} | null = null;
 const READ_MODE_KEY = "memory-terminal.mobile.read-mode";
 let sheetMessageIndex: number | null = null;
 
 /** 主题切换后统一重画所有图表：桌面洞察面板 + 手机洞察与统计。 */
 function refreshAllCharts(): void {
-  const dashboard = panelState.get(DASHBOARD_TAB)?.charts;
-  dashboard?.heat.setOption(buildHeatmapOption(), true);
-  dashboard?.word.setOption(buildWordCloudOption(), true);
-  dashboard?.keywords.setOption(buildKeywordOption(), true);
-  if (mobileInsightsCharts) {
-    mobileInsightsCharts.heat.setOption(buildHeatmapOption(), true);
-    mobileInsightsCharts.word.setOption(buildWordCloudOption(), true);
-    mobileInsightsCharts.keywords.setOption(buildKeywordOption(), true);
-    mobileInsightsCharts.heat.resize();
-    mobileInsightsCharts.word.resize();
-    mobileInsightsCharts.keywords.resize();
-  }
-}
-
-function ensureMobileInsightsCharts(): void {
-  const heatEl = document.querySelector<HTMLElement>('#mobile-insights [data-mchart="heatmap"]');
-  const wordEl = document.querySelector<HTMLElement>('#mobile-insights [data-mchart="wordcloud"]');
-  const keywordEl = document.querySelector<HTMLElement>('#mobile-insights [data-mchart="keywords"]');
-  if (!heatEl || !wordEl || !keywordEl) return;
-  if (!mobileInsightsCharts) {
-    mobileInsightsCharts = {
-      heat: echarts.init(heatEl, undefined, { renderer: "canvas" }),
-      word: echarts.init(wordEl, undefined, { renderer: "canvas" }),
-      keywords: echarts.init(keywordEl, undefined, { renderer: "canvas" }),
-    };
-  }
+  insights.refresh();
 }
 
 function refreshMobileInsights(): void {
@@ -3714,33 +3358,15 @@ function refreshMobileInsights(): void {
   if (pills) pills.innerHTML = platformPillsHtml();
   const rangePills = page?.querySelector<HTMLElement>("[data-mrange-pills]");
   if (rangePills) rangePills.innerHTML = rangePillsHtml();
-  ensureMobileInsightsCharts();
-  if (!mobileInsightsCharts) return;
-  const stats = buildDashboardStats();
-  document.querySelectorAll<HTMLElement>("#mobile-insights [data-mstat]").forEach((element) => {
-    const key = element.dataset.mstat as keyof DashboardStats;
-    const value = stats[key] ?? 0;
-    element.textContent = key === "characters" ? formatNumber(value) : String(value);
-  });
-  const sourceEl = page?.querySelector<HTMLElement>("[data-msource-share]");
-  if (sourceEl) sourceEl.innerHTML = sourceShareHtml();
-  mobileInsightsCharts.heat.setOption(buildHeatmapOption(), true);
-  mobileInsightsCharts.word.setOption(buildWordCloudOption(), true);
-  mobileInsightsCharts.keywords.setOption(buildKeywordOption(), true);
-  mobileInsightsCharts.heat.resize();
-  mobileInsightsCharts.word.resize();
-  mobileInsightsCharts.keywords.resize();
-  // 热力图按周从左到右排布，默认滚到最右侧，先看到最近 365 天的活跃情况。
-  const heatCard = page
-    ?.querySelector<HTMLElement>('#mobile-insights [data-mchart="heatmap"]')
-    ?.closest<HTMLElement>(".chart-card");
-  if (heatCard) heatCard.scrollLeft = Math.max(0, heatCard.scrollWidth - heatCard.clientWidth);
+  if (page) syncFilterPills(page);
+  insights.refresh();
 }
 
 function openMobileInsights(): void {
   closeMobileSettings();
   const page = document.getElementById("mobile-insights");
   if (!page) return;
+  insights.mountMobile(page);
   page.hidden = false;
   setMobileView("insights");
   // 容器刚从 hidden 变可见时宽高才确定，等一帧再 init / resize。

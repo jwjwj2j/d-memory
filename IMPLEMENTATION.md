@@ -103,6 +103,15 @@
 - ✅ 手机发送键 56×56 / 圆角 18 的旧规则已删除，按 stitch 32×32 / 圆角 8 执行；`styles.css` 末尾全局兜底段未移动。
 - 验证：typecheck / test（20 files · 130 tests）/ build:web / build:chrome / build:firefox 全绿；截图 `visual-audit/r4-*.png`。
 
+**第四轮第三批（2026-11-02，视觉收口 + 架构深化）**
+
+- ✅ 移动阅读态（M3）**撤销去气泡设计**：用户提问右对齐蓝底白字气泡，AI 回答左对齐深灰/面板色气泡，与桌面气泡语言一致；章节编号与目录保留。
+- ✅ D1 统计卡：上下内边距 20 / 22px、内部间距 16px，数字与脚注拉开呼吸感。
+- ✅ 移动扫码 FAB：改为底部居中、Tab 栏上方 16px；`#mobile-insights .mobile-page-body` 底部留白 100px。
+- ✅ 架构候选 A：新增 `src/web/v4/components/insights-data.ts`（纯派生：筛选 / 统计 / 数据源占比）与 `insights-view.ts`（`createInsightsView` 接管关键词、ECharts option 与双端图表生命周期）。`main.ts` 删除 6 个 option builder、关键词缓存与两套图表实例，只保留 mount、筛选状态、最近记忆与胶囊同步。
+- ✅ 新增 `tests/insights-view.test.ts`（9 条）：平台/周期筛选、统计口径、数据源占比。
+- 验证：typecheck / test（21 files · 139 tests）/ build:web / build:chrome / build:firefox 全绿。
+
 **第四轮待实现清单（已列出，尚未执行，现全部落地）**
 
 - M2：AI 卡内模型头与 token 计量；Composer 工具栏对齐 stitch。

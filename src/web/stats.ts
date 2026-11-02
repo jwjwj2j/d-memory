@@ -36,7 +36,8 @@ function timestampOf(conversation: DeepSeekConversation): number | undefined {
   return value < 1e12 ? value * 1000 : value;
 }
 
-function localDateKey(value: number | Date): string {
+/** 本地时区的日期键（YYYY-MM-DD），热力图、统计与用量按同一天切分。 */
+export function localDateKey(value: number | Date): string {
   const date = value instanceof Date ? value : new Date(value);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
