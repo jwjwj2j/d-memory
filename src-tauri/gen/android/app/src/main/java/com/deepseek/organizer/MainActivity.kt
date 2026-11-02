@@ -53,7 +53,12 @@ class MainActivity : TauriActivity() {
       val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
       val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
       val keyboardBottom = (ime.bottom - bars.bottom).coerceAtLeast(0)
-      val script = "window.__onAndroidInsets && window.__onAndroidInsets(${bars.top}, $keyboardBottom)"
+      // Android WebView 的 env(safe-area-inset-bottom) 恒为 0，把导航栏高度同步给网页。
+      val density = resources.displayMetrics.density.coerceAtLeast(1f)
+      val safeBottomDp = String.format(java.util.Locale.US, "%.2f", bars.bottom / density)
+      val script =
+        "(function(){document.documentElement.style.setProperty('--safe-bottom','${safeBottomDp}px');" +
+          "window.__onAndroidInsets && window.__onAndroidInsets(${bars.top}, $keyboardBottom);})()"
       webView.post { webView.evaluateJavascript(script, null) }
       insets
     }
@@ -114,21 +119,21 @@ class MainActivity : TauriActivity() {
       emitPickedPath("", "")
       return
     }
-    try {
-      val displayName = queryDisplayName(uri) ?: "backup.zip"
-      val target = cacheFile("restore", displayName)
-      val stream = contentResolver.openInputStream(uri)
-      if (stream == null) {
-        emitPickedPath("", "")
-        return
+    val displayName = queryDisplayName(uri) ?: "backup.zip"
+    val target = cacheFile("restore", displayName)
+    // 复制整个备份可能几十 MB，绝不能放在 onActivityResult 的 UI 主线程里。
+    Thread {
+      var copied = false
+      try {
+        contentResolver.openInputStream(uri)?.use { input ->
+          target.outputStream().use { output -> input.copyTo(output) }
+          copied = true
+        }
+      } catch (_: Exception) {
+        copied = false
       }
-      stream.use { input ->
-        target.outputStream().use { output -> input.copyTo(output) }
-      }
-      emitPickedPath(target.absolutePath, displayName)
-    } catch (error: Exception) {
-      emitPickedPath("", "")
-    }
+      if (copied) emitPickedPath(target.absolutePath, displayName) else emitPickedPath("", "")
+    }.start()
   }
 
   private fun emitPickedPath(path: String, name: String) {

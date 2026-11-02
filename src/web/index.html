@@ -41,14 +41,16 @@
     </div>
 
     <div id="app">
-      <aside class="sidebar" id="sidebar">
-        <header class="sidebar-top">
+      <!-- 侧边栏：磨砂玻璃浮层，所有外观由 Tailwind 决定（旧 CSS 只保留布局） -->
+      <aside class="sidebar relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-white/[0.02] backdrop-blur-3xl" id="sidebar">
+        <header class="sidebar-top relative flex h-16 shrink-0 items-center justify-between gap-3 px-4">
           <div class="sidebar-drag" data-tauri-drag-region aria-hidden="true"></div>
-          <div class="brand">
-            <div class="brand-mark">AI</div>
-            <span class="brand-label">记忆中枢 / v4.0</span>
+          <div class="spotlight-glow" aria-hidden="true"></div>
+          <div class="brand relative z-[1] flex min-w-0 items-center gap-2.5 pointer-events-none">
+            <div class="brand-mark grid h-6 w-6 place-items-center rounded-lg bg-white/[0.06] text-[11px] font-semibold tracking-tight text-primary">AI</div>
+            <span class="brand-label truncate font-mono text-[10px] uppercase tracking-[0.16em] text-muted-foreground">记忆中枢 · v4.0</span>
           </div>
-          <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-label="折叠侧边栏" aria-expanded="true" title="折叠侧边栏">
+          <button id="sidebar-toggle" class="sidebar-toggle relative z-[2] grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors duration-200 hover:bg-white/5 hover:text-foreground" type="button" aria-label="折叠侧边栏" aria-expanded="true" title="折叠侧边栏">
             <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
               <rect x="2.5" y="3.5" width="15" height="13" rx="2.2" />
               <path d="M7.6 3.5v13" />
@@ -58,15 +60,21 @@
 
         <!-- 移动端抽屉：只有搜索框 + 历史列表（不再有「新建」蓝按钮和 ✕） -->
 
-        <button class="new-chat" id="new-chat" type="button">
-          <span class="plus">+</span>
-          <span>新建对话</span>
-        </button>
+        <div class="shrink-0 px-3 pt-2 pb-1.5">
+          <button class="new-chat group flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-[13px] font-medium text-muted-foreground transition-colors duration-200 hover:bg-white/5 hover:text-foreground" id="new-chat" type="button">
+            <span class="plus text-[16px] leading-none text-muted-foreground transition-colors duration-200 group-hover:text-foreground">+</span>
+            <span>新建对话</span>
+          </button>
+        </div>
 
-        <div class="search-wrap">
-          <span class="search-icon">⌕</span>
-          <input id="global-search" type="search" autocomplete="off" placeholder="搜索全部记忆…" />
-          <kbd class="search-kbd">Ctrl K</kbd>
+        <div class="search-wrap relative shrink-0 px-3 pb-1">
+          <div class="relative">
+            <span class="pointer-events-none absolute left-3 top-1/2 z-10 flex h-4 w-4 -translate-y-1/2 items-center justify-center text-muted-foreground/70">
+              <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </span>
+            <input id="global-search" type="search" autocomplete="off" placeholder="搜索全部记忆…" class="h-9 w-full rounded-xl border border-solid border-transparent bg-white/[0.04] pl-9 pr-14 text-[12px] text-foreground outline-none transition-colors duration-200 placeholder:text-muted-foreground/70 hover:bg-white/[0.06] focus:border-primary/30 focus:bg-white/[0.06] focus:ring-2 focus:ring-primary/10" />
+            <kbd class="search-kbd absolute right-3 top-1/2 -translate-y-1/2 rounded-md bg-white/[0.06] px-1.5 py-0.5 font-mono text-[9px] font-medium text-muted-foreground/70">⌘ K</kbd>
+          </div>
         </div>
 
         <button id="ai-search-button" class="ai-search-button" type="button" title="用 AI 搜索（Ctrl+Enter）">✦ 用 AI 搜索</button>
@@ -92,7 +100,7 @@
           </div>
         </div>
 
-        <footer class="sidebar-footer">
+        <footer class="sidebar-footer shrink-0 px-3 py-2">
           <div class="footer-row footer-tools">
             <button id="import-button" type="button" class="footer-button" title="导入历史 JSON / ZIP">
               <span class="footer-icon">⇧</span><span>导入历史</span>

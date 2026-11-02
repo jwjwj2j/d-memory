@@ -253,13 +253,17 @@ fn write_zip(app: &AppHandle, target: &Path) -> Result<usize, String> {
 }
 
 #[tauri::command]
-pub fn export_backup(app: AppHandle, target: String) -> Result<String, String> {
-    let path = PathBuf::from(target.trim());
-    if !path.is_absolute() {
-        return Err("备份路径必须是绝对路径".into());
-    }
-    write_zip(&app, &path)?;
-    Ok(path.to_string_lossy().to_string())
+pub async fn export_backup(app: AppHandle, target: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
+        let path = PathBuf::from(target.trim());
+        if !path.is_absolute() {
+            return Err("备份路径必须是绝对路径".into());
+        }
+        write_zip(&app, &path)?;
+        Ok(path.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|error| format!("导出备份任务失败：{error}"))?
 }
 
 #[tauri::command]
@@ -436,27 +440,38 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn read_json_file(app: &AppHandle, name: &str) -> Result<Option<String>, String> {
     let path = data_file(app, name)?;
-    let mut primary_error: Option<String> = None;
-    if path.exists() {
-        match fs::read_to_string(&path) {
-            Ok(text) => return Ok(Some(text)),
-            Err(error) => primary_error = Some(format!("读取 {name} 失败：{error}")),
-        }
-    }
-    // 上次写入在「旧文件已改名、新文件还没就位」时崩溃：用 .bak 恢复，避免重启读成空库。
     let backup = path.with_extension("bak");
-    if backup.exists() {
-        let text = fs::read_to_string(&backup)
-            .map_err(|error| format!("读取 {name} 的回滚副本失败：{error}"))?;
-        if fs::write(&path, text.as_bytes()).is_ok() {
-            let _ = fs::remove_file(&backup);
+    // 首次启动：主文件和回滚副本都不存在，属于正常的「无数据」。
+    if !path.exists() && !backup.exists() {
+        return Ok(None);
+    }
+    let primary = fs::read_to_string(&path).ok();
+
+    // 主文件可读且是合法 JSON 才认；否则视为损坏，交给 .bak。
+    if let Some(text) = primary.as_deref() {
+        if serde_json::from_str::<serde_json::Value>(text).is_ok() {
+            return Ok(Some(text.to_string()));
         }
-        return Ok(Some(text));
     }
-    match primary_error {
-        Some(error) => Err(error),
-        None => Ok(None),
+
+    // 上次原子写留下的 .bak：只要能解析就直接回滚，避免把好数据当空库。
+    if let Ok(text) = fs::read_to_string(&backup) {
+        if serde_json::from_str::<serde_json::Value>(&text).is_ok() {
+            match atomic_write(&path, text.as_bytes()) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&backup);
+                }
+                Err(error) => eprintln!("回滚 {name} 失败：{error}"),
+            }
+            return Ok(Some(text));
+        }
     }
+
+    // 没有可用回滚副本：保留现场供人工抢救，并明确报错，绝不静默当空库。
+    if let Some(text) = primary {
+        let _ = fs::write(path.with_extension("bad.json"), text.as_bytes());
+    }
+    Err(format!("{name} 内容损坏且没有可用回滚副本，已保留 .bad.json"))
 }
 
 fn write_json_file(app: &AppHandle, name: &str, content: &str) -> Result<(), String> {
@@ -649,7 +664,8 @@ pub fn save_config(app: AppHandle, content: String) -> Result<(), String> {
 
 /// 一键备份到沙盒 backups 目录，文件名 AIMemory_Backup_YYYYMMDD_HHmm.zip。
 #[tauri::command]
-pub fn create_backup(app: AppHandle) -> Result<String, String> {
+pub async fn create_backup(app: AppHandle) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
     let backups_dir = app
         .path()
         .app_data_dir()
@@ -690,6 +706,9 @@ pub fn create_backup(app: AppHandle) -> Result<String, String> {
     fs::write(&meta_path, serde_json::to_vec_pretty(&meta).unwrap())
         .map_err(|e| format!("写入备份元数据失败：{e}"))?;
     Ok(target.to_string_lossy().to_string())
+    })
+    .await
+    .map_err(|error| format!("备份任务失败：{error}"))?
 }
 
 /// 获取上次备份时间（Unix 秒），没有则返回 null。
@@ -709,28 +728,103 @@ pub fn get_last_backup_time(app: AppHandle) -> Result<Option<u64>, String> {
     Ok(v.get("lastBackupAt").and_then(|v| v.as_u64()))
 }
 
-/// 从 zip 文件恢复数据：解压到数据目录，覆盖现有文件。
+const RESTORABLE_FILES: [&str; 5] = [DATA_FILE, "latest.json", DB_FILE, USER_CONFIG_FILE, USAGE_FILE];
+
+/// 从 zip 文件恢复数据：解压到暂存目录 -> 校验 -> 备份旧文件 -> 原子覆盖（失败整体回滚）。
 #[tauri::command]
-pub fn restore_backup(app: AppHandle, file_path: String) -> Result<(), String> {
+pub async fn restore_backup(app: AppHandle, file_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || restore_backup_blocking(&app, &file_path))
+        .await
+        .map_err(|error| format!("恢复线程异常：{error}"))?
+}
+
+fn restore_backup_blocking(app: &AppHandle, file_path: &str) -> Result<(), String> {
     use zip::ZipArchive;
-    let path = PathBuf::from(file_path.trim());
-    if !path.exists() {
+
+    let source = PathBuf::from(file_path.trim());
+    if !source.is_file() {
         return Err("备份文件不存在".into());
     }
-    let dir = current_data_dir(&app)?;
-    let file = File::open(&path).map_err(|e| format!("打开备份文件失败：{e}"))?;
-    let mut archive = ZipArchive::new(file).map_err(|e| format!("读取 ZIP 失败：{e}"))?;
-    for i in 0..archive.len() {
-        let mut entry = archive.by_index(i).map_err(|e| format!("读取 ZIP 条目失败：{e}"))?;
+    let dir = current_data_dir(app)?;
+    let staging = dir.join(".restore-staging");
+    let rollback = dir.join(".restore-rollback");
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_dir_all(&rollback);
+    fs::create_dir_all(&staging).map_err(|e| format!("创建暂存目录失败：{e}"))?;
+
+    // ① 全量解压到暂存目录 + 逐条校验：这一步绝不碰正式数据文件。
+    let archive_file = File::open(&source).map_err(|e| format!("打开备份文件失败：{e}"))?;
+    let mut archive =
+        ZipArchive::new(archive_file).map_err(|e| format!("备份文件已损坏，无法读取：{e}"))?;
+    let mut staged: Vec<&'static str> = Vec::new();
+    let mut total: u64 = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| format!("读取备份条目失败：{e}"))?;
         let name = entry.name().to_string();
-        // 只恢复已知的数据文件，防止路径穿越攻击
-        if !matches!(name.as_str(), "data.json" | "database.json" | "config.json" | "usage_stats.json" | "latest.json") {
-            continue;
-        }
-        let target = dir.join(&name);
+        let Some(known) = RESTORABLE_FILES.iter().copied().find(|item| *item == name) else {
+            continue; // 白名单之外一律跳过（同时防路径穿越）
+        };
+        let declared = entry.size();
         let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes).map_err(|e| format!("读取 {name} 失败：{e}"))?;
-        atomic_write(&target, &bytes)?;
+        entry.read_to_end(&mut bytes).map_err(|e| format!("解压 {name} 失败：{e}"))?;
+        if bytes.len() as u64 != declared {
+            return Err(format!("{name} 解压不完整，备份可能已损坏"));
+        }
+        total += bytes.len() as u64;
+        if total > 512 * 1024 * 1024 {
+            return Err("备份体积异常（超过 512MB），已拒绝恢复".into());
+        }
+        // ② 关键校验：必须是合法 JSON；坏包在这里被拦下，现有数据不受影响。
+        serde_json::from_slice::<serde_json::Value>(&bytes)
+            .map_err(|e| format!("{name} 不是合法 JSON，备份已损坏：{e}"))?;
+        fs::write(staging.join(known), &bytes).map_err(|e| format!("写入暂存文件失败：{e}"))?;
+        staged.push(known);
     }
+    if staged.is_empty() || (!staged.contains(&DB_FILE) && !staged.contains(&DATA_FILE)) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err("备份中没有可恢复的数据库文件，已取消恢复".into());
+    }
+
+    // ③ 先把当前正式文件备份到回滚目录。
+    fs::create_dir_all(&rollback).map_err(|e| format!("创建回滚目录失败：{e}"))?;
+    for name in &staged {
+        let current = dir.join(*name);
+        if current.is_file() {
+            fs::copy(&current, rollback.join(*name))
+                .map_err(|e| format!("备份旧 {name} 失败：{e}"))?;
+        }
+    }
+
+    // ④ 逐文件原子覆盖；任何一步失败整体回滚。
+    let mut replaced: Vec<&'static str> = Vec::new();
+    for name in &staged {
+        let bytes = match fs::read(staging.join(*name)) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                rollback_all(&dir, &rollback, &replaced);
+                let _ = fs::remove_dir_all(&staging);
+                return Err(format!("读取暂存 {name} 失败：{error}"));
+            }
+        };
+        if let Err(error) = atomic_write(&dir.join(*name), &bytes) {
+            rollback_all(&dir, &rollback, &replaced);
+            let _ = fs::remove_dir_all(&staging);
+            return Err(format!("恢复失败，已还原到恢复前的数据：{error}"));
+        }
+        replaced.push(*name);
+    }
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_dir_all(&rollback);
     Ok(())
+}
+
+fn rollback_all(dir: &Path, rollback: &Path, replaced: &[&'static str]) {
+    for name in replaced {
+        let origin = rollback.join(*name);
+        if origin.is_file() {
+            let _ = fs::copy(&origin, dir.join(*name));
+        } else {
+            let _ = fs::remove_file(dir.join(*name));
+        }
+    }
 }

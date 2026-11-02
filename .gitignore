@@ -7,6 +7,9 @@ out/
 *.log
 .env
 .tmp-smoke/
+.tmp/
+visual-audit/
+.idea/
 
 # Secrets and generated/user data
 *.keystore
