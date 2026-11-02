@@ -13,7 +13,7 @@ module.exports = {
         },
         primary: {
           DEFAULT: "rgb(var(--primary-rgb) / <alpha-value>)",
-          foreground: "#ffffff",
+          foreground: "#EEF2FF",
         },
         border: "rgb(var(--border-rgb) / <alpha-value>)",
       },
