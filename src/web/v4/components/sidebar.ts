@@ -61,6 +61,15 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
   const listEl = (): HTMLElement | null => document.getElementById("history");
   const searchEl = (): HTMLInputElement | null =>
     document.getElementById("global-search") as HTMLInputElement | null;
+  /** 选择模式按钮：常驻节点，渲染时挂到首个月份组头，避免单独占一行。 */
+  const selectModeButton = document.getElementById("select-mode-button");
+
+  function mountSelectModeButton(historyEl: HTMLElement): void {
+    if (!selectModeButton) return;
+    const summary = historyEl.querySelector<HTMLElement>(".month-group summary");
+    if (summary) summary.appendChild(selectModeButton);
+    else selectModeButton.remove();
+  }
 
   function currentQuery(): string {
     return searchEl()?.value.trim().toLowerCase() ?? "";
@@ -237,6 +246,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
       <p>${query ? "没有匹配的对话" : "还没有对话"}</p>
       <span>${query ? "换个更短的关键词，或点上方「用 AI 搜索」" : "新建对话，或导入历史 JSON"}</span>
     </div>`;
+      mountSelectModeButton(historyEl);
       return;
     }
 
@@ -269,6 +279,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
         pinnedHtml +
         `<div class="history-flat-list">${shown.map((c) => itemHtml(c, childMap)).join("")}</div>` +
         loadMoreHint();
+      mountSelectModeButton(historyEl);
       return;
     }
 
@@ -297,6 +308,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
         })
         .join("") +
       loadMoreHint();
+    mountSelectModeButton(historyEl);
   }
 
   /** 手机端追加下一页，只插入新节点，不重建整棵列表。 */

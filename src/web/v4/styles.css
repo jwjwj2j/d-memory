@@ -523,7 +523,7 @@ a { color: var(--accent-strong); transition: color 0.15s var(--ease); }
   color: var(--text-muted);
   transition: color .12s ease, background-color .12s ease;
 }
-.tab-close svg { width: 14px; height: 14px; display: block; }
+.tab-close svg { width: 16px; height: 16px; display: block; }
 .tab-close:hover { color: var(--text); background: var(--panel-soft); }
 .tab.is-dragging { opacity: .45; }
 .tab.drag-over { background: var(--primary-soft); }
@@ -1969,12 +1969,13 @@ html[data-theme="light"] .composer-inline-hints {
 /* 首发 8 项修补：选择模式 / 批量导出 / 分支 / Toast 可点 / AI 搜索   */
 /* ------------------------------------------------------------------ */
 
-.history-toolbar { display: flex; justify-content: flex-end; padding: 2px 12px 0; }
+/* 选择模式：图标收进首个月份组头，不单独占一行 */
 .history-tool-button {
   display: grid;
   place-items: center;
-  width: 26px;
-  height: 26px;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 auto;
   border: 1px solid transparent;
   border-radius: 6px;
   background: transparent;
@@ -1982,10 +1983,12 @@ html[data-theme="light"] .composer-inline-hints {
   cursor: pointer;
   transition: color .12s ease, background-color .12s ease;
 }
-.history-tool-button svg { width: 14px; height: 14px; }
+.history-tool-button svg { width: 13px; height: 13px; }
 .history-tool-button span { display: none; }
 .history-tool-button:hover { color: var(--text); background: var(--panel-soft); }
 .history-tool-button.is-on { background: var(--accent-soft); color: var(--accent-strong); }
+.month-group summary .history-tool-button { margin-left: 6px; }
+.month-group summary .month-count { margin-left: auto; }
 
 .selection-bar {
   display: flex;
@@ -2857,14 +2860,11 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
     #app[data-reading-mode="true"] .message-actions { display: none !important; }
   }
 
-  /* ── 移动端输入框：只保留固定定位，视觉交给 .composer-shell ── */
+  /* ── 移动端输入框：留在文档流底部，只预留安全区与键盘 ── */
   @media (max-width: 768px) {
     .composer-wrap {
-      position: fixed !important;
-      bottom: calc(66px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px))) !important;
-      left: 0 !important; right: 0 !important;
-      width: auto !important;
-      padding: 0 12px !important;
+      position: relative !important;
+      padding: 0 12px max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px), calc(var(--safe-bottom, 0px) + 8px), var(--keyboard-inset, 0px)) !important;
       background: transparent !important;
       border: 0 !important;
       border-radius: 0 !important;
@@ -3411,12 +3411,12 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
   }
 
-  /* ── 4. 底部输入框：0 16px 16px 安全边距 + 24px 大圆角卡片 ── */
+  /* ── 4. 底部输入框：留在文档流，底部预留 Tab 栏与安全区 ── */
   .composer-wrap {
-    position: sticky;
-    bottom: 0;
+    position: relative;
+    bottom: auto;
     z-index: 65;
-    padding: 0 16px max(16px, calc(env(safe-area-inset-bottom, 0px) + 8px), calc(var(--safe-bottom, 0px) + 8px), var(--keyboard-inset, 0px)) !important;
+    padding: 0 16px max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px), calc(var(--safe-bottom, 0px) + 8px), var(--keyboard-inset, 0px)) !important;
     background: transparent;
   }
   .composer {

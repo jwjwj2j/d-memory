@@ -1188,7 +1188,6 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
           </div>
         </div>
         <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话">＋</button>
-        <button class="icon-button danger !grid !h-8 !w-8 !rounded-lg !border-0 !bg-transparent !text-[15px] hover:!bg-white/5" type="button" data-action="delete-conversation" title="删除这段记忆" aria-label="删除这段记忆">⌫</button>
         <span class="context-badge !rounded-md !border-0 !bg-white/[0.04] !px-2 !py-1 !text-[9px] !tracking-[0.08em] !text-muted-foreground/70" data-context-badge>CONTEXT · 10 MSG</span>
       </div>
     </header>
