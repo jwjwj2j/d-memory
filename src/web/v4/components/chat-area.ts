@@ -7,6 +7,10 @@ export interface ChatAreaHost {
   getPanel(tabId: string): HTMLElement | undefined;
   getActiveTabId(): string;
   formatDate(timestamp: number): string;
+  /** 当前标签所属对话的来源；用户消息据此标注原始日期。 */
+  conversationSource(tabId: string): "import" | "api" | undefined;
+  /** 对话级模型名；单条消息没有 model 时作为页眉回退。 */
+  conversationModel(tabId: string): string | undefined;
   isMultiSelect(tabId: string): boolean;
   selectedIndexes(): Set<number>;
 }
@@ -22,8 +26,8 @@ export interface ChatAreaOptions {
 export interface ChatAreaApi {
   /** 全量渲染消息列表（切换对话、数据更新时用）。 */
   renderMessages(tabId: string, messages: UniversalMessage[]): void;
-  /** 插入流式占位气泡（打字点动画）。 */
-  beginStream(tabId: string, index: number): void;
+  /** 插入流式占位气泡（打字点动画）。model 用于卡页眉提前显示模型名。 */
+  beginStream(tabId: string, index: number, model?: string): void;
   /** 增量追加流式文本，内部按帧节流。 */
   appendStreamChunk(tabId: string, chunk: string): void;
   /** 流式结束：取消待渲染帧，补一次最终 Markdown。 */
@@ -44,6 +48,11 @@ const EMPTY_HTML = `<div class="conversation-empty relative mx-auto flex w-full 
       <h2 class="relative z-[1] mb-2 mt-0 text-[19px] font-semibold text-foreground">把一个问题留给记忆</h2>
       <p class="relative z-[1] mx-auto max-w-[440px] text-xs leading-[1.7] text-muted-foreground">回答会与当前对话的历史上下文一起发给模型；结束后自动写入本地记忆库。</p>
     </div>`;
+
+/** token 计量统一千分位，避免页眉数字跳动时宽度突变。 */
+function formatTokenCount(value: number): string {
+  return value.toLocaleString("en-US");
+}
 
 /** Lucide 细描边图标（内联 SVG，无任何图标库依赖）。 */
 const ICONS = {
@@ -105,11 +114,13 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     const usage = message.usage;
     const tokens = usage ? usage.promptTokens + usage.completionTokens : 0;
     const stopped = stoppedMessageIds.has(message.id);
+    // 卡页眉统一口径：模型名 + 「推理完成 · N tokens」+ 时间；停止时改「已停止」。
+    const tokenText = tokens > 0 ? `${stopped ? "已停止" : "推理完成"} · ${formatTokenCount(tokens)} tokens` : "";
     const metaInfo = isUser || isSystem
       ? ""
-      : `<span class="message-model">${escapeHtml(message.model || message.providerName || "local")}</span>
-        ${tokens > 0 ? `<span class="message-tokens">${tokens} tokens</span>` : ""}
-        ${stopped ? `<span class="message-stopped">已停止</span>` : ""}`;
+      : `<span class="message-model">${escapeHtml(message.model || message.providerName || host.conversationModel(tabId) || "本地记忆")}</span>
+        ${tokenText ? `<span class="message-tokens">${escapeHtml(tokenText)}</span>` : ""}
+        ${stopped && !tokenText ? `<span class="message-stopped">已停止</span>` : ""}`;
     // 操作栏内嵌在 meta 行（MEMORY AI [local] 10/15 11:46 之后），靠右对齐。
     // 无底色/无边框/无阴影，仅 hover 消息时淡入；不再绝对定位遮挡正文。
     const inMultiSelect = host.isMultiSelect(tabId) && host.selectedIndexes().size > 0;
@@ -151,13 +162,23 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       : isSystem
         ? "is-system-bubble"
         : "is-ai-bubble";
+    // 用户标签按来源区分：导入历史标注原始消息日期，API 对话保持「用户」。
+    // 导入消息的日期已经写进标签，右侧不再重复时间；也不写「导入于」避免假时间戳。
+    const importedUser = isUser && host.conversationSource(tabId) === "import";
+    const roleLabel = isUser
+      ? importedUser
+        ? `用户 · ${host.formatDate(message.createdAt)}`
+        : "用户"
+      : isSystem
+        ? "SYSTEM"
+        : "MEMORY AI";
     return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body ${isUser ? "items-end" : "items-start"}">
       <header class="message-meta">
-        <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
+        <span class="message-role">${escapeHtml(roleLabel)}</span>
         ${metaInfo}
-        <time>${host.formatDate(message.createdAt)}</time>
+        ${importedUser ? "" : `<time>${host.formatDate(message.createdAt)}</time>`}
       </header>
       ${thinking}
       <div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>
@@ -190,7 +211,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     hardenCodeBlocks(messagesEl);
   }
 
-  function beginStream(tabId: string, index: number): void {
+  function beginStream(tabId: string, index: number, model?: string): void {
     const messagesEl = messagesOf(tabId);
     if (!messagesEl) return;
     messagesEl.querySelector(".conversation-empty")?.remove();
@@ -199,7 +220,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       "beforeend",
       `<article class="message is-assistant is-streaming" data-message-index="${index}">
         <div class="message-body">
-          <header class="message-meta"><span class="message-role">MEMORY AI</span><time>正在生成</time></header>
+          <header class="message-meta"><span class="message-role">MEMORY AI</span><span class="message-model">${escapeHtml(model || "本地记忆")}</span><time>正在生成</time></header>
           <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
         </div>
       </article>`,

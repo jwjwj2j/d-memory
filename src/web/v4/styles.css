@@ -3713,11 +3713,11 @@ html[data-theme="light"] .composer-shell .composer {
   .composer-toolbar .memory-label { display: none; }
   .composer-toolbar-right { flex: 0 0 auto; }
   .composer-toolbar .send-button {
-    width: 56px !important;
-    height: 56px !important;
-    min-width: 56px;
-    border-radius: 18px !important;
-    font-size: 15px !important;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    border-radius: 8px;
+    font-size: 15px;
     font-weight: 600;
   }
   .composer-status { display: none !important; }
@@ -3914,7 +3914,6 @@ html[data-theme="light"] .composer-shell .composer {
 
   /* ── 3. 双模式气泡 ── */
   .message-avatar { display: none !important; }
-  .message-meta { display: none !important; }
   .message { margin: 10px 0 !important; gap: 0 !important; }
   .message-content { max-width: 100%; }
   .message-actions { display: none !important; }
@@ -4073,7 +4072,7 @@ html[data-theme="light"] .composer-shell .composer {
     border-left: 1px solid var(--border);
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
   }
-  #app[data-read-mode="read"] .conversation-body { padding: 0 20px 24px !important; }
+  #app[data-read-mode="read"] .conversation-body { padding: 14px 20px 32px !important; }
   #app[data-read-mode="read"] .message.is-user .message-content {
     background: rgba(0, 0, 0, 0.045) !important;
     color: var(--text) !important;
@@ -4196,23 +4195,23 @@ html[data-theme="light"] .composer-shell .composer {
   .composer-toolbar { flex-wrap: nowrap !important; align-items: center !important; gap: 8px !important; }
   .composer-toolbar-left { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: nowrap; align-items: center; gap: 10px; }
   .composer-toolbar-right { flex: 0 0 auto; }
-  /* 发送键：flex 居中 + 去 line-height，避免文字下偏 */
+  /* 发送键：Stitch 口径 32×32 / 圆角 8，flex 居中避免下偏 */
   .send-button,
   .composer-toolbar .send-button {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    width: 40px !important;
-    height: 40px !important;
-    min-width: 40px !important;
-    padding: 0 !important;
-    border-radius: 50% !important;
-    line-height: 1 !important;
-    font-size: 18px !important;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    padding: 0;
+    border-radius: 8px;
+    line-height: 1;
+    font-size: 15px;
     font-weight: 600;
   }
-  .composer-toolbar .send-label { display: none !important; }
-  .composer-toolbar .send-key { display: inline !important; font-size: 18px !important; line-height: 1 !important; }
+  .composer-toolbar .send-label { display: none; }
+  .composer-toolbar .send-key { display: inline-flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; }
 
   /* ── 5. 长按消息操作表 ── */
   .action-sheet {
@@ -4277,8 +4276,11 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-page-body { padding: 14px 16px calc(92px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
   .mobile-chart-card { overflow: hidden; }
   .mobile-insights-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0; max-width: none; }
-  #mobile-insights .chart-card { width: 100%; overflow: hidden; padding: 12px !important; }
-  #mobile-insights .heatmap-chart,
+  /* 热力图 53 周在 390px 下会挤成竖线：固定画布宽度，卡片内横向滑动 */
+  #mobile-insights .chart-card { width: 100%; overflow-x: auto; overflow-y: hidden; padding: 12px !important; -webkit-overflow-scrolling: touch; }
+  /* 横向滑动时标题钉在左侧，不被热力图一起推走 */
+  #mobile-insights .chart-card .chart-head { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+  #mobile-insights .heatmap-chart { width: 660px !important; height: 200px !important; overflow: visible; }
   #mobile-insights .wordcloud-chart { width: 100% !important; height: 240px !important; overflow: hidden; }
   .mobile-insights-entry { width: 100%; padding: 11px; }
   .mobile-insight-actions { margin-left: auto; display: flex; align-items: center; }
@@ -4419,12 +4421,28 @@ html[data-theme="light"] .composer-shell .composer {
     padding: 10px 14px !important;
     font-size: 15px !important;
   }
+  /* 对话态（M2）：AI 卡内模型头 + token；边框由外层 body 承载，正文透明 */
+  #app[data-read-mode="chat"] .message.is-assistant .message-body {
+    max-width: 88%;
+    padding: 10px 12px 12px;
+    background: var(--bubble-ai);
+    border: 1px solid var(--border);
+    border-radius: 12px 12px 12px 0;
+  }
+  #app[data-read-mode="chat"] .message.is-assistant .message-meta {
+    width: 100%;
+    margin-bottom: 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-soft);
+    opacity: .9;
+  }
   #app[data-read-mode="chat"] .message.is-assistant .message-content {
-    background: var(--bubble-ai) !important;
+    width: 100%;
+    background: transparent !important;
     color: var(--bubble-ai-text) !important;
-    border: 1px solid var(--border) !important;
-    border-radius: 12px 12px 12px 0 !important;
-    padding: 12px 14px !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
     font-size: 15px !important;
   }
 
@@ -4631,6 +4649,181 @@ html[data-theme="light"] .message.is-user .message-content {
   #app .conversation-panel .messages { gap: 28px; }
 }
 
+
+/* ================================================================== */
+/* 第四轮：M2 卡页眉 / M3 杂志式阅读 / M4 洞察补充卡                     */
+/* ================================================================== */
+
+/* M2：Composer 工具栏对齐 —— 左模型/记忆/模板，右状态 + 发送，32×32 方键 */
+.composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 10px; }
+.composer-toolbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; }
+.composer-toolbar-right { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+.composer-toolbar .memory-toggle,
+.composer-toolbar .template-button { display: inline-flex; align-items: center; justify-content: center; height: 28px; }
+.composer-toolbar .send-button,
+.composer-toolbar .stop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0;
+  border-radius: 8px;
+}
+.composer-toolbar .send-key { display: inline-flex; align-items: center; justify-content: center; margin-left: 0; }
+.composer-toolbar .send-key svg { width: 16px; height: 16px; }
+.composer-toolbar .stop-button svg { width: 12px; height: 12px; }
+
+/* M2：AI 卡页眉（模型名 / 推理完成 · N tokens）在卡内保持单行、数字对齐 */
+.message-meta .message-role { white-space: nowrap; }
+.message-meta .message-model,
+.message-meta .message-tokens { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message-meta time { white-space: nowrap; flex: 0 0 auto; }
+
+/* M4：周期筛选分段控件 */
+.range-pills { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+.range-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+}
+.range-pill:hover { color: var(--text); border-color: var(--border-soft); }
+.range-pill.is-active { background: var(--primary-soft); border-color: var(--accent); color: var(--accent); }
+
+/* M4：热力图图例（纯 HTML，五级色阶：空 / 15% / 30% / 50% / 80%） */
+.heat-legend { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 18px 14px; color: var(--text-muted); font-size: 10px; }
+.heat-legend .heat-cell { display: inline-block; width: 10px; height: 10px; border: 1px solid var(--border-soft); border-radius: 2px; }
+.heat-cell.is-empty { background: rgba(139, 148, 158, .10); }
+.heat-cell.is-l1 { background: rgba(77, 107, 254, .15); }
+.heat-cell.is-l2 { background: rgba(77, 107, 254, .30); }
+.heat-cell.is-l3 { background: rgba(77, 107, 254, .50); }
+.heat-cell.is-l4 { background: rgba(77, 107, 254, .80); }
+html[data-theme="light"] .heat-cell.is-empty { background: #F3F4F6; border-color: #E5E7EB; }
+
+/* M4：数据源占比 + 关键词分布卡 */
+.source-card { grid-column: span 5; }
+.keyword-card { grid-column: span 7; }
+.keyword-chart { height: 260px; margin: 0 4px 8px; }
+.source-share { display: flex; flex-direction: column; gap: 16px; padding: 8px 18px 20px; }
+.source-share-row { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.source-share-label { flex: 0 0 64px; color: var(--text); }
+.source-share-track { flex: 1 1 auto; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--text) 10%, transparent); overflow: hidden; }
+.source-share-fill { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.source-share-row:nth-child(2) .source-share-fill { background: color-mix(in srgb, var(--accent) 48%, transparent); }
+.source-share-value { flex: 0 0 72px; text-align: right; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.source-share-empty { margin: 0; padding: 6px 18px 18px; color: var(--text-muted); font-size: 12px; }
+
+/* M3：杂志式阅读 —— 编号章节、章节分隔线、更舒展的段落节奏 */
+@media (min-width: 769px) {
+  #app .conversation-panel .messages { gap: 40px; counter-reset: chapter; }
+  #app .conversation-panel .message.is-user { counter-increment: chapter; }
+  #app .conversation-panel .message.is-user .message-body {
+    width: 100%;
+    padding-top: 22px;
+    border-top: 1px solid var(--border-soft);
+  }
+  #app .conversation-panel .messages > .message.is-user:first-child .message-body {
+    padding-top: 0;
+    border-top: 0;
+  }
+  #app .conversation-panel .message.is-user .message-meta::before {
+    content: counter(chapter, decimal-leading-zero);
+    color: var(--accent);
+    font-weight: 600;
+    letter-spacing: .08em;
+    margin-right: 6px;
+  }
+  #app .conversation-panel .message.is-assistant .message-content { font-size: 15px; line-height: 1.85; }
+  #app .conversation-panel .message.is-assistant .message-content p { margin: 0 0 14px; }
+  #app .conversation-panel .message.is-assistant .message-content h2 { margin: 1.5em 0 .6em; font-size: 18px; }
+  #app .conversation-panel .message.is-assistant .message-content h3 { margin: 1.3em 0 .5em; font-size: 16px; }
+}
+
+@media (max-width: 768px) {
+  /* 手机「目录」浮层：列表项与桌面大纲共用结构，只补浮层内边距 */
+  #app[data-read-mode="read"][data-read-toc="open"] .conv-outline .outline-list { padding-top: 4px; }
+  #app[data-read-mode="read"][data-read-toc="open"] .outline-item { width: 100%; text-align: left; }
+
+  /* M2：对话态页眉保持可见；模型与 token 允许换行，不截断成「本…」 */
+  #app[data-read-mode="chat"] .message-meta,
+  #app[data-read-mode="read"] .message-meta { flex-wrap: wrap; gap: 4px 8px; }
+  /* 手机上「MEMORY AI」与头像/语境重复，页眉只留模型、token 与时间 */
+  #app[data-read-mode="chat"] .message.is-assistant .message-role,
+  #app[data-read-mode="read"] .message.is-assistant .message-role { display: none; }
+  #app[data-read-mode="chat"] .message-meta .message-model,
+  #app[data-read-mode="chat"] .message-meta .message-tokens,
+  #app[data-read-mode="read"] .message-meta .message-model,
+  #app[data-read-mode="read"] .message-meta .message-tokens {
+    flex: 0 0 auto;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  /* M3：阅读态杂志排版 —— 编号章节 + 分隔线 + 舒展间距 */
+  #app[data-read-mode="read"] .messages { counter-reset: chapter; gap: 34px; padding-top: 8px; }
+  #app[data-read-mode="read"] .message.is-user { counter-increment: chapter; }
+  /* 杂志流一律左对齐：提问块占满正文宽度，不再按气泡习惯靠右 */
+  #app[data-read-mode="read"] .message.is-user .message-body { width: 100%; align-items: flex-start; }
+  #app[data-read-mode="read"] .message.is-user .message-meta { justify-content: flex-start; opacity: 1; margin-bottom: 6px; }
+  #app[data-read-mode="read"] .message.is-user .message-content { width: 100%; max-width: 100%; }
+  #app[data-read-mode="read"] .message.is-user .message-meta::before {
+    content: counter(chapter, decimal-leading-zero);
+    color: var(--accent);
+    font-weight: 600;
+    letter-spacing: .08em;
+    margin-right: 6px;
+  }
+  #app[data-read-mode="read"] .message.is-user .message-body::before {
+    content: "";
+    display: block;
+    width: 100%;
+    height: 1px;
+    margin-bottom: 14px;
+    background: var(--border-soft);
+  }
+  #app[data-read-mode="read"] .messages > .message:first-child .message-body::before { display: none; }
+  #app[data-read-mode="read"] .message.is-assistant .message-meta {
+    width: 100%;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-soft);
+    opacity: .9;
+  }
+  #app[data-read-mode="read"] .message.is-assistant .message-content { font-size: 15px; line-height: 26px; }
+  #app[data-read-mode="read"] .message-content p { margin: 0 0 13px; }
+  #app[data-read-mode="read"] .message-content > :last-child { margin-bottom: 0; }
+
+  /* M4：手机洞察页补充卡与真实搜索入口 */
+  .mobile-recall { height: 44px; padding: 0 6px 0 12px; border-radius: 22px; }
+  .mobile-recall .button.primary { height: 32px; padding: 0 14px; border-radius: 16px; font-size: 12px; }
+  /* 图例跟着热力图的横向滚动钉在左侧 */
+  #mobile-insights .heat-legend { position: sticky; left: 0; justify-content: flex-start; width: fit-content; padding: 2px 0 12px; background: var(--panel); }
+  .mobile-range-pills {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    margin: 0 -16px;
+    padding: 0 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .mobile-range-pills::-webkit-scrollbar { display: none; }
+  .mobile-range-pills .range-pill { flex: 0 0 auto; height: 28px; padding: 0 10px; font-size: 11px; }
+  .source-card,
+  .keyword-card { grid-column: 1 / -1; }
+  #mobile-insights .keyword-chart { width: 100%; height: 220px; }
+  #mobile-insights .source-share { padding: 4px 4px 12px; gap: 12px; }
+}
 
 .hidden,
 [hidden] {

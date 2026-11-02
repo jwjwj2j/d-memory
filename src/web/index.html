@@ -636,7 +636,13 @@
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="10" height="10" rx="1"/></svg>
       </button>
       <div class="mobile-page-body">
+        <form class="dashboard-recall mobile-recall" data-mrecall-form>
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="mobile-recall-input" type="search" autocomplete="off" placeholder="描述你的想法，我来帮你回忆" aria-label="描述你的想法，我来帮你回忆" />
+          <button class="button primary" type="submit">回忆</button>
+        </form>
         <nav class="platform-pills mobile-platform-pills" data-mplatform-pills aria-label="按平台筛选"></nav>
+        <nav class="range-pills mobile-range-pills" data-mrange-pills aria-label="按周期筛选"></nav>
         <div class="stats-grid mobile-insights-stats">
           <article class="stat-card"><span class="stat-label">对话数</span><strong data-mstat="conversations">0</strong><span class="stat-foot">本地对话</span></article>
           <article class="stat-card"><span class="stat-label">消息数</span><strong data-mstat="messages">0</strong><span class="stat-foot">API + 导入</span></article>
@@ -646,10 +652,27 @@
         <section class="chart-card">
           <header class="chart-head"><div><h2>活跃度热力图</h2><p>最近 365 天 · 每天的消息密度</p></div><span class="chart-tag">365 DAYS</span></header>
           <div class="heatmap-chart" data-mchart="heatmap"></div>
+          <div class="heat-legend" aria-label="活跃度图例：较少到较密集">
+            <span>较少</span>
+            <i class="heat-cell is-empty" aria-hidden="true"></i>
+            <i class="heat-cell is-l1" aria-hidden="true"></i>
+            <i class="heat-cell is-l2" aria-hidden="true"></i>
+            <i class="heat-cell is-l3" aria-hidden="true"></i>
+            <i class="heat-cell is-l4" aria-hidden="true"></i>
+            <span>较密集</span>
+          </div>
         </section>
         <section class="chart-card">
           <header class="chart-head"><div><h2>记忆关键词</h2><p>只统计你的提问，按 TF-IDF 排序</p></div><span class="chart-tag">TF-IDF</span></header>
           <div class="wordcloud-chart" data-mchart="wordcloud"></div>
+        </section>
+        <section class="chart-card">
+          <header class="chart-head"><div><h2>数据源占比</h2><p>API 生成与导入历史的对话占比</p></div><span class="chart-tag">SOURCE</span></header>
+          <div class="source-share" data-msource-share></div>
+        </section>
+        <section class="chart-card">
+          <header class="chart-head"><div><h2>关键词分布</h2><p>TF-IDF 权重最高的 8 个词</p></div><span class="chart-tag">TOP 8</span></header>
+          <div class="keyword-chart" data-mchart="keywords"></div>
         </section>
       </div>
     </section>

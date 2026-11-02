@@ -44,7 +44,7 @@ export interface ComposerHost {
   conversationTitle(conversation: UniversalConversation): string;
   formatDate(timestamp: number): string;
   messageHtml(message: UniversalMessage, index: number): string;
-  beginStream(tabId: string, index: number): void;
+  beginStream(tabId: string, index: number, model?: string): void;
   appendStreamChunk(tabId: string, chunk: string): void;
   finishStream(tabId: string): void;
   markStopped(messageId: string): void;
@@ -111,10 +111,10 @@ export function createComposer(host: ComposerHost): ComposerApi {
           <span class="context-status" data-context-status hidden></span>
           <span class="inherit-warning" data-inherit-warning hidden>完整分支会发送全部历史，Token 成本可能显著增加</span>
         </div>
-        <div class="composer-toolbar !border-t-0 !px-2.5 !pb-2.5 !pt-1">
-          <div class="composer-toolbar-left !gap-1">
+        <div class="composer-toolbar">
+          <div class="composer-toolbar-left">
             <select class="provider-select" data-provider-select aria-label="切换模型提供商">${host.providerOptionsHtml()}</select>
-            <button type="button" class="memory-toggle is-on !px-2" data-action="toggle-memory" role="switch" aria-checked="true" title="挂载历史记忆">
+            <button type="button" class="memory-toggle is-on" data-action="toggle-memory" role="switch" aria-checked="true" title="挂载历史记忆">
               <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
               <span class="memory-label">记忆</span>
             </button>
@@ -122,12 +122,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
             </button>
           </div>
-          <div class="composer-toolbar-right !gap-2.5">
+          <div class="composer-toolbar-right">
             <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
             <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tabId)}" title="发送" aria-label="发送">
-              <span class="send-key">↑</span>
+              <span class="send-key" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>
             </button>
-            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tabId)}" hidden>停止</button>
+            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tabId)}" title="停止生成" aria-label="停止生成" hidden><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
           </div>
         </div>
         </div>
@@ -398,7 +398,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       };
       conversation.messages.push(assistantMessage);
       const assistantIndex = conversation.messages.length - 1;
-      host.beginStream(tabId, assistantIndex);
+      host.beginStream(tabId, assistantIndex, provider.model);
 
       updateStreamingUi(tabId, true, "正在生成…");
       host.renderTabs();
