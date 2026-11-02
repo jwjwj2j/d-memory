@@ -1203,6 +1203,9 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   panelsEl.append(section);
   panelState.set(tab.id, { element: section });
   refreshConversationPanel(tab);
+  if (!tab.scrollTop) {
+    window.requestAnimationFrame(() => chatArea.scrollToBottom(tab.id));
+  }
   return section;
 }
 

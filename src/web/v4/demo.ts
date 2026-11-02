@@ -28,6 +28,42 @@ function conversation(
     messages.push(message("user", user, at));
     messages.push(message("assistant", assistant, at + 30_000));
   });
+  // 内置示例补齐 WP3 需要演示的状态：思考、引用、版本、Token 用量。
+  const assistants = messages.filter((item) => item.role === "assistant");
+  assistants.forEach((item) => {
+    item.usage = { promptTokens: 280, completionTokens: 160, totalTokens: 440 };
+  });
+  if (id === "demo-memory") {
+    if (assistants[0]) {
+      assistants[0].thinking =
+        "用户强调数据不出本机。先把三层边界写清楚：本地存储、可替换 API、上下文装配器；不要引入云同步。";
+    }
+    if (assistants[2]) {
+      assistants[2].memoryRefs = [
+        { conversationId: "demo-prompt", title: "提示词模板怎么沉淀", snippet: "把好回答抽象成可复用模板。", score: 0.82 },
+        { conversationId: "demo-guard", title: "商业级防呆清单", snippet: "错误态与撤销要明确。", score: 0.64 },
+        { conversationId: "demo-import", title: "离线资料怎么整理", snippet: "导入后重算统计与词云。", score: 0.51 },
+        { conversationId: "demo-reading", title: "长文阅读的排版原则", snippet: "正文 16–17px、行高 1.8。", score: 0.33 },
+      ];
+    }
+    if (assistants[3]) {
+      assistants[3].alternatives = [
+        {
+          id: "demo-alt-1",
+          content: "重点是「可解释的记忆」：不要把所有历史一次性塞给模型，而是让每次回答都能说明参考了哪两篇本地记录，并允许用户回看原文。",
+          createdAt: created + 3 * 90_000 + 30_000,
+          model: "deepseek-chat",
+        },
+        {
+          id: "demo-alt-2",
+          content: "重点有三条：本地优先、按需检索、引用可回溯。做到这三点，用户才会信任这个记忆库。",
+          createdAt: created + 3 * 90_000 + 40_000,
+          model: "deepseek-chat",
+        },
+      ];
+      assistants[3].activeVariant = 0;
+    }
+  }
   return {
     id,
     title,

@@ -94,7 +94,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       input.style.height = `${Math.min(Math.max(input.scrollHeight, 44), max)}px`;
       return;
     }
-    input.style.height = `${Math.min(Math.max(input.scrollHeight, 100), 260)}px`;
+    input.style.height = `${Math.min(Math.max(input.scrollHeight, 100), Math.round(window.innerHeight * 0.4))}px`;
   }
 
   function renderMarkup(tabId: string): string {
@@ -104,9 +104,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
         <span>内容较长，是否先提炼摘要以节省 API 费？</span>
         <button type="button" class="text-button" data-action="summary">提炼摘要</button>
       </div>
-      <div class="composer-shell w-full rounded-3xl">
-        <div class="composer relative z-[1] rounded-[22px] border border-solid border-white/[0.06] bg-black/40 backdrop-blur-2xl shadow-[0_8px_32px_rgba(0,0,0,0.45)] transition-all">
-        <textarea class="composer-input !border-0 !bg-transparent focus:!ring-0 focus:!outline-none" data-composer rows="1" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
+      <div class="composer-shell">
+        <div class="composer">
+        <textarea class="composer-input" data-composer rows="1" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
         <div class="composer-inline-hints">
           <span class="context-status" data-context-status hidden></span>
           <span class="inherit-warning" data-inherit-warning hidden>⚠ 完整分支会发送全部历史，Token 成本可能显著增加</span>
@@ -118,14 +118,16 @@ export function createComposer(host: ComposerHost): ComposerApi {
               <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
               <span class="memory-label">记忆</span>
             </button>
-            <button type="button" class="template-button !px-2" data-action="open-templates" title="调用提示词模板" aria-label="调用提示词模板">⚡</button>
+            <button type="button" class="template-button" data-action="open-templates" title="调用提示词模板" aria-label="调用提示词模板">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+            </button>
           </div>
           <div class="composer-toolbar-right !gap-2.5">
             <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
-            <button class="send-button flex items-center justify-center !h-9 !w-9 !rounded-full !p-0 !text-white shadow-[0_0_20px_rgba(47,129,247,0.35)] transition-transform hover:!scale-105" type="button" data-action="send" data-tab="${escapeHtml(tabId)}" title="发送" aria-label="发送">
-              <span class="send-key !ml-0 !opacity-100">↑</span>
+            <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tabId)}" title="发送" aria-label="发送">
+              <span class="send-key">↑</span>
             </button>
-            <button class="stop-button flex items-center justify-center !h-9 !rounded-full !px-3" type="button" data-action="stop" data-tab="${escapeHtml(tabId)}" hidden>停止生成</button>
+            <button class="stop-button" type="button" data-action="stop" data-tab="${escapeHtml(tabId)}" hidden>停止</button>
           </div>
         </div>
         </div>
