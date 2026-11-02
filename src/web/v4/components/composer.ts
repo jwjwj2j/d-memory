@@ -47,6 +47,7 @@ export interface ComposerHost {
   beginStream(tabId: string, index: number): void;
   appendStreamChunk(tabId: string, chunk: string): void;
   finishStream(tabId: string): void;
+  markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
   refreshConversationPanel(tab: TabState): void;
   reloadConversations(render?: boolean): Promise<void>;
@@ -457,6 +458,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
             assistantMessage.usage = tokenUsage;
             host.recordUsage(provider, tokenUsage);
           }
+          host.markStopped(assistantMessage.id);
         } else if (assistantMessage) {
           conversation.messages = conversation.messages.filter((item) => item.id !== assistantMessage?.id);
         }

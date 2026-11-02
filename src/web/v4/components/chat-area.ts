@@ -28,6 +28,8 @@ export interface ChatAreaApi {
   appendStreamChunk(tabId: string, chunk: string): void;
   /** 流式结束：取消待渲染帧，补一次最终 Markdown。 */
   finishStream(tabId: string): void;
+  /** 标记某条回答被用户手动停止，渲染时显示「已停止」。 */
+  markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
   scrollToTop(tabId: string): void;
   /** 单条消息 HTML（Composer 追加用户消息时复用）。 */
@@ -57,6 +59,8 @@ const ICONS = {
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
   const streams = new Map<string, { latest: string; frame: number }>();
+  /** 被手动停止的回答 id；仅本会话内有效，用于渲染「已停止」标记。 */
+  const stoppedMessageIds = new Set<string>();
 
   function panelOf(tabId: string): HTMLElement | undefined {
     return host.getPanel(tabId);
@@ -80,20 +84,32 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
+    const shownRefs = refs.slice(0, 3);
     const memoryRefs = refs.length
-      ? `<details class="memory-refs">
-        <summary>📎 已参考 ${refs.length} 篇本地记忆</summary>
-        <div class="memory-ref-list">
-          ${refs
-            .map(
-              (ref) => `<button type="button" class="memory-ref" data-memory-conversation="${escapeHtml(ref.conversationId)}">
-                <span>${escapeHtml(ref.title)}</span><span>打开记忆 →</span>
-              </button>`,
-            )
-            .join("")}
-        </div>
+      ? `<div class="message-refs">
+        ${shownRefs
+          .map(
+            (ref) =>
+              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}">来自《${escapeHtml(ref.title)}》</button>`,
+          )
+          .join("")}
+        ${refs.length > 3 ? `<span class="message-ref-more" title="还有 ${refs.length - 3} 条">…</span>` : ""}
+      </div>`
+      : "";
+    const thinking = message.thinking?.trim()
+      ? `<details class="message-thinking">
+        <summary>思考过程</summary>
+        <div class="message-thinking-body">${escapeHtml(message.thinking)}</div>
       </details>`
       : "";
+    const usage = message.usage;
+    const tokens = usage ? usage.promptTokens + usage.completionTokens : 0;
+    const stopped = stoppedMessageIds.has(message.id);
+    const metaInfo = isUser || isSystem
+      ? ""
+      : `<span class="message-model">${escapeHtml(message.model || message.providerName || "local")}</span>
+        ${tokens > 0 ? `<span class="message-tokens">${tokens} tokens</span>` : ""}
+        ${stopped ? `<span class="message-stopped">已停止</span>` : ""}`;
     // 操作栏内嵌在 meta 行（MEMORY AI [local] 10/15 11:46 之后），靠右对齐。
     // 无底色/无边框/无阴影，仅 hover 消息时淡入；不再绝对定位遮挡正文。
     const inMultiSelect = host.isMultiSelect(tabId) && host.selectedIndexes().size > 0;
@@ -131,17 +147,19 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     // 只保留形状/间距类名；气泡颜色统一交给 styles.css 的 --bubble-* 变量，
     // 否则带 ! 前缀的 Tailwind 类会生成 !important，压掉亮色主题的覆盖规则。
     const bubbleClass = isUser
-      ? "!bg-white/[0.045] !text-foreground !border-0 !shadow-none !rounded-xl !rounded-br-md !px-3.5 !py-2.5 !max-w-[75%]"
+      ? "is-user-bubble"
       : isSystem
-        ? "!bg-transparent !border-0 !shadow-none !p-0 !max-w-none"
-        : "!bg-transparent !text-foreground !border-0 !shadow-none !backdrop-blur-none !p-0 !max-w-none leading-[1.85] space-y-4";
-    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""} w-full !flex !items-start !gap-3 ${isUser ? "!justify-end" : "!justify-start"}" data-message-index="${index}" data-longpress-message="${index}">
+        ? "is-system-bubble"
+        : "is-ai-bubble";
+    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""} w-full !flex !items-start !gap-3 ${isUser ? "!justify-end" : "!justify-start"}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
+    <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body !flex !flex-col !min-w-0 ${isUser ? "!items-end" : "!items-start !w-full"}">
       <header class="message-meta">
         <span class="message-role">${isUser ? "YOU" : isSystem ? "SYSTEM" : "MEMORY AI"}</span>
-        ${!isUser && !isSystem ? `<span class="message-provider">[${escapeHtml(message.providerName || message.model || "local")}]</span>` : ""}
+        ${metaInfo}
         <time>${host.formatDate(message.createdAt)}</time>
       </header>
+      ${thinking}
       <div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>
       ${variantsHtml}
       ${memoryRefs}
@@ -162,9 +180,9 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     if (host.isMultiSelect(tabId) && host.selectedIndexes().size > 0) {
       const bar = `<div class="multiselect-bar">
           <span class="multiselect-count">已选 ${host.selectedIndexes().size} 条</span>
-          <button type="button" class="btn btn-sm" data-action="batch-copy">📋 批量复制</button>
-          <button type="button" class="btn btn-sm" data-action="batch-fork">🍴 用选中创建分支</button>
-          <button type="button" class="btn btn-sm btn-danger" data-action="batch-delete-messages">🗑️ 批量删除</button>
+          <button type="button" class="btn btn-sm" data-action="batch-copy">批量复制</button>
+          <button type="button" class="btn btn-sm" data-action="batch-fork">用选中创建分支</button>
+          <button type="button" class="btn btn-sm btn-danger" data-action="batch-delete-messages">批量删除</button>
           <button type="button" class="btn btn-sm btn-ghost" data-action="exit-multiselect">取消</button>
         </div>`;
       messagesEl.insertAdjacentHTML("afterbegin", bar);
@@ -268,6 +286,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     beginStream,
     appendStreamChunk,
     finishStream,
+    markStopped: (messageId) => stoppedMessageIds.add(messageId),
     scrollToBottom,
     scrollToTop,
     messageHtml,

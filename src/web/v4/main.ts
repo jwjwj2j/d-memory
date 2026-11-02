@@ -559,6 +559,7 @@ const composer = createComposer({
   beginStream: (tabId, index) => chatArea.beginStream(tabId, index),
   appendStreamChunk: (tabId, chunk) => chatArea.appendStreamChunk(tabId, chunk),
   finishStream: (tabId) => chatArea.finishStream(tabId),
+  markStopped: (messageId) => chatArea.markStopped(messageId),
   scrollToBottom: (tabId) => chatArea.scrollToBottom(tabId),
   refreshConversationPanel: (tab) => refreshConversationPanel(tab),
   reloadConversations: (render) => reloadConversations(render),
