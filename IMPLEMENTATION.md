@@ -2,7 +2,7 @@
 
 > 目标：把 `stitch/` 的「星辰 / 冬季」双主题落到现有 v4 前端。
 > 原则：只改 DOM 结构、CSS、图标与文案；不改数据、API、存储、导入导出等 TS 业务逻辑；不引入 React。
-> 本文是唯一事实源。`DESIGN.md` 仍含旧词汇与 980/700 断点，冲突时以本文与 `REQUIREMENTS.md` 为准。
+> 本文是唯一事实源。`DESIGN.md` 为空，视觉口径以 `stitch/design-systems/*` 与 `stitch/screens/` 基准图为准；冲突时以本文与 `REQUIREMENTS.md` 为准。
 
 基线：分支 `feat/ui-v5`，起点提交 `chore: baseline before ui v5`。
 当前规模：`main.ts` 3368 行、`styles.css` 3689 行、`index.html` 485 行、`components/` 三件共 1416 行。
@@ -13,14 +13,14 @@
 
 **节奏**
 
-1. 分两阶段。阶段 1 = token + 侧栏 + Tab + 消息区 + Composer + Dashboard 最小壳 + 移动端仅 token；阶段 2 = 洞察图表细节、设置页、移动端结构。
-2. Dashboard 阶段 1 只做：统计卡、平台胶囊、热力图容器、空态重画；`buildHeatmap` 聚合与 ECharts 交互逻辑不动。
-3. 移动端阶段 1 只收颜色 / 圆角 / 阴影 / 安全区，布局留到阶段 2。
+1. **全盘落地**（Q1）：D1–D5 桌面 + M1–M6 移动全部按 stitch 实现。“先桌面后移动”只是施工顺序，不再是交付边界；仍一 WP 一 commit。
+2. Dashboard 全量：统计卡、9 平台胶囊（含真实筛选）、热力图、词云、最近记忆、空态；`buildHeatmap` 聚合与 ECharts 交互逻辑不动，只加可选 `platform` 只读筛选（Q7）。
+3. 移动端全量结构改造（Q9）：3 个一级 Tab + 全屏阅读 + 扫码沿用 `lan-sync`。
 
 **范围与词汇**
 
 4. 删除全部臆造能力与词汇：记忆地图 / 记忆单元 / 向量切片 / 自动向量化 / 增量索引 / Ollama / Claude 直连 / `v1.0.4` 角标 /「敬请期待」占位。全仓无对应实现代码（embedding 相关 grep 仅命中一条 CSS 注释）。
-5. 命名：产品名保留「AI 记忆中枢」；`dashboard` Tab 名 **洞察**，页标题 **统计**；`TabState.kind` 仍只有 `dashboard | conversation | search`。
+5. 命名：产品名保留「AI 记忆中枢」；`dashboard` Tab 名 **洞察**，页标题 **统计**；`TabState.kind` 扩为四种：`dashboard | conversation | search | settings`（Q6，R14 同步更新）。
 6. 后端边界：只允许新增**只读派生函数**；不碰 `db.ts`、存储 schema、`types.ts` 存储结构、Tauri command、双轨存储。
 7. 不保留旧版水墨主题作为第三套主题。
 8. 删除设置页「9 平台开关」：v4 全仓无 `enabledPlatforms` 引用，是无效控件。
@@ -33,14 +33,22 @@
 12. 组件只渲染，事件绑定留在 `main.ts`；新元素统一 `data-action` 委托。不引入 React，不重构既有绑定。
 13. 一 WP 一 commit（`feat(ui): wp0 token replacement` 式）。
 14. 入库：`stitch/`、`DESIGN.md`、`IMPLEMENTATION.md`、`AGENTS.md`、`docs/agents/`；`visual-audit/`、`.tmp/`、`.idea/` 进 `.gitignore`（已完成）。
-15. 阶段 1 验收通过 → 合回 `master` + tag `v4.1.0-ui`；不引入 Playwright。
-16. 验收：逐屏肉眼对照 + `DESIGN.md` 第 12 节 15 条 + `npm run typecheck` + `npm run build:web` 双绿。
+15. 全量验收通过 → 合回 `master` + tag `v4.1.0-ui`；不引入 Playwright。
+16. 验收：逐屏肉眼对照 `stitch/screens/` 基准图 + `REQUIREMENTS.md` 口径 + `npm run typecheck` + `npm run build:web` 双绿。
 
 **追加裁决（用户已确认）**
 
 - **C2**：允许修改 `buildHeatmapOption` / `buildWordCloudOption` 里的**颜色常量与字号**，必须去掉紫色与旧 GitHub 蓝，换成 `#4D6BFE` 体系；聚合逻辑不动。
 - **C3**：删除设置页「9 平台开关」。
 - 导入幂等已验证：`import.ts` 用 `import:<platform>:<sessionId>` 稳定 id 去重，无需额外处理。
+
+**第二轮裁决（Q6–Q10，2026-11-02 用户确认）**
+
+17. 设置从弹窗改为 Tab：新增 `settings` kind，桌面与移动共用；R14 改为四类。
+18. 平台胶囊必须有真实行为：只读派生函数加可选 `platform` 参数，联动统计卡 / 热力图 / 最近记忆；不改聚合口径与存储。
+19. 最近记忆纳入洞察页：`memoryRefs` 最多的 3 条，点击跳阅读 Tab；无数据隐藏整卡；删除「查看全部归档」假链接。
+20. 移动端 M1–M6 全做，一级 Tab 改「对话 / 洞察 / 设置」；M2 只作对话内直连态；扫码沿用 `lan-sync`。
+21. stitch 未覆盖页（回收站、提供商编辑、分支/模板、激活、Token 明细）只套 token 与组件语言，保留业务结构。
 
 ---
 
@@ -70,10 +78,11 @@
 **关键位置**
 
 - 主题解析：`main.ts` L250–254（`resolvedTheme()` + `matchMedia`）；L256–267（`applyTheme()`）；L269–273（`setTheme()`）。默认 `system`。
-- Tab 列表：`main.ts` L632–653（`renderTabs()`）、L655–693（`setActiveTab()`）；Tab 状态与 `DASHBOARD_TAB`：L80、L110。
-- Dashboard 数据：`main.ts` L913–930（`buildDashboardStats()`）。
-- 热力图：`main.ts` L938–999（`buildHeatmapOption()`）。
+- Tab 列表：`main.ts` L632–653（`renderTabs()`）、L655–693（`setActiveTab()`）；Tab 状态与 `DASHBOARD_TAB`：L80、L110。新增 `settings` kind 后，这三处与面板挂载需同时支持设置 Tab（Q6）。
+- Dashboard 数据：`main.ts` L913–930（`buildDashboardStats()`），增加可选 `platform` 参数（Q7）。
+- 热力图：`main.ts` L938–999（`buildHeatmapOption()`），筛选沿用同一 `platform` 参数，聚合口径不变。
 - 词云：`main.ts` L1000–1073（`buildWordCloudOption()`）。
+- 最近记忆：`messages.memoryRefs`（`types.ts` L49）派生，只读，新增 3 条选取函数（Q8）。
 - Dashboard 面板模板与初始化：`main.ts` L1074–1124（`ensureDashboardPanel()`）；L1126–1139（`refreshDashboard()`）。
 - 对话面板：`main.ts` L1145–1194（`ensureConversationPanel()`）；大纲 L1195–1247；正文刷新 L1310–1360。
 - Token 用量：`main.ts` L700–721（`recordUsage()`）；`src/web/stats.ts` `computeStats`。
@@ -99,7 +108,7 @@
 | Dashboard 页标题 | 统计 | 你的记忆地图 |
 | 数据来源 | API 对话、导入历史 | 向量切片、自动向量化、增量索引 |
 | 模型提供商 | DeepSeek / Kimi / 自定义 | Ollama、Claude 直连、书生 |
-| 移动端 Tab | 对话 / 洞察 / 设置（阶段 2 结构） | 记忆、大脑 |
+| 移动端 Tab | 对话 / 洞察 / 设置 | 记忆、大脑 |
 
 平台白名单 9 个（`src/web/app-settings.ts` L14–24）：deepseek、chatgpt、claude、gemini、kimi、doubao、yuanbao、qwen、glm。
 提供商预设 3 个（`src/web/v4/types.ts` L114）：`deepseek | kimi | custom`。
@@ -216,7 +225,7 @@
 
 ## 5. 工作包
 
-### 阶段 1
+### 桌面端（先做）
 
 #### WP0 基础层（必须先做，只动 token 层）
 
@@ -231,15 +240,18 @@
 - [ ] `tailwind.config.cjs`：`primary.foreground` → `#EEF2FF`。
 - [ ] 校验：`npm run typecheck` + `npm run build:web` 双绿；`rg "#14120f|#0b0a08|#f8f9fa|rgba\(220, 38, 38" src/web/v4/styles.css` 仅剩危险色。
 
-#### WP1 侧栏（`sidebar.ts`）
+#### WP1 侧栏（`sidebar.ts` + `index.html` L43–126）· **返工**
 
 - [ ] 260px 展开 / 64px 折叠；折叠只留 Logo、新建图标、搜索图标、模型状态点。
-- [ ] 分组：置顶 + 按月份，组头 12px/500，可折叠。
+- [ ] 「＋ 新建对话」改 Primary：主色底、`var(--text-on-accent)` 文字、高 36px、圆角 8；折叠态 36×36 主色块。
+- [ ] 搜索框高 32px，图标 16px 绝对定位 + `padding-left: 34px`；「用 AI 搜索」收进搜索框右侧图标（Q3），不再独立成行。
+- [ ] 品牌：`AI` 文字方块改为纯 SVG 图标 + 文案「AI 记忆中枢」；折叠态只留图标。
+- [ ] 分组：置顶 + 按月份，组头 12px/500，可折叠；「选择模式」收进历史区头部图标（Q3）。
 - [ ] 条目两行：标题 13px 截断；第二行左侧 API / IMPORT 标签，右侧 `日期 · 消息数`，两端对齐不重叠。
 - [ ] 选中：左侧 3px `--primary` 竖条 + `--primary-soft`。
-- [ ] 分支：子项缩进 16px + 1px 竖线；父项显示分支数。
-- [ ] 底部：导入历史、设置、模型状态（绿/红/灰）+ 模型名。
-- [ ] 搜索框：16px 图标绝对定位 + `padding-left: 34px`。
+- [ ] 分支：子项相对父卡片缩进 16px（子项水平 padding 归零 + `margin-left:16px` + 1px 竖线）；父项显示分支数。
+- [ ] 页脚：只留 导入历史 / 设置 / 模型状态点 + 模型名；**手机同步移入设置页**（Q3）。
+- [ ] 模型状态：行内「灰点=未配置 / 绿点=已配置 / 红点=连接失败」+ 模型名，删除带边框盒子。
 - [ ] 保留全部 `data-action` 与 `data-id`。
 
 #### WP2 Tab 栏（`main.ts` L632–693）
@@ -272,22 +284,23 @@
 - [ ] 删除「回答由 AI 生成」类文案（若有）。
 - [ ] 移动端 `padding-bottom: calc(8px + env(safe-area-inset-bottom))`。
 
-#### WP5 Dashboard 最小壳（`main.ts` L1074–1139）
+#### WP5 Dashboard 全量（`main.ts` L1074–1139）
 
-- [ ] 头部文案：eyebrow 改 `INSIGHT / LOCAL MEMORY` 保留，`<h1>`「你的记忆地图」→「统计」，副标题改为数据口径说明。
+- [ ] 头部文案：eyebrow `INSIGHT / LOCAL MEMORY` 保留，`<h1>` 改「统计」，副标题写数据口径；删除 `v1.0.x` / `星辰视觉规范` 角标。
 - [ ] 统计卡固定四项：对话数 / 消息数 / 正文字符 / 活跃天，数字 24px tabular。
-- [ ] 9 平台胶囊 + 选中态；平台名称只允许真实 9 个。
-- [ ] 热力图容器与空态重画；`buildHeatmapOption` 只改颜色常量与字号，聚合逻辑不动（C2）。
-- [ ] 词云 `buildWordCloudOption` 只改颜色常量与字号，去紫色 / 旧 GitHub 蓝（C2）。
+- [ ] 9 平台胶囊 + 选中态（主色 8% 底 + 1px 主色边框）；只允许真实 9 个平台。
+- [ ] **胶囊筛选行为**（Q7）：选中后统计卡 / 热力图 / 最近记忆实时过滤；`buildDashboardStats` / `buildHeatmapOption` 增加可选 `platform` 参数，聚合口径与存储不动。
+- [ ] 热力图容器与空态重画；5 级色阶（0 / 15% / 30% / 50% / 80%），`buildHeatmapOption` 只改颜色常量与字号（C2）。
+- [ ] 词云 `buildWordCloudOption` 只改颜色常量与字号，单色阶、去紫色 / 旧 GitHub 蓝（C2）。
+- [ ] **最近记忆卡**（Q8）：新增只读派生函数，取 `memoryRefs` 最多的 3 条，显示标题 / 平台 / 日期 / 引用条数，点击打开阅读 Tab；无数据时整卡隐藏；**不画「查看全部归档」**。
 - [ ] 空态仅在 `conversations.length === 0` 时出现。
-- [ ] 删除 `v1.0.x` / `星辰视觉规范` 角标。
+- [ ] 删除「记忆单元 / 向量切片数 / 连续记录」等臆造指标。
 
-#### WP5b 阶段 1 移动端 token
+#### WP5b 移动端 token（并入 WP8）
 
-- [ ] 只收颜色 / 圆角 / 阴影 / `env(safe-area-inset-*)`；不改移动端布局结构。
-- [ ] 底栏、抽屉、操作表按新 token 着色，Emoji 图标留给 WP9。
+- [ ] 移动端颜色 / 圆角 / 阴影 / 安全区统一由 WP8 一并处理，不再单列提交。
 
-### 阶段 2
+### 设置与移动端（后做）
 
 #### WP6 检索结果
 
@@ -296,27 +309,29 @@
 - [ ] 无结果文案 +「直接问模型」主按钮。
 - [ ] 命中跳转阅读 Tab 并滚动定位（复用现有 search 逻辑）。
 
-#### WP7 桌面设置（`index.html` L140–227）
+#### WP7 设置页（`index.html` L140–227）· **改为 Tab**
 
-- [ ] 改为 4 组：账户与授权 / 数据与安全 / 数据接入 / 外观与偏好。
-- [ ] 账户与授权：状态、机器码、激活码、激活按钮、四类错误文案（接 `license.ts`，不改逻辑）。
-- [ ] 数据与安全：存储路径 + 更换目录、备份/恢复、回收站（3 天）。
-- [ ] 数据接入：提供商卡（DeepSeek / Kimi / 自定义；测试连接、启用、编辑、删除）；导入 JSON/ZIP。**删除 9 平台开关（C3）**。
-- [ ] 外观与偏好：主题三态、Token 用量。
+- [ ] 新增 `settings` kind（Q6）：桌面「设置」入口打开设置 Tab，不再开弹窗；移动端 M5 复用同一入口；`renderTabs()` / `setActiveTab()` / 面板挂载同步支持。
+- [ ] 结构：左侧保留 260px 应用侧栏；内容区左侧 200px 分组菜单，右侧卡片区最大宽 720px。
+- [ ] 分组菜单四项：账户与授权 / 数据与安全 / 数据接入 / 外观与偏好；当前项主色 8% 底 + 3px 主色竖条。
+- [ ] 账户与授权：状态、机器码（复制）、激活码、激活按钮、四类错误文案（接 `license.ts`，不改逻辑）。
+- [ ] 数据与安全：存储路径 + 更换目录 / 打开目录、备份与恢复、回收站（3 天）。
+- [ ] 数据接入：提供商卡（DeepSeek / Kimi / 自定义；测试连接、启用、编辑、删除）；导入 JSON/ZIP；**新增「手机同步」卡**（原页脚入口迁入，接 `lan-sync`，Q3）。**删除 9 平台开关（C3）**。
+- [ ] 外观与偏好：主题三态、Token 用量（单色阶条形）。
 - [ ] 删除「书生 / Ollama / Claude 直连 / 自动向量化 / 增量索引」等不存在的项。
-- [ ] 卡片 1px、12px、无阴影；危险按钮红描边。
+- [ ] 卡片 1px、12px、无阴影；危险按钮红描边；自动保存，不画「保存全部更改」。
 - [ ] 保留窗口原生控制，不新增假三键。
 
 #### WP8 移动端结构（`index.html` L362–480）
 
-- [ ] 底部 3 Tab：对话 / 洞察 / 设置；图标 20px + 11px，激活仅变色。现状是 2 Tab + 二级洞察页，需把洞察提升为一级 Tab。
+- [ ] 底部 3 个一级 Tab：对话 / 洞察 / 设置；图标 20px + 11px，激活仅变色（Q9）。现状 2 Tab + 二级洞察页，需把洞察升为一级、设置复用 `settings` 入口。
 - [ ] 顶部与底部 `env(safe-area-inset-*)`。
 - [ ] M1 对话首页：单列卡片 + 历史抽屉 + 长按操作。
-- [ ] M2 直连：88% 气泡、贴键盘输入框、停止键。
+- [ ] M2 直连：作为对话内状态实现（88% 气泡、贴键盘输入框、停止键），**不单开页面**（Q9）。
 - [ ] M3 阅读：全屏正文、毛玻璃返回、提问浅底 + 3px 左竖线、代码块横滑、底部 Composer、阅读/对话胶囊。
-- [ ] M4 洞察：搜索、平台胶囊、词云、热力图、扫码 FAB。
-- [ ] M5 设置：单列卡片流，禁止顶部横向 Tab。
-- [ ] M6 扫码：取景框、权限失败文案、下载进度（接 `mobile-sync.ts` / `lan-sync.ts`）。
+- [ ] M4 洞察：搜索、平台胶囊（含真实筛选）、词云、热力图、扫码 FAB。
+- [ ] M5 设置：复用 `settings` 数据的单列卡片流，禁止顶部横向 Tab。
+- [ ] M6 扫码：取景框、权限失败文案、下载进度（接 `mobile-sync.ts` / `lan-sync.ts`）；沿用现有入口，不新建流程。
 
 ### 收尾
 
@@ -331,11 +346,12 @@
 
 - [ ] `npm run typecheck`
 - [ ] `npm run build:web`
-- [ ] `npm run dev:web` 后实测 1440×900 与 390×844。
+- [ ] `npm run preview:web` 后实测 1440×900、1000×900、390×844 三档。
+- [ ] 每 WP 交付暗色 / 亮色双截图，覆盖 1440 / 1000 / 390；截图放在 `visual-audit/`（已 gitignore）。
 - [ ] 暗色 / 亮色 / 跟随系统 三态切换无残留旧色。
-- [ ] 点击路径：新建对话 → 发送 → 停止 → 分支 → 导出 → 搜索 → 设置 → 主题 → 移动 Tab。
+- [ ] 点击路径：新建对话 → 发送 → 停止 → 分支 → 导出 → 搜索 → 设置 Tab → 主题 → 平台胶囊筛选 → 移动 3 Tab → 扫码。
 - [ ] 控制台无报错；IndexedDB 数据未被清空。
-- [ ] 对照 `DESIGN.md` 第 12 节 15 条验收清单逐条勾选。
+- [ ] 对照 `stitch/screens/` 基准图与 `REQUIREMENTS.md` R1–R20 逐条勾选。
 
 ---
 
@@ -347,9 +363,17 @@
 | D2 阅读页 | `main.ts` + `chat-area.ts` + `markdown.ts` | L1145–1194 对话面板；消息渲染；大纲 L1195–1247 |
 | D3 直连对话 | `chat-area.ts` + `composer.ts` | L79–224；Composer L99–132 |
 | D4 检索结果 | `main.ts` + `search.ts` | `refreshSearchPanel()` L777–845 + 引用卡 |
-| D5 设置 | `index.html` L140–227 + `main.ts` L2004–2023 | 设置弹窗与事件 |
-| M1–M6 | `index.html` L362–480 + `main.ts` `setMobileView()` L2599–2611 | 移动设置 / 移动 Tab / 移动视图切换 |
+| D5 设置 | `index.html` L140–227 + `main.ts` | `settings` Tab（Q6）+ 200px 分组菜单 + 手机同步卡 |
+| M1–M6 | `index.html` L362–480 + `main.ts` `setMobileView()` L2599–2611 | 3 个一级 Tab / 全屏阅读 / 视图切换 |
 | 图标 | `icons.ts` / `platform-icons.ts` | SVG 工厂 |
+
+**基准截图**（已入库，替代空的 `DESIGN.md`）：
+
+- `stitch/screens/d1-starry-dark.png`（暗色基准，对应 `.tmp/stitch-v3/d1_6`）
+- `stitch/screens/d1-winter-light-a.png`（亮色基准 A，对应 `d1_2`）
+- `stitch/screens/d1-winter-light-b.png`（亮色基准 B，对应 `d1_8`）
+
+截图中的 `v1.0.x` 角标与「记忆地图」等旧词**一律不采用**，文案与命名以 `REQUIREMENTS.md` 为准。
 
 ---
 
@@ -368,11 +392,12 @@
 
 ## 8. 执行顺序与提交
 
-1. WP0 → typecheck / build 双绿 → `feat(ui): wp0 token replacement`。
-2. WP1 侧栏 + WP2 Tab → 桌面壳层截图对照。
-3. WP4 Composer + WP3 消息区 → 对话主链路可用。
-4. WP5 Dashboard 最小壳 + WP5b 移动 token。
-5. 阶段 1 验收（WP10 精简版）→ 合 `master` + tag `v4.1.0-ui`。
-6. 阶段 2：WP6 → WP7 → WP8 → WP9 → WP10 全量验收。
+1. 回写 `IMPLEMENTATION.md` + `REQUIREMENTS.md` R14 + 基准图入库 → `docs: lock stitch ui decisions`。
+2. WP1 侧栏返工（含 Q3 四项）→ WP2 复核 → 双绿 + 截图。
+3. WP3 消息区 → WP4 Composer。
+4. WP5 Dashboard 全量（含 Q7 胶囊筛选、Q8 最近记忆）。
+5. WP6 检索结果 → WP7 设置 Tab（D5 + 手机同步卡）。
+6. WP8 移动端 M1–M6（3 个一级 Tab）。
+7. WP9 图标清理 → WP10 全量验收 → 合 `master` + tag `v4.1.0-ui`。
 
-每完成一个 WP 打一次勾，并在对应页面截图留档；未通过验收不进入下一个 WP。
+每完成一个 WP 打一次勾，交暗色 / 亮色双截图（1440 / 1000 / 390）并保持 typecheck + build:web 双绿；未通过验收不进入下一个 WP。
