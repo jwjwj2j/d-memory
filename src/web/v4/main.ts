@@ -314,10 +314,11 @@ function saveSettings(): void {
 
 function updateModelBadge(): void {
   const provider = activeProvider();
-  modelBadge.textContent = provider
-    ? `${providerLabel(provider)} · ${provider.model}`
-    : "未配置 API";
-  modelBadge.classList.toggle("is-config-needed", !provider?.apiKey.trim());
+  const configured = Boolean(provider?.apiKey.trim());
+  modelBadge.textContent = provider ? provider.model : "未配置模型";
+  modelBadge.classList.toggle("is-config-needed", !configured);
+  modelBadge.classList.toggle("is-ok", configured && provider?.status === "ok");
+  modelBadge.classList.toggle("is-error", configured && provider?.status === "error");
 }
 
 function updateProviderSelects(): void {
@@ -629,6 +630,7 @@ function tabTitle(tab: TabState): string {
 function tabIcon(tab: TabState): IconName {
   if (tab.kind === "dashboard") return "bar-chart";
   if (tab.kind === "search") return "search";
+  if (tab.kind === "settings") return "settings";
   const conversation = getConversation(tab);
   const imported = conversation?.importedFrom || conversation?.source === "import";
   return imported ? "book-open" : "message-circle";
@@ -678,9 +680,14 @@ function setActiveTab(id: string): void {
     state.element.hidden = panelId !== id;
   }
   const tab = getActiveTab();
-  if (isMobileLayout()) setMobileView(tab.kind === "dashboard" ? "insights" : "conversation");
+  if (isMobileLayout()) {
+    setMobileView(
+      tab.kind === "dashboard" ? "insights" : tab.kind === "settings" ? "settings" : "conversation",
+    );
+  }
   if (tab.kind === "dashboard") ensureDashboardPanel();
   else if (tab.kind === "search") ensureSearchPanel(tab);
+  else if (tab.kind === "settings") ensureSettingsPanel(tab);
   else ensureConversationPanel(tab);
   const panel = panelState.get(id)?.element;
   if (panel) {
@@ -699,7 +706,7 @@ function setActiveTab(id: string): void {
 
 function updateFooterState(): void {
   const active = getActiveTab();
-  document.getElementById("open-dashboard")?.classList.toggle("is-active", active.kind === "dashboard");
+  document.getElementById("tab-settings")?.classList.toggle("is-active", active.kind === "settings");
 }
 
 function recordUsage(provider: ProviderConfig, usage: TokenUsage): void {
@@ -892,6 +899,10 @@ function closeTab(tabId: string): void {
   const removed = tabs[index];
   if (removed.kind === "dashboard") return;
   if (streamingTabId === tabId && activeAbort) activeAbort.abort();
+  if (removed.kind === "settings") {
+    const card = panelState.get(tabId)?.element.querySelector(".modal-card");
+    if (card) settingsModal.appendChild(card);
+  }
   tabs.splice(index, 1);
   panelState.get(tabId)?.element.remove();
   panelState.delete(tabId);
@@ -2019,6 +2030,28 @@ async function closeLanSync(): Promise<void> {
   document.getElementById("lan-sync-modal")?.classList.add("hidden");
 }
 
+function ensureSettingsPanel(tab: TabState): HTMLElement {
+  const existing = panelState.get(tab.id);
+  if (existing) return existing.element;
+  const section = document.createElement("section");
+  section.className = "tab-panel settings-panel";
+  section.dataset.tabId = tab.id;
+  const card = settingsModal.querySelector<HTMLElement>(".modal-card");
+  if (card) section.appendChild(card);
+  panelsEl.appendChild(section);
+  panelState.set(tab.id, { element: section });
+  return section;
+}
+
+function openSettingsTab(): void {
+  let tab = tabs.find((item) => item.kind === "settings");
+  if (!tab) {
+    tab = { id: "settings", kind: "settings", title: "设置" };
+    tabs.push(tab);
+  }
+  setActiveTab(tab.id);
+}
+
 function openSettings(): void {
   renderProviderList();
   applyTheme();
@@ -2027,11 +2060,19 @@ function openSettings(): void {
     : `${conversations.length} 条对话 · IndexedDB · 本机`;
   void refreshStorageInfo();
   void updateTrashCount();
-  settingsModal.classList.remove("hidden");
+  if (isMobileLayout()) {
+    setMobileView("settings");
+    settingsModal.classList.remove("hidden");
+    return;
+  }
+  openSettingsTab();
 }
 
 function closeSettings(): void {
+  const tab = tabs.find((item) => item.kind === "settings");
+  if (tab) closeTab(tab.id);
   settingsModal.classList.add("hidden");
+  if (isMobileLayout()) setMobileView("conversation");
 }
 
 /* ------------------------------- 回收站 ------------------------------- */
@@ -2163,9 +2204,7 @@ function updateTabTitles(): void {
 /* ------------------------------------------------------------------ */
 
 function bindEvents(): void {
-  document.getElementById("open-dashboard")?.addEventListener("click", () => setActiveTab(DASHBOARD_TAB));
-  document.getElementById("open-settings")?.addEventListener("click", openSettings);
-  document.getElementById("lan-sync-button")?.addEventListener("click", () => void openLanSync());
+  document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("lan-sync-close")?.addEventListener("click", () => void closeLanSync());
   document.getElementById("lan-sync-close-2")?.addEventListener("click", () => void closeLanSync());
   document.getElementById("lan-sync-stop")?.addEventListener("click", () => void closeLanSync());
@@ -2174,7 +2213,6 @@ function bindEvents(): void {
   });
 
   // 移动端底部导航栏：视图切换统一在 initMobileShell() 里绑定（见文件末尾）
-  document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
 
