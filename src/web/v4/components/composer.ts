@@ -109,7 +109,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
         <textarea class="composer-input" data-composer rows="1" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
         <div class="composer-inline-hints">
           <span class="context-status" data-context-status hidden></span>
-          <span class="inherit-warning" data-inherit-warning hidden>⚠ 完整分支会发送全部历史，Token 成本可能显著增加</span>
+          <span class="inherit-warning" data-inherit-warning hidden>完整分支会发送全部历史，Token 成本可能显著增加</span>
         </div>
         <div class="composer-toolbar !border-t-0 !px-2.5 !pb-2.5 !pt-1">
           <div class="composer-toolbar-left !gap-1">

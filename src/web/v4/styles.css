@@ -3730,9 +3730,51 @@ html[data-theme="light"] .composer-shell .composer {
   #app[data-read-mode="read"] [data-action="mobile-new-chat"] { display: none !important; }
   #app[data-read-mode="read"] .conversation-meta,
   #app[data-read-mode="read"] [data-context-badge] { display: none !important; }
+  .mobile-read-back,
+  .mobile-read-toc { display: none; }
+  #app[data-read-mode="read"] .drawer-open-btn { display: none !important; }
+  #app[data-read-mode="read"] .mobile-read-back,
+  #app[data-read-mode="read"] .mobile-read-toc { display: inline-flex !important; }
+  #app[data-read-mode="read"] .conversation-head {
+    display: grid !important;
+    grid-template-columns: 40px 1fr 40px;
+    align-items: center;
+    gap: 8px !important;
+    padding: calc(max(env(safe-area-inset-top), var(--safe-top, 0px)) + 8px) 12px 8px !important;
+    background: color-mix(in srgb, var(--panel) 60%, transparent) !important;
+    backdrop-filter: blur(12px) saturate(1.2);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2);
+    border-bottom: 1px solid var(--border) !important;
+  }
+  #app[data-read-mode="read"] .conversation-title-wrap { text-align: center; }
+  #app[data-read-mode="read"] .conversation-title-wrap .eyebrow { display: none !important; }
+  #app[data-read-mode="read"] .conversation-title-wrap h1 {
+    max-width: 100%;
+    font-size: 15px !important;
+    font-weight: 600 !important;
+    text-align: center;
+  }
+  #app[data-read-mode="read"] .conversation-head-actions { justify-content: flex-end; }
+  #app[data-read-mode="read"] .conversation-head-actions > :not(.mobile-read-toc) { display: none !important; }
+  #app[data-read-mode="read"][data-read-toc="open"] .conv-outline {
+    display: flex !important;
+    flex-direction: column;
+    position: fixed;
+    top: calc(max(env(safe-area-inset-top), var(--safe-top, 0px)) + 56px);
+    right: 0;
+    bottom: calc(56px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
+    z-index: 520;
+    width: min(78vw, 320px);
+    padding: 12px;
+    overflow-y: auto;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
+  }
   #app[data-read-mode="read"] .conversation-body { padding: 0 20px 24px !important; }
   #app[data-read-mode="read"] .message.is-user .message-content {
     background: rgba(0, 0, 0, 0.045) !important;
+    color: var(--text) !important;
     border: 0 !important;
     border-left: 3px solid var(--accent) !important;
     border-radius: 0 10px 10px 0 !important;

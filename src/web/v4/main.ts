@@ -1270,6 +1270,9 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   section.hidden = tab.id !== activeTabId;
   section.innerHTML = `
     <header class="conversation-head !bg-transparent !border-0 !shadow-none">
+      <button class="mobile-header-btn mobile-read-back" type="button" data-action="exit-read-mode" title="返回对话" aria-label="返回对话">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+      </button>
       <button class="mobile-header-btn drawer-open-btn" type="button" data-action="open-drawer" title="历史记录" aria-label="历史记录">☰</button>
       <div class="conversation-title-wrap">
         <p class="eyebrow !mb-2.5 !text-[9px] !tracking-[0.22em] !text-muted-foreground/60">LOCAL CONTEXT / CONVERSATION</p>
@@ -1284,11 +1287,14 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
             <button type="button" data-export-format="json">JSON</button>
             <button type="button" data-export-format="markdown">Markdown</button>
             <button type="button" data-export-format="word">Word</button>
-            <button type="button" class="export-menu-danger" data-action="delete-conversation">🗑 删除这段记忆</button>
+            <button type="button" class="export-menu-danger" data-action="delete-conversation">删除这段记忆</button>
           </div>
         </div>
         <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话">＋</button>
         <span class="context-badge !rounded-md !border-0 !bg-white/[0.04] !px-2 !py-1 !text-[9px] !tracking-[0.08em] !text-muted-foreground/70" data-context-badge>CONTEXT · 10 MSG</span>
+        <button class="mobile-header-btn mobile-read-toc" type="button" data-action="toggle-read-toc" title="目录" aria-label="目录" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
+        </button>
       </div>
     </header>
     <div class="conversation-body">
@@ -2677,6 +2683,19 @@ function bindEvents(): void {
         input.focus();
       }
     }
+    if (action === "exit-read-mode") {
+      localStorage.setItem(READ_MODE_KEY, "chat");
+      applyReadModeClass();
+      showToast("已切回对话模式", "info");
+      window.setTimeout(() => chatArea.scrollToBottom(activeTabId), 80);
+    }
+    if (action === "toggle-read-toc") {
+      const app = document.getElementById("app");
+      const trigger = target.closest<HTMLElement>("[data-action='toggle-read-toc']");
+      const open = app?.dataset.readToc !== "open";
+      if (app) app.dataset.readToc = open ? "open" : "";
+      trigger?.setAttribute("aria-expanded", String(open));
+    }
     if (action === "mobile-new-chat") {
       sidebar.closeDrawer();
       createDraftTab();
@@ -3288,7 +3307,11 @@ function applyReadModeClass(): void {
   const read = localStorage.getItem(READ_MODE_KEY) === "read";
   app.dataset.readMode = read ? "read" : "chat";
   const capsule = document.getElementById("mobile-mode-toggle");
-  if (capsule) capsule.textContent = read ? "💬" : "📖";
+  if (capsule) {
+    capsule.innerHTML = read
+      ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
+      : `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
+  }
 }
 
 function toggleReadMode(): void {
@@ -3450,7 +3473,7 @@ function updateMobileEmptyState(): void {
   state.id = MOBILE_EMPTY_ID;
   state.className = "mobile-empty-state";
   state.innerHTML = `
-    <div class="empty-icon">💬</div>
+    <div class="empty-icon"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
     <div class="empty-title">记忆库还是空的</div>
     <div class="empty-desc">从电脑端扫码同步，或在左下角 ☰ 里新建一条对话。</div>
     <button class="button primary empty-action" type="button" data-empty-action="open-drawer">打开历史抽屉</button>
@@ -3473,7 +3496,7 @@ async function startMobileScanSync(): Promise<void> {
     }
     const status = document.getElementById("mobile-sync-status");
     if (status) {
-      status.textContent = "✅ 已同步";
+      status.textContent = "已同步";
       status.classList.add("is-synced");
     }
     showToast(`授权与数据同步成功（${result.imported} 条对话）`, "success");
@@ -3540,6 +3563,10 @@ function handleAndroidBack(): boolean {
   }
   if (sidebar.isOpen()) {
     sidebar.closeDrawer();
+    return true;
+  }
+  if (document.getElementById("app")?.dataset.readToc === "open") {
+    document.getElementById("app")!.dataset.readToc = "";
     return true;
   }
   const insights = document.getElementById("mobile-insights");
