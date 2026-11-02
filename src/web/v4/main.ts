@@ -1735,6 +1735,19 @@ function applySidebarCollapsed(collapsed: boolean, persist = true): void {
   if (persist) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
+/** 桌面窄屏（769–1024）自动收成 64px 图标轨；手机（≤768）用抽屉，保持完整内容；宽屏按用户偏好还原。 */
+function applyResponsiveSidebar(): void {
+  const mobile = window.matchMedia("(max-width: 768px)").matches;
+  const narrow = window.matchMedia("(max-width: 1024px)").matches;
+  if (mobile) {
+    applySidebarCollapsed(false, false);
+  } else if (narrow) {
+    applySidebarCollapsed(true, false);
+  } else {
+    applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+  }
+}
+
 function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
@@ -2212,6 +2225,10 @@ function bindEvents(): void {
     })();
   });
   sidebarToggle.addEventListener("click", () => applySidebarCollapsed(!app.classList.contains("is-sidebar-collapsed")));
+  document.getElementById("sidebar-search-rail")?.addEventListener("click", () => {
+    applySidebarCollapsed(false);
+    (document.getElementById("global-search") as HTMLInputElement | null)?.focus();
+  });
   changeStoragePath.addEventListener("click", () => void chooseStoragePath());
   document.getElementById("inherit-close")?.addEventListener("click", closeForkDialog);
   document.getElementById("inherit-modal")?.addEventListener("click", (event) => {
@@ -3314,7 +3331,11 @@ async function boot(): Promise<void> {
       if (nativeSettings) settings = normalizeSettings(nativeSettings);
     });
     await bootStep("绑定界面", () => {
-      applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
+      applyResponsiveSidebar();
+      const narrowQuery = window.matchMedia("(max-width: 1024px)");
+      const mobileQuery = window.matchMedia("(max-width: 768px)");
+      narrowQuery.addEventListener("change", applyResponsiveSidebar);
+      mobileQuery.addEventListener("change", applyResponsiveSidebar);
       bindEvents();
       applyTheme();
       updateModelBadge();

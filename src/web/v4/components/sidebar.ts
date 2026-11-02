@@ -1,4 +1,5 @@
 import { escapeHtml } from "../../html";
+import { icon } from "../../icons";
 import type { TabState, UniversalConversation } from "../types";
 
 /** 侧边栏只通过这组能力读取应用状态，模块内不持有全局变量。 */
@@ -110,7 +111,9 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     if (toggle) {
       toggle.classList.toggle("is-on", selectionMode);
       toggle.setAttribute("aria-pressed", String(selectionMode));
-      toggle.textContent = selectionMode ? "✕ 退出选择" : "☑ 选择模式";
+      toggle.innerHTML = selectionMode
+        ? `${icon("x")}<span>退出选择</span>`
+        : `${icon("check")}<span>选择模式</span>`;
     }
   }
 
@@ -170,36 +173,40 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     const current = host.getActiveTab().conversationId === conversation.id;
     const selected = selectedConversationIds.has(conversation.id);
     const checkbox = selectionMode
-      ? `<span class="history-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? "✓" : ""}</span>`
+      ? `<span class="history-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? icon("check") : ""}</span>`
       : "";
     const children = childMap.get(conversation.id) ?? [];
     const hasChildren = children.length > 0;
     const expanded = expandedBranchParents.has(conversation.id);
     const expandArrow = hasChildren
-      ? `<button class="tree-toggle" type="button" data-toggle-parent="${escapeHtml(conversation.id)}" aria-label="${expanded ? "收起分支" : "展开分支"}">${expanded ? "▼" : "▶"}</button>`
+      ? `<button class="tree-toggle" type="button" data-toggle-parent="${escapeHtml(conversation.id)}" aria-label="${expanded ? "收起分支" : "展开分支"}" aria-expanded="${expanded}">${icon("chevron-right", expanded ? "is-open" : "")}</button>`
       : `<span class="tree-toggle tree-toggle-placeholder"></span>`;
-    const branchGlyph = depth > 0 ? `<span class="tree-branch-glyph">⑂</span>` : "";
-    const indentClass = depth > 0 ? "is-child" : "";
     const childHtml = hasChildren && expanded
       ? children.map((child) => itemHtml(child, childMap, depth + 1)).join("")
       : "";
-    const stateClasses = current
-      ? "!bg-white/[0.03] !border-l-[3px] !border-primary !text-foreground"
-      : "!bg-transparent !border-l-[3px] !border-transparent text-muted-foreground hover:!bg-white/[0.05] hover:!text-foreground";
-    return `<div class="history-entry ${indentClass} ${current ? "is-current" : ""} ${selected ? "is-selected" : ""} ${selectionMode ? "is-selecting" : ""} !px-2.5 !py-1.5 !rounded-lg transition-colors duration-200 !border-solid !border-y-0 !border-r-0 ${stateClasses}" data-conversation-id="${escapeHtml(conversation.id)}">
-      <div class="history-card !border-0 !bg-transparent !shadow-none !p-0">
+    const source = conversation.source === "api" ? "API" : "IMPORT";
+    const stateClasses = [
+      "history-entry",
+      depth > 0 ? "is-child" : "",
+      current ? "is-current" : "",
+      selected ? "is-selected" : "",
+      selectionMode ? "is-selecting" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return `<div class="${stateClasses}" data-conversation-id="${escapeHtml(conversation.id)}">
+      <div class="history-card">
         <div class="history-card-top">
-          ${expandArrow}${checkbox}${branchGlyph}
+          ${expandArrow}${checkbox}
           <button class="history-open" type="button" data-open-conversation="${escapeHtml(conversation.id)}" title="${escapeHtml(host.conversationTitle(conversation))}">
-            <span class="history-item-title font-normal text-[13px] truncate">${escapeHtml(host.conversationTitle(conversation))}</span>
+            <span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
           </button>
-          <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${conversation.pinned ? "📌" : "📍"}</button>
+          ${hasChildren ? `<span class="history-branch-count">${children.length} 分支</span>` : ""}
+          <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${icon("pin")}</button>
         </div>
-        <div class="history-card-meta text-[11px] text-muted-foreground/60 flex gap-2">
-          <span class="history-time">${host.formatDate(conversation.updatedAt)}</span>
-          <span class="history-count">${conversation.messages.length} 条消息</span>
-          ${conversation.parentSessionId || hasChildren ? `<span class="history-branch" title="有分支对话">⑂</span>` : ""}
-          ${hasChildren ? `<span class="tree-child-count">${children.length} 分支</span>` : ""}
+        <div class="history-card-meta">
+          <span class="history-source ${source === "API" ? "is-api" : "is-import"}">${source}</span>
+          <span class="history-meta">${host.formatDate(conversation.updatedAt)} · ${conversation.messages.length} 条</span>
         </div>
       </div>
       ${childHtml}
@@ -226,8 +233,8 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
       lastChildMap = childMap;
       renderedRegular = 0;
       historyEl.innerHTML = `<div class="history-empty">
-      <span class="history-empty-icon">⌁</span>
-      <p>${query ? "没有匹配的记忆" : "还没有对话"}</p>
+      <span class="history-empty-icon" aria-hidden="true">${icon("message-circle")}</span>
+      <p>${query ? "没有匹配的对话" : "还没有对话"}</p>
       <span>${query ? "换个更短的关键词，或点上方「用 AI 搜索」" : "新建对话，或导入历史 JSON"}</span>
     </div>`;
       return;
@@ -248,8 +255,8 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     const pinnedHtml = pinned.length
       ? `<details class="month-group pinned-group" open>
         <summary>
-          <span class="month-chevron">›</span>
-          <span>📌 置顶</span>
+          <span class="month-chevron">${icon("chevron-right")}</span>
+          <span class="month-label">${icon("pin")}<span>置顶</span></span>
           <span class="month-count">${pinned.length}</span>
         </summary>
         <div class="month-items">${pinned.map((c) => itemHtml(c, childMap)).join("")}</div>
@@ -281,8 +288,8 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
           const open = index === 0 || Boolean(query);
           return `<details class="month-group" ${open ? "open" : ""}>
           <summary>
-            <span class="month-chevron">›</span>
-            <span>${escapeHtml(monthLabel(key))}</span>
+            <span class="month-chevron">${icon("chevron-right")}</span>
+            <span class="month-label">${escapeHtml(monthLabel(key))}</span>
             <span class="month-count">${items.length}</span>
           </summary>
           <div class="month-items">${items.map((c) => itemHtml(c, childMap)).join("")}</div>
