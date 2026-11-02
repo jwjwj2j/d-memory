@@ -36,8 +36,6 @@ export interface ChatAreaApi {
   markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
   scrollToTop(tabId: string): void;
-  /** 单条消息 HTML（Composer 追加用户消息时复用）。 */
-  messageHtml(message: UniversalMessage, index: number, tabId?: string): string;
   /** 绑定消息级操作（复制/删除/分支/提取模板/版本切换）。 */
   bindActions(root: HTMLElement): void;
 }
@@ -310,7 +308,6 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     markStopped: (messageId) => stoppedMessageIds.add(messageId),
     scrollToBottom,
     scrollToTop,
-    messageHtml,
     bindActions,
   };
 }

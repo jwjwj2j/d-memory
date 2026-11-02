@@ -12,6 +12,7 @@ import { createComposer } from "./components/composer";
 import { createInsightsView, type InsightsRange } from "./components/insights-view";
 import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
+import { messagePairRange, removeMessages } from "./message-ops";
 import {
   deleteConversation as deleteConversationDb,
   listConversations,
@@ -550,7 +551,6 @@ const composer = createComposer({
   uid: (prefix) => uid(prefix),
   conversationTitle: (conversation) => conversationTitle(conversation),
   formatDate: (timestamp) => formatDate(timestamp),
-  messageHtml: (message, index) => chatArea.messageHtml(message, index),
   beginStream: (tabId, index, model) => chatArea.beginStream(tabId, index, model),
   appendStreamChunk: (tabId, chunk) => chatArea.appendStreamChunk(tabId, chunk),
   finishStream: (tabId) => chatArea.finishStream(tabId),
@@ -1414,6 +1414,33 @@ async function deleteCurrentConversation(tabId: string): Promise<void> {
   });
 }
 
+/** 删除消息后的统一落库与内存同步；失败返回 null，由调用方决定是否继续刷新。 */
+async function persistMessageRemoval(
+  conversation: UniversalConversation,
+  nextMessages: UniversalConversation["messages"],
+): Promise<UniversalConversation | null> {
+  const updated: UniversalConversation = {
+    ...conversation,
+    messages: nextMessages,
+    updatedAt: Date.now(),
+  };
+  try {
+    await putConversation(updated);
+  } catch (error) {
+    showSaveFailure(error);
+    return null;
+  }
+  const idx = conversations.findIndex((item) => item.id === conversation.id);
+  if (idx >= 0) conversations[idx] = updated;
+  return updated;
+}
+
+function refreshConversationSurfaces(tab: TabState): void {
+  refreshConversationPanel(tab);
+  sidebar.renderList();
+  refreshDashboard();
+}
+
 /**
  * 删除指定索引的消息。
  * - 用户消息：连同它后面紧跟的 AI 回复一起删除（一个问答对）。
@@ -1424,48 +1451,14 @@ async function deleteMessageAt(tabId: string, index: number): Promise<void> {
   const conversation = tab ? getConversation(tab) : undefined;
   if (!tab || !conversation) return;
   const messages = conversation.messages;
-  if (index < 0 || index >= messages.length) return;
-  const message = messages[index];
+  const range = messagePairRange(messages, index);
+  if (!range) return;
 
-  // 确定要删除的范围：成对删除问答。
-  let start = index;
-  let end = index;
-  if (message.role === "user") {
-    // 用户消息：删到下一条 assistant 为止（含）。
-    for (let i = index + 1; i < messages.length; i++) {
-      end = i;
-      if (messages[i].role === "assistant") break;
-    }
-  } else if (message.role === "assistant") {
-    // AI 回复：往前找最近的 user 消息，一起删。
-    for (let i = index - 1; i >= 0; i--) {
-      start = i;
-      if (messages[i].role === "user") break;
-    }
-  } else {
-    // system 消息只删自己。
-    start = end = index;
-  }
-
-  const removedCount = end - start + 1;
-  const nextMessages = messages.filter((_, i) => i < start || i > end);
-  const updated: UniversalConversation = {
-    ...conversation,
-    messages: nextMessages,
-    updatedAt: Date.now(),
-  };
-  try {
-    await putConversation(updated);
-  } catch (error) {
-    showSaveFailure(error);
-    return;
-  }
-  // 更新内存中的对话列表。
-  const idx = conversations.findIndex((item) => item.id === conversation.id);
-  if (idx >= 0) conversations[idx] = updated;
-  refreshConversationPanel(tab);
-  sidebar.renderList();
-  refreshDashboard();
+  const nextMessages = removeMessages(messages, { kind: "range", range });
+  const removedCount = messages.length - nextMessages.length;
+  const updated = await persistMessageRemoval(conversation, nextMessages);
+  if (!updated) return;
+  refreshConversationSurfaces(tab);
   showToast(`已删除 ${removedCount} 条消息`);
 }
 
@@ -2724,17 +2717,17 @@ function bindEvents(): void {
       if (!confirm(`确认删除选中的 ${selectedMessageIndexes.size} 条消息？`)) return;
       const conversation = getConversation(active);
       if (!conversation) return;
-      // 从大到小删除，避免索引偏移。
-      const sorted = [...selectedMessageIndexes].sort((a, b) => b - a);
-      for (const i of sorted) {
-        conversation.messages.splice(i, 1);
-      }
-      await putConversation(conversation);
+      const selectedCount = selectedMessageIndexes.size;
+      const nextMessages = removeMessages(conversation.messages, {
+        kind: "exact",
+        indexes: [...selectedMessageIndexes],
+      });
+      const updated = await persistMessageRemoval(conversation, nextMessages);
+      if (!updated) return;
       selectedMessageIndexes.clear();
       multiSelectModeTab = null;
-      reloadConversations(false);
-      refreshConversationPanel(active);
-      showToast("已删除选中消息");
+      refreshConversationSurfaces(active);
+      showToast(`已删除 ${selectedCount} 条消息`);
     }
     if (action === "batch-fork") {
       // 模块三：用选中消息创建分支。

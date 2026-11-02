@@ -86,7 +86,7 @@
 5. **docs/HANDOFF.md 视觉/交互口径**：气泡、大纲出现条件、主题色等与现行实现不符。→ 顶栏加覆盖说明，业务约束仍以 `REQUIREMENTS.md` 为准。
 6. **DESIGN.md 占位内容**：C1 记为「空」，实际含无意义字符。→ 改为三份事实源的入口页，不再承载设计细节。
 7. **AGENTS.md `.scratch` 约定**：本特性不新建 issue / ticket，沿用根目录产品文档，无实际冲突。
-8. **测试与代码规范**：`tsc --noEmit`、`vitest run`、三个构建；本次改动均为 DOM / CSS / 文案，无新增派生函数，因此不新增单测，符合既有口径。
+8. **测试与代码规范**：`tsc --noEmit`、`vitest run`、三个构建；本轮改动均为 DOM / CSS / 文案，无新增派生函数，因此不新增单测。第四轮候选 A/B 新增了纯函数模块，已补 `insights-view.test.ts` / `message-ops.test.ts`。
 9. **版本号**：`package.json` 仍为 `4.0.0`，UI 里程碑用 tag `v4.1.0-ui` 标记，两者不冲突。
 10. **`stitch/fix-prompts.md`（参考提示词）D5 vs C3**：提示词要求「9 个平台启用开关」，C3 明确删除。→ 提示词降级为非规范文档，已加差异声明，C3 生效。
 11. **参考提示词 D5 四组 vs M5 八卡组**：桌面设置仍为四组，移动 M5 为八卡组，手机同步归入数据类分组。→ 已在 `REQUIREMENTS.md` §6 与 R19 分列两端口径。
@@ -109,8 +109,10 @@
 - ✅ D1 统计卡：上下内边距 20 / 22px、内部间距 16px，数字与脚注拉开呼吸感。
 - ✅ 移动扫码 FAB：改为底部居中、Tab 栏上方 16px；`#mobile-insights .mobile-page-body` 底部留白 100px。
 - ✅ 架构候选 A：新增 `src/web/v4/components/insights-data.ts`（纯派生：筛选 / 统计 / 数据源占比）与 `insights-view.ts`（`createInsightsView` 接管关键词、ECharts option 与双端图表生命周期）。`main.ts` 删除 6 个 option builder、关键词缓存与两套图表实例，只保留 mount、筛选状态、最近记忆与胶囊同步。
+- ✅ 架构候选 B：删除 composer 对 `[data-messages]` 的直接 `insertAdjacentHTML` + `hardenCodeBlocks`，消息渲染统一走 `refreshConversationPanel → chatArea.renderMessages`；删除逻辑抽到 `src/web/v4/message-ops.ts`（`messagePairRange` / `removeMessages`），单删保留问答对语义、批量删保留精确索引语义，批量删除补齐 `updatedAt`、try/catch、侧栏与洞察刷新。
+- ✅ 新增 `tests/message-ops.test.ts`（10 条）：问答对范围、越界/孤儿回答、范围删除、精确删除、空选择。
 - ✅ 新增 `tests/insights-view.test.ts`（9 条）：平台/周期筛选、统计口径、数据源占比。
-- 验证：typecheck / test（21 files · 139 tests）/ build:web / build:chrome / build:firefox 全绿。
+- 验证：typecheck / test（22 files · 149 tests）/ build:web / build:chrome / build:firefox 全绿。
 
 **第四轮待实现清单（已列出，尚未执行，现全部落地）**
 
@@ -132,6 +134,9 @@
 | [src/web/v4/components/sidebar.ts](src/web/v4/components/sidebar.ts) | 侧栏渲染（613 行） | 改结构与样式 |
 | [src/web/v4/components/chat-area.ts](src/web/v4/components/chat-area.ts) | 消息气泡、流式、空态、多选（276 行） | 改结构与样式 |
 | [src/web/v4/components/composer.ts](src/web/v4/components/composer.ts) | 输入框、模型切换、记忆、模板、发送/停止（527 行） | 改结构与样式 |
+| [src/web/v4/components/insights-data.ts](src/web/v4/components/insights-data.ts) | 洞察纯派生：筛选 / 统计 / 数据源占比 | 新增（候选 A） |
+| [src/web/v4/components/insights-view.ts](src/web/v4/components/insights-view.ts) | 双端洞察视图：关键词、ECharts option、图表生命周期 | 新增（候选 A） |
+| [src/web/v4/message-ops.ts](src/web/v4/message-ops.ts) | 消息数组变更纯函数：问答对范围、范围/精确删除 | 新增（候选 B） |
 | [src/web/v4/styles.css](src/web/v4/styles.css) | 全局变量、暗色主题、亮色覆盖、响应式（3689 行） | 全量替换 token 与冲突规则 |
 | [tailwind.config.cjs](tailwind.config.cjs) | 语义色映射（`--*-rgb` 通道） | 改 `primary.foreground` |
 | [src/web/icons.ts](src/web/icons.ts) | 图标 | 补 SVG，删除字符/emoji |
@@ -147,6 +152,8 @@
 | [src/web/v4/types.ts](src/web/v4/types.ts) | 类型 | 禁止修改 |
 
 **关键位置**
+
+> 说明：本表为第三轮起点的初始行号地图；第四轮候选 A 已把洞察派生与图表生命周期迁到 `components/insights-data.ts` / `insights-view.ts`，候选 B 已把消息删除纯逻辑迁到 `message-ops.ts`，下方旧行号仅作历史参考。
 
 - 主题解析：`main.ts` L250–254（`resolvedTheme()` + `matchMedia`）；L256–267（`applyTheme()`）；L269–273（`setTheme()`）。默认 `system`。
 - Tab 列表：`main.ts` L632–653（`renderTabs()`）、L655–693（`setActiveTab()`）；Tab 状态与 `DASHBOARD_TAB`：L80、L110。新增 `settings` kind 后，这三处与面板挂载需同时支持设置 Tab（Q6）。

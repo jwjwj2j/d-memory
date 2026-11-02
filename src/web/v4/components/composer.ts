@@ -5,7 +5,6 @@
  * 所有应用状态都通过 host 访问，模块内不保存任何全局变量，便于后续独立测试。
  */
 import { escapeHtml } from "../../html";
-import { hardenCodeBlocks } from "../../markdown";
 import { completeOnce, streamCompletion, type ChatMessage } from "../api";
 import { listPromptTemplates, putConversation } from "../data";
 import { buildMemorySystemPrompt, retrieveMemory } from "../memory";
@@ -43,7 +42,6 @@ export interface ComposerHost {
   uid(prefix: string): string;
   conversationTitle(conversation: UniversalConversation): string;
   formatDate(timestamp: number): string;
-  messageHtml(message: UniversalMessage, index: number): string;
   beginStream(tabId: string, index: number, model?: string): void;
   appendStreamChunk(tabId: string, chunk: string): void;
   finishStream(tabId: string): void;
@@ -347,15 +345,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
       autoGrow(input);
     }
     tab.inputDraft = "";
-    if (section) {
-      const messagesEl = section.querySelector<HTMLElement>("[data-messages]");
-      if (messagesEl) {
-        const empty = messagesEl.querySelector(".conversation-empty");
-        if (empty) messagesEl.innerHTML = "";
-        messagesEl.insertAdjacentHTML("beforeend", host.messageHtml(userMessage, conversation.messages.length - 1));
-        hardenCodeBlocks(messagesEl);
-      }
-    }
     host.renderTabs();
     host.refreshConversationPanel(tab);
     host.scrollToBottom(tabId);
