@@ -1119,7 +1119,7 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   section.dataset.tabId = tab.id;
   section.hidden = tab.id !== activeTabId;
   section.innerHTML = `
-    <header class="conversation-head !bg-transparent !border-0 !shadow-none">
+    <header class="conversation-head">
       <button class="mobile-header-btn mobile-read-back" type="button" data-action="exit-read-mode" title="返回对话" aria-label="返回对话">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
       </button>

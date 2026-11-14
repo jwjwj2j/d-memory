@@ -1,7 +1,1 @@
-{
-  "src/web/v4/styles.css": {
-    "design-token/no-hex-outside-tokens": 54,
-    "declaration-no-important": 224,
-    "function-disallowed-list": 1
-  }
-}
+{}

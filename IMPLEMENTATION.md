@@ -498,7 +498,7 @@
 
 **确定性检查（Q3）**：新增 `stylelint.config.mjs` + `scripts/css-lint.mjs`，规则为「Token 块外禁止十六进制色」「禁止 `!important`」「禁止 `linear-gradient`」。既有违规由 `stylelint-baseline.json` 冻结（59 / 224 / 3），`npm run lint:css` 只拦新增；修完一批用 `npm run lint:css:update` 收紧。CI 在 `typecheck` 之后执行。
 
-**收尾（2026-11-14，第二轮）**：激活页移除紫色渐变 logo、渐变按钮、玻璃态遮罩与卡片、光晕阴影，改为 `--overlay` / `--panel` / `--accent` / `--shadow-overlay`；弹窗圆角 24 → 12px，图标按钮 5 → 8px，许可证输入框改 24px；亮色 `--green/--orange` 对齐 `#16A34A` / `#B45309`；滚动条与 `icon-button` 悬浮底色改中性 Token；移除 `var(--danger, #f85149)` 的硬编码兜底。基线随之收紧为 54 / 224 / 1。
+**收尾（2026-11-14，第二轮）**：激活页移除紫色渐变 logo、渐变按钮、玻璃态遮罩与卡片、光晕阴影，改为 `--overlay` / `--panel` / `--accent` / `--shadow-overlay`；弹窗圆角 24 → 12px，图标按钮 5 → 8px，许可证输入框改 24px；亮色 `--green/--orange` 对齐 `#16A34A` / `#B45309`；滚动条与 `icon-button` 悬浮底色改中性 Token；移除 `var(--danger, #f85149)` 的硬编码兜底。基线随后归零（见 §11）。
 
 ---
 
@@ -510,5 +510,19 @@
 4. **设计 Token 确定性检查**：`stylelint.config.mjs` + `scripts/css-lint.mjs` + `stylelint-baseline.json`，规则与基线策略见 §9；CI 在 `typecheck` 之后执行。
 5. **验收基线双轨制**：`DESIGN.md v1.0` 管视觉口径，本文件 Q 决策可合法覆盖；Stitch `code.html` 仅作结构参考，不作为验收物。
 6. **断点收敛**：只保留 1024（侧栏折叠）与 768（单列移动）两档；769 仅作为 768 的互补边界用于桌面专属规则；700 孤立档已并入 768。
+
+---
+
+## 11. CSS 债务清零（2026-11-14）
+
+`stylelint-baseline.json` 置为 `{}`，三条规则进入零容忍，CI 不再有冻结额度。
+
+- **`!important`：224 → 0**。其中 3 处做了特异性补偿而不是加回强制：`#app .sidebar.sidebar`（压过后置移动抽屉位移）、`.composer-toolbar .template-button.template-button`（压过后置 `display:inline-flex`）、末尾兜底新增 `#app [hidden]`。其余规则本身已具高特异性（`#app[...]`、`html[data-theme]`），直接删除即可。
+- **Token 块外 hex：53 → 0**。按语义映射到 `--warning` / `--text-muted` / `--panel-soft` / `--border` / `--accent` / `--danger` / `--green` 等；深浅色阶用 `color-mix()` 派生；二维码底色新增 `--qr-bg` 并放入两个 Token 块。
+- **`linear-gradient`：1 → 0**。`.workspace-actions` 的渐隐遮罩改为纯色 `var(--bg)`。
+- **配套修复**：删除 `conversation-head` 模板上的 `!bg-transparent !border-0 !shadow-none` 工具类，让 768 断点下的阅读模式头部背景重新生效；`.button.primary:hover` 改回 `--accent-strong`。
+
+**验证**：strict stylelint 0 warning、typecheck、149 用例、build:web 全绿；预览环境桌面 1440 与 390 宽度冒烟通过（侧栏 260px、三 Tab、移动底部 Tab 栏、无横向溢出）。
+
 
 
