@@ -31,4 +31,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libgtk-3-dev libssl-dev
+      # tauri-build 在 cargo check 阶段会校验 frontendDist 是否存在，先构建出 dist-web
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build:web
       - run: cargo check --manifest-path src-tauri/Cargo.toml
