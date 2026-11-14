@@ -498,7 +498,7 @@
 
 **确定性检查（Q3）**：新增 `stylelint.config.mjs` + `scripts/css-lint.mjs`，规则为「Token 块外禁止十六进制色」「禁止 `!important`」「禁止 `linear-gradient`」。既有违规由 `stylelint-baseline.json` 冻结（59 / 224 / 3），`npm run lint:css` 只拦新增；修完一批用 `npm run lint:css:update` 收紧。CI 在 `typecheck` 之后执行。
 
-**仍待处理（未纳入本轮）**：激活页渐变与玻璃拟态、弹窗 24px 圆角、`icon-button` 5px 圆角、亮色 `--green/--orange` 取值、滚动条暖色。断点已在 §10.6 收敛。
+**收尾（2026-11-14，第二轮）**：激活页移除紫色渐变 logo、渐变按钮、玻璃态遮罩与卡片、光晕阴影，改为 `--overlay` / `--panel` / `--accent` / `--shadow-overlay`；弹窗圆角 24 → 12px，图标按钮 5 → 8px，许可证输入框改 24px；亮色 `--green/--orange` 对齐 `#16A34A` / `#B45309`；滚动条与 `icon-button` 悬浮底色改中性 Token；移除 `var(--danger, #f85149)` 的硬编码兜底。基线随之收紧为 54 / 224 / 1。
 
 ---
 
