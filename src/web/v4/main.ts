@@ -1004,7 +1004,7 @@ function ensureDashboardPanel(): HTMLElement {
             <h1>统计</h1>
             <p class="dashboard-subtitle">只统计本机 IndexedDB 中的对话，不上传、不估算。</p>
           </div>
-          <button class="button secondary" type="button" data-action="import-history">＋ 导入历史</button>
+          <button class="button secondary has-icon" type="button" data-action="import-history"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>导入历史</button>
         </header>
         <form class="dashboard-recall" data-recall-form>
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -1123,16 +1123,16 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
       <button class="mobile-header-btn mobile-read-back" type="button" data-action="exit-read-mode" title="返回对话" aria-label="返回对话">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
       </button>
-      <button class="mobile-header-btn drawer-open-btn" type="button" data-action="open-drawer" title="历史记录" aria-label="历史记录">☰</button>
+      <button class="mobile-header-btn drawer-open-btn" type="button" data-action="open-drawer" title="历史记录" aria-label="历史记录"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg></button>
       <div class="conversation-title-wrap">
         <p class="eyebrow !mb-2.5 !text-[9px] !tracking-[0.22em] !text-muted-foreground/60">LOCAL CONTEXT / CONVERSATION</p>
-        <h1 class="!m-0 !text-[30px] !font-light !leading-[1.12] !tracking-[-0.02em] !text-foreground" data-conv-title>新对话</h1>
+        <h1 class="!m-0 !tracking-[-0.02em] !text-foreground" data-conv-title>新对话</h1>
         <p class="conversation-meta !mt-2.5 !text-[10.5px] !tracking-[0.06em] !text-muted-foreground/70" data-conv-meta>尚未开始</p>
         <p class="branch-link" data-branch-link hidden></p>
       </div>
       <div class="conversation-head-actions">
         <div class="export-menu-wrap">
-          <button class="button secondary !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出 ▾</button>
+          <button class="button secondary export-toggle has-icon !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <div class="export-menu" data-export-menu hidden>
             <button type="button" data-export-format="json">JSON</button>
             <button type="button" data-export-format="markdown">Markdown</button>
@@ -1140,7 +1140,7 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
             <button type="button" class="export-menu-danger" data-action="delete-conversation">删除这段记忆</button>
           </div>
         </div>
-        <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话">＋</button>
+        <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
         <span class="context-badge !rounded-md !border-0 !bg-white/[0.04] !px-2 !py-1 !text-[9px] !tracking-[0.08em] !text-muted-foreground/70" data-context-badge>CONTEXT · 10 MSG</span>
         <button class="mobile-header-btn mobile-read-toc" type="button" data-action="toggle-read-toc" title="目录" aria-label="目录" aria-expanded="false">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
@@ -1548,7 +1548,7 @@ function renderProviderList(): void {
   const addButton = document.getElementById("provider-add") as HTMLButtonElement | null;
   if (addButton) addButton.hidden = settings.providers.length === 0;
   if (settings.providers.length === 0) {
-    providerList.innerHTML = `<button class="provider-empty-add" type="button" data-provider-add="1">＋ 添加模型提供商</button>`;
+    providerList.innerHTML = `<button class="provider-empty-add has-icon" type="button" data-provider-add="1"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>添加模型提供商</button>`;
     return;
   }
   const activeId = activeProvider()?.id;
@@ -3550,7 +3550,7 @@ function updateMobileEmptyState(): void {
   state.innerHTML = `
     <div class="empty-icon"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
     <div class="empty-title">记忆库还是空的</div>
-    <div class="empty-desc">从电脑端扫码同步，或在左下角 ☰ 里新建一条对话。</div>
+    <div class="empty-desc">从电脑端扫码同步，或在左下角菜单里新建一条对话。</div>
     <button class="button primary empty-action" type="button" data-empty-action="open-drawer">打开历史抽屉</button>
   `;
   state.querySelector<HTMLElement>('[data-empty-action="open-drawer"]')?.addEventListener("click", () => {

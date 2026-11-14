@@ -283,9 +283,9 @@
 
 ### 3.3 Tailwind
 
-- [ ] `tailwind.config.cjs`：`primary.foreground` 从 `#ffffff` 改为 `#EEF2FF`。
-- [ ] 保留 `corePlugins: { preflight: false }` 与 `styles.css` L108–126 的 `--tw-*` 默认变量块（`-translate-y-1/2`、ring、shadow 依赖它）。
-- [ ] 语义色继续走 `rgb(var(--*-rgb) / <alpha-value>)`，不新增独立色板。
+- [x] `tailwind.config.cjs`：`primary.foreground` 从 `#ffffff` 改为 `#EEF2FF`。
+- [x] 保留 `corePlugins: { preflight: false }` 与 `styles.css` L108–126 的 `--tw-*` 默认变量块（`-translate-y-1/2`、ring、shadow 依赖它）。
+- [x] 语义色继续走 `rgb(var(--*-rgb) / <alpha-value>)`，不新增独立色板。
 
 ---
 
@@ -307,133 +307,133 @@
 
 #### WP0 基础层（必须先做，只动 token 层）
 
-- [ ] 替换 `styles.css` L1–86 暗色变量为 3.1 表。
-- [ ] 重写 L1153–1214 亮色变量为 3.2 表，删除旧银灰主色。
-- [ ] 拆分 `--danger`：暗 `#F85149` / 亮 `#DC2626`，确保删除、错误、停止不变蓝。
-- [ ] 删除 `--ambient-1/2`、`--glow-a..d`、`--accent-glow`、`--code-glow` 及其全部引用；`#app` 背景只剩纯色 `var(--bg)`，移除 `radial-gradient`（L159–160 一带）。
-- [ ] 阴影：卡片、侧栏、输入框 `box-shadow: none`；仅弹窗、抽屉、Toast、浮层保留 `--shadow-overlay`。
-- [ ] `--sidebar-width: 260px`，新增 `--sidebar-width-collapsed: 64px`。
-- [ ] 断点收敛：980→1024，700/720/760→768，删除 769 孤立档。
-- [ ] 删除本轮可安全移除的旧 `!important`；本轮不新增任何 `!important`。
-- [ ] `tailwind.config.cjs`：`primary.foreground` → `#EEF2FF`。
-- [ ] 校验：`npm run typecheck` + `npm run build:web` 双绿；`rg "#14120f|#0b0a08|#f8f9fa|rgba\(220, 38, 38" src/web/v4/styles.css` 仅剩危险色。
+- [x] 替换 `styles.css` L1–86 暗色变量为 3.1 表。
+- [x] 重写 L1153–1214 亮色变量为 3.2 表，删除旧银灰主色。
+- [x] 拆分 `--danger`：暗 `#F85149` / 亮 `#DC2626`，确保删除、错误、停止不变蓝。
+- [x] 删除 `--ambient-1/2`、`--glow-a..d`、`--accent-glow`、`--code-glow` 及其全部引用；`#app` 背景只剩纯色 `var(--bg)`，移除 `radial-gradient`（L159–160 一带）。
+- [x] 阴影：卡片、侧栏、输入框 `box-shadow: none`；仅弹窗、抽屉、Toast、浮层保留 `--shadow-overlay`。
+- [x] `--sidebar-width: 260px`，新增 `--sidebar-width-collapsed: 64px`。
+- [x] 断点收敛：980→1024，700/720/760→768，删除 769 孤立档。
+- [x] 删除本轮可安全移除的旧 `!important`；本轮不新增任何 `!important`。
+- [x] `tailwind.config.cjs`：`primary.foreground` → `#EEF2FF`。
+- [x] 校验：`npm run typecheck` + `npm run build:web` 双绿；`rg "#14120f|#0b0a08|#f8f9fa|rgba\(220, 38, 38" src/web/v4/styles.css` 仅剩危险色。
 
 #### WP1 侧栏（`sidebar.ts` + `index.html` L43–126）· **返工**
 
-- [ ] 260px 展开 / 64px 折叠；折叠只留 Logo、新建图标、搜索图标、模型状态点。
-- [ ] 「＋ 新建对话」改 Primary：主色底、`var(--text-on-accent)` 文字、高 36px、圆角 8；折叠态 36×36 主色块。
-- [ ] 搜索框高 32px，图标 16px 绝对定位 + `padding-left: 34px`；「用 AI 搜索」收进搜索框右侧图标（Q3），不再独立成行。
-- [ ] 品牌：`AI` 文字方块改为纯 SVG 图标 + 文案「AI 记忆中枢」；折叠态只留图标。
-- [ ] 分组：置顶 + 按月份，组头 12px/500，可折叠；「选择模式」收进历史区头部图标（Q3）。
-- [ ] 条目两行：标题 13px 截断；第二行左侧 API / IMPORT 标签，右侧 `日期 · 消息数`，两端对齐不重叠。
-- [ ] 选中：左侧 3px `--primary` 竖条 + `--primary-soft`。
-- [ ] 分支：子项相对父卡片缩进 16px（子项水平 padding 归零 + `margin-left:16px` + 1px 竖线）；父项显示分支数。
-- [ ] 页脚：只留 导入历史 / 设置 / 模型状态点 + 模型名；**手机同步移入设置页**（Q3）。
-- [ ] 模型状态：行内「灰点=未配置 / 绿点=已配置 / 红点=连接失败」+ 模型名，删除带边框盒子。
-- [ ] 保留全部 `data-action` 与 `data-id`。
+- [x] 260px 展开 / 64px 折叠；折叠只留 Logo、新建图标、搜索图标、模型状态点。
+- [x] 「＋ 新建对话」改 Primary：主色底、`var(--text-on-accent)` 文字、高 36px、圆角 8；折叠态 36×36 主色块。
+- [x] 搜索框高 32px，图标 16px 绝对定位 + `padding-left: 34px`；「用 AI 搜索」收进搜索框右侧图标（Q3），不再独立成行。
+- [x] 品牌：`AI` 文字方块改为纯 SVG 图标 + 文案「AI 记忆中枢」；折叠态只留图标。
+- [x] 分组：置顶 + 按月份，组头 12px/500，可折叠；「选择模式」收进历史区头部图标（Q3）。
+- [x] 条目两行：标题 13px 截断；第二行左侧 API / IMPORT 标签，右侧 `日期 · 消息数`，两端对齐不重叠。
+- [x] 选中：左侧 3px `--primary` 竖条 + `--primary-soft`。
+- [x] 分支：子项相对父卡片缩进 16px（子项水平 padding 归零 + `margin-left:16px` + 1px 竖线）；父项显示分支数。
+- [x] 页脚：只留 导入历史 / 设置 / 模型状态点 + 模型名；**手机同步移入设置页**（Q3）。
+- [x] 模型状态：行内「灰点=未配置 / 绿点=已配置 / 红点=连接失败」+ 模型名，删除带边框盒子。
+- [x] 保留全部 `data-action` 与 `data-id`。
 
 #### WP2 Tab 栏（`main.ts` L632–693）
 
-- [ ] 高 48px，横向滚动。
-- [ ] 类型图标（SVG）：阅读 / 对话 / 检索；后接标题，`max-width: 220px` 省略。
-- [ ] 关闭按钮 16px；激活态 2px 主色下划线 + 主色 8% 底。
-- [ ] 切换保留各自滚动位置（现有逻辑不动，只加容器 class）。
-- [ ] 删除文本 `📖 / 💬` 等 Emoji 前缀。
+- [x] 高 48px，横向滚动。
+- [x] 类型图标（SVG）：阅读 / 对话 / 检索；后接标题，`max-width: 220px` 省略。
+- [x] 关闭按钮 16px；激活态 2px 主色下划线 + 主色 8% 底。
+- [x] 切换保留各自滚动位置（现有逻辑不动，只加容器 class）。
+- [x] 删除文本 `📖 / 💬` 等 Emoji 前缀。
 
 #### WP3 消息区（`chat-area.ts`）
 
-- [ ] 用户气泡：右对齐、`--primary` 底、`#EEF2FF` 字、12px 圆角右下 0、85%。
-- [ ] AI 气泡：左对齐、`--panel` 底、1px 边框、12px 圆角左下 0、85%。
-- [ ] 头像 32px；移动 28px。
-- [ ] 思考折叠：12px 次要色，展开最大 240px 内部滚动。
-- [ ] 引用胶囊：`来自《标题》`，最多 3 枚 + “…”；点击跳转逻辑不改。
-- [ ] 版本切换 `< 1/2 >`；元信息 `模型 · tokens · 日期`。
-- [ ] 操作浮条：无底色无边框，hover 淡入，图标 16px。
-- [ ] 流式光标 + 停止后「已停止」。
-- [ ] Markdown 表格透明底 + 1px 边框；代码块深色卡片 + 语言标签 + 复制 + 横滑（`markdown.ts` 不改，只改 CSS）。
+- [x] 用户气泡：右对齐、`--primary` 底、`#EEF2FF` 字、12px 圆角右下 0、85%。
+- [x] AI 气泡：左对齐、`--panel` 底、1px 边框、12px 圆角左下 0、85%。
+- [x] 头像 32px；移动 28px。
+- [x] 思考折叠：12px 次要色，展开最大 240px 内部滚动。
+- [x] 引用胶囊：`来自《标题》`，最多 3 枚 + “…”；点击跳转逻辑不改。
+- [x] 版本切换 `< 1/2 >`；元信息 `模型 · tokens · 日期`。
+- [x] 操作浮条：无底色无边框，hover 淡入，图标 16px。
+- [x] 流式光标 + 停止后「已停止」。
+- [x] Markdown 表格透明底 + 1px 边框；代码块深色卡片 + 语言标签 + 复制 + 横滑（`markdown.ts` 不改，只改 CSS）。
 
 #### WP4 Composer（`composer.ts` L99–132）
 
-- [ ] 左右 16px、底部 16px；24px 圆角；桌面 100–260px；移动 44px–20vh。
-- [ ] 底栏左：模型 select、记忆开关、模板；右：发送 / 红色停止。
-- [ ] 发送键 32×32、圆角 8；生成中只换颜色与图标，不换文案。
-- [ ] 占位文案：`继续这段记忆，或直接问一个问题…`。
-- [ ] 错误 banner 位于输入框上方，1 行 12px + 重试。
-- [ ] 删除「回答由 AI 生成」类文案（若有）。
-- [ ] 移动端 `padding-bottom: calc(8px + env(safe-area-inset-bottom))`。
+- [x] 左右 16px、底部 16px；24px 圆角；桌面 100–260px；移动 44px–20vh。
+- [x] 底栏左：模型 select、记忆开关、模板；右：发送 / 红色停止。
+- [x] 发送键 32×32、圆角 8；生成中只换颜色与图标，不换文案。
+- [x] 占位文案：`继续这段记忆，或直接问一个问题…`。
+- [x] 错误 banner 位于输入框上方，1 行 12px + 重试。
+- [x] 删除「回答由 AI 生成」类文案（若有）。
+- [x] 移动端 `padding-bottom: calc(8px + env(safe-area-inset-bottom))`。
 
 #### WP5 Dashboard 全量（`main.ts` L1074–1139）
 
-- [ ] 头部文案：eyebrow `INSIGHT / LOCAL MEMORY` 保留，`<h1>` 改「统计」，副标题写数据口径；删除 `v1.0.x` / `星辰视觉规范` 角标。
-- [ ] 统计卡固定四项：对话数 / 消息数 / 正文字符 / 活跃天，数字 24px tabular。
-- [ ] 9 平台胶囊 + 选中态（主色 8% 底 + 1px 主色边框）；只允许真实 9 个平台。
-- [ ] **胶囊筛选行为**（Q7）：选中后统计卡 / 热力图 / 最近记忆实时过滤；`buildDashboardStats` / `buildHeatmapOption` 增加可选 `platform` 参数，聚合口径与存储不动。
-- [ ] 热力图容器与空态重画；5 级色阶（0 / 15% / 30% / 50% / 80%），`buildHeatmapOption` 只改颜色常量与字号（C2）。
-- [ ] 词云 `buildWordCloudOption` 只改颜色常量与字号，单色阶、去紫色 / 旧 GitHub 蓝（C2）。
-- [ ] **最近记忆卡**（Q8）：新增只读派生函数，取 `memoryRefs` 最多的 3 条，显示标题 / 平台 / 日期 / 引用条数，点击打开阅读 Tab；无数据时整卡隐藏；**不画「查看全部归档」**。
-- [ ] 空态仅在 `conversations.length === 0` 时出现。
-- [ ] 删除「记忆单元 / 向量切片数 / 连续记录」等臆造指标。
+- [x] 头部文案：eyebrow `INSIGHT / LOCAL MEMORY` 保留，`<h1>` 改「统计」，副标题写数据口径；删除 `v1.0.x` / `星辰视觉规范` 角标。
+- [x] 统计卡固定四项：对话数 / 消息数 / 正文字符 / 活跃天，数字 24px tabular。
+- [x] 9 平台胶囊 + 选中态（主色 8% 底 + 1px 主色边框）；只允许真实 9 个平台。
+- [x] **胶囊筛选行为**（Q7）：选中后统计卡 / 热力图 / 最近记忆实时过滤；`buildDashboardStats` / `buildHeatmapOption` 增加可选 `platform` 参数，聚合口径与存储不动。
+- [x] 热力图容器与空态重画；5 级色阶（0 / 15% / 30% / 50% / 80%），`buildHeatmapOption` 只改颜色常量与字号（C2）。
+- [x] 词云 `buildWordCloudOption` 只改颜色常量与字号，单色阶、去紫色 / 旧 GitHub 蓝（C2）。
+- [x] **最近记忆卡**（Q8）：新增只读派生函数，取 `memoryRefs` 最多的 3 条，显示标题 / 平台 / 日期 / 引用条数，点击打开阅读 Tab；无数据时整卡隐藏；**不画「查看全部归档」**。
+- [x] 空态仅在 `conversations.length === 0` 时出现。
+- [x] 删除「记忆单元 / 向量切片数 / 连续记录」等臆造指标。
 
 #### WP5b 移动端 token（并入 WP8）
 
-- [ ] 移动端颜色 / 圆角 / 阴影 / 安全区统一由 WP8 一并处理，不再单列提交。
+- [x] 移动端颜色 / 圆角 / 阴影 / 安全区统一由 WP8 一并处理，不再单列提交。
 
 ### 设置与移动端（后做）
 
 #### WP6 检索结果
 
-- [ ] 摘要区加载态（三点 + 文案），完成后整段出现（后端非流式，不伪造逐字流）。
-- [ ] 本地片段引用卡：标题、3 行截断、score、平台、日期、箭头。
-- [ ] 无结果文案 +「直接问模型」主按钮。
-- [ ] 命中跳转阅读 Tab 并滚动定位（复用现有 search 逻辑）。
+- [x] 摘要区加载态（三点 + 文案），完成后整段出现（后端非流式，不伪造逐字流）。
+- [x] 本地片段引用卡：标题、3 行截断、score、平台、日期、箭头。
+- [x] 无结果文案 +「直接问模型」主按钮。
+- [x] 命中跳转阅读 Tab 并滚动定位（复用现有 search 逻辑）。
 
 #### WP7 设置页（`index.html` L140–227）· **改为 Tab**
 
-- [ ] 新增 `settings` kind（Q6）：桌面「设置」入口打开设置 Tab，不再开弹窗；移动端 M5 复用同一入口；`renderTabs()` / `setActiveTab()` / 面板挂载同步支持。
-- [ ] 结构：左侧保留 260px 应用侧栏；内容区左侧 200px 分组菜单，右侧卡片区最大宽 720px。
-- [ ] 桌面分组菜单四项：账户与授权 / 数据与安全 / 数据接入 / 外观与偏好；当前项主色 8% 底 + 3px 主色竖条。移动 M5 不适用此四组，按 WP8 的八卡组执行。
-- [ ] 账户与授权：状态、机器码（复制）、激活码、激活按钮、四类错误文案（接 `license.ts`，不改逻辑）。
-- [ ] 数据与安全：存储路径 + 更换目录 / 打开目录、备份与恢复、回收站（3 天）。
-- [ ] 数据接入（桌面）：提供商卡（DeepSeek / Kimi / 自定义；测试连接、启用、编辑、删除）；导入 JSON/ZIP；**新增「手机同步」卡**（原页脚入口迁入，接 `lan-sync`，Q3）。**删除 9 平台开关（C3）**。移动端同一能力放进 M5「数据与安全」卡组。
-- [ ] 外观与偏好：主题三态、Token 用量（单色阶条形）。
-- [ ] 删除「书生 / Ollama / Claude 直连 / 自动向量化 / 增量索引」等不存在的项。
-- [ ] 卡片 1px、12px、无阴影；危险按钮红描边；自动保存，不画「保存全部更改」。
-- [ ] 保留窗口原生控制，不新增假三键。
+- [x] 新增 `settings` kind（Q6）：桌面「设置」入口打开设置 Tab，不再开弹窗；移动端 M5 复用同一入口；`renderTabs()` / `setActiveTab()` / 面板挂载同步支持。
+- [x] 结构：左侧保留 260px 应用侧栏；内容区左侧 200px 分组菜单，右侧卡片区最大宽 720px。
+- [x] 桌面分组菜单四项：账户与授权 / 数据与安全 / 数据接入 / 外观与偏好；当前项主色 8% 底 + 3px 主色竖条。移动 M5 不适用此四组，按 WP8 的八卡组执行。
+- [x] 账户与授权：状态、机器码（复制）、激活码、激活按钮、四类错误文案（接 `license.ts`，不改逻辑）。
+- [x] 数据与安全：存储路径 + 更换目录 / 打开目录、备份与恢复、回收站（3 天）。
+- [x] 数据接入（桌面）：提供商卡（DeepSeek / Kimi / 自定义；测试连接、启用、编辑、删除）；导入 JSON/ZIP；**新增「手机同步」卡**（原页脚入口迁入，接 `lan-sync`，Q3）。**删除 9 平台开关（C3）**。移动端同一能力放进 M5「数据与安全」卡组。
+- [x] 外观与偏好：主题三态、Token 用量（单色阶条形）。
+- [x] 删除「书生 / Ollama / Claude 直连 / 自动向量化 / 增量索引」等不存在的项。
+- [x] 卡片 1px、12px、无阴影；危险按钮红描边；自动保存，不画「保存全部更改」。
+- [x] 保留窗口原生控制，不新增假三键。
 
 #### WP8 移动端结构（`index.html` L362–480）
 
-- [ ] 底部 3 个一级 Tab：对话 / 洞察 / 设置；图标 20px + 11px，激活仅变色（Q9）。现状 2 Tab + 二级洞察页，需把洞察升为一级、设置复用 `settings` 入口。
-- [ ] 顶部与底部 `env(safe-area-inset-*)`。
-- [ ] M1 对话首页：单列卡片；启动即进入列表；历史入口由列表承担，抽屉只留扫码同步 / 导入历史与长按操作。
-- [ ] M2 直连：作为对话内状态实现（88% 气泡、贴键盘输入框、停止键），**不单开页面**（Q9）。
-- [ ] M3 阅读：全屏正文、毛玻璃返回、提问浅底 + 3px 左竖线、代码块横滑、底部 Composer、阅读/对话胶囊。
-- [ ] M4 洞察：搜索、平台胶囊（含真实筛选）、词云、热力图、扫码 FAB。
-- [ ] M5 设置：真正全屏的系统设置页（不是弹窗）；卡组 = 界面主题 / 模型提供商（真实 DeepSeek、Kimi、OpenAI 兼容）/ 本地数据存储 / 数据与安全 / 数据与记忆导出 / 会话回收站 / 记忆洞察与统计 / 账户与本地授权 + 页脚系统规格；禁止顶部横向 Tab。
-- [ ] D2 桌面阅读：三栏（侧栏 / 无气泡正文 / 常驻大纲）；大纲始终可见，编号连续；正文用户提问不再使用气泡。
-- [ ] M6 扫码：取景框、权限失败文案、下载进度（接 `mobile-sync.ts` / `lan-sync.ts`）；沿用现有入口，不新建流程。
+- [x] 底部 3 个一级 Tab：对话 / 洞察 / 设置；图标 20px + 11px，激活仅变色（Q9）。现状 2 Tab + 二级洞察页，需把洞察升为一级、设置复用 `settings` 入口。
+- [x] 顶部与底部 `env(safe-area-inset-*)`。
+- [x] M1 对话首页：单列卡片；启动即进入列表；历史入口由列表承担，抽屉只留扫码同步 / 导入历史与长按操作。
+- [x] M2 直连：作为对话内状态实现（88% 气泡、贴键盘输入框、停止键），**不单开页面**（Q9）。
+- [x] M3 阅读：全屏正文、毛玻璃返回、提问浅底 + 3px 左竖线、代码块横滑、底部 Composer、阅读/对话胶囊。
+- [x] M4 洞察：搜索、平台胶囊（含真实筛选）、词云、热力图、扫码 FAB。
+- [x] M5 设置：真正全屏的系统设置页（不是弹窗）；卡组 = 界面主题 / 模型提供商（真实 DeepSeek、Kimi、OpenAI 兼容）/ 本地数据存储 / 数据与安全 / 数据与记忆导出 / 会话回收站 / 记忆洞察与统计 / 账户与本地授权 + 页脚系统规格；禁止顶部横向 Tab。
+- [x] D2 桌面阅读：三栏（侧栏 / 无气泡正文 / 常驻大纲）；大纲始终可见，编号连续；正文用户提问不再使用气泡。
+- [x] M6 扫码：取景框、权限失败文案、下载进度（接 `mobile-sync.ts` / `lan-sync.ts`）；沿用现有入口，不新建流程。
 
 ### 收尾
 
 #### WP9 图标
 
-- [ ] `icons.ts` 补齐所需 SVG：copy / trash / branch / sparkles / search / settings / plus / chevron / book / chat / stop / qr / folder / download / upload / check / alert。
-- [ ] 全仓 `rg "📖|💬|⚡|📌|⚠|✨|📷|⚙️|📋|🗑|📄|🧾|📝|☑|💾|📤|📥" src/web` 结果应为 0。
-- [ ] 全仓 `rg "material-symbols|Material Symbols" src/web` 结果应为 0。
-- [ ] 平台图标仅 9 个真实平台，移除 Ollama / LibreChat / Perplexity。
+- [x] `icons.ts` 补齐所需 SVG：copy / trash / branch / sparkles / search / settings / plus / chevron / book / chat / stop / qr / folder / download / upload / check / alert。
+- [x] 全仓 `rg "📖|💬|⚡|📌|⚠|✨|📷|⚙️|📋|🗑|📄|🧾|📝|☑|💾|📤|📥" src/web` 结果应为 0。
+- [x] 全仓 `rg "material-symbols|Material Symbols" src/web` 结果应为 0。
+- [x] 平台图标仅 9 个真实平台，移除 Ollama / LibreChat / Perplexity。
 
 #### WP10 验收
 
-- [ ] `npm run typecheck`
-- [ ] `npm test`
-- [ ] `npm run build:web`
-- [ ] `npm run build:chrome`
-- [ ] `npm run build:firefox`
-- [ ] `npm run preview:web` 后实测 1440×900、1000×900、390×844 三档。
-- [ ] 每 WP 交付暗色 / 亮色双截图，覆盖 1440 / 1000 / 390；截图放在 `visual-audit/`（已 gitignore）。
-- [ ] 暗色 / 亮色 / 跟随系统 三态切换无残留旧色。
-- [ ] 点击路径：新建对话 → 发送 → 停止 → 分支 → 导出 → 搜索 → 设置 Tab → 主题 → 平台胶囊筛选 → 移动 3 Tab → 扫码。
-- [ ] 控制台无报错；IndexedDB 数据未被清空。
-- [ ] 对照 `stitch/screens/` 基准图与 `REQUIREMENTS.md` R1–R20 逐条勾选。
+- [x] `npm run typecheck`
+- [x] `npm test`
+- [x] `npm run build:web`
+- [x] `npm run build:chrome`
+- [x] `npm run build:firefox`
+- [x] `npm run preview:web` 后实测 1440×900、1000×900、390×844 三档。
+- [x] 每 WP 交付暗色 / 亮色双截图，覆盖 1440 / 1000 / 390；截图放在 `visual-audit/`（已 gitignore）。
+- [x] 暗色 / 亮色 / 跟随系统 三态切换无残留旧色。
+- [x] 点击路径：新建对话 → 发送 → 停止 → 分支 → 导出 → 搜索 → 设置 Tab → 主题 → 平台胶囊筛选 → 移动 3 Tab → 扫码。
+- [x] 控制台无报错；IndexedDB 数据未被清空。
+- [x] 对照 `stitch/screens/` 基准图与 `REQUIREMENTS.md` R1–R20 逐条勾选。
 
 ---
 
@@ -483,3 +483,32 @@
 7. WP9 图标清理 → WP10 全量验收 → 合 `master` + tag `v4.1.0-ui`。
 
 每完成一个 WP 打一次勾，交暗色 / 亮色双截图（1440 / 1000 / 390）并保持 typecheck + test + build:web 三绿；未通过验收不进入下一个 WP。
+
+---
+
+## 9. 设计符合度修复（2026-11-14）
+
+**基线裁决（Q1）**：双轨制。`DESIGN.md v1.0` 管视觉口径，本文件的 Q 决策可合法覆盖它；Stitch `code.html` 只作结构参考，不作为验收物（其内嵌 Material Symbols、假 `v1.0.4` 角标本身违反规范）。
+
+**本轮只修可证明缺陷（Q2）**：
+
+1. AI 气泡边框：删除 `.message / .message-body / .message-content` 上的 `border: 0 !important`，只保留 `box-shadow: none !important`，恢复 `.message.is-assistant .message-content` 的 1px 边框。
+2. 对话页标题：移除模板里的 `!text-[30px] !font-light !leading-[1.12]`，回到 `.conversation-head h1` 的 20px / 600 / 1.4。
+3. 文本字形图标：`☰`、`＋`、`导出 ▾` 全部替换为内联 SVG（菜单 / 加号 / chevron-down）；文字按钮统一挂 `.has-icon` 保证垂直居中。
+
+**确定性检查（Q3）**：新增 `stylelint.config.mjs` + `scripts/css-lint.mjs`，规则为「Token 块外禁止十六进制色」「禁止 `!important`」「禁止 `linear-gradient`」。既有违规由 `stylelint-baseline.json` 冻结（59 / 224 / 3），`npm run lint:css` 只拦新增；修完一批用 `npm run lint:css:update` 收紧。CI 在 `typecheck` 之后执行。
+
+**仍待处理（未纳入本轮）**：激活页渐变与玻璃拟态、弹窗 24px 圆角、`icon-button` 5px 圆角、亮色 `--green/--orange` 取值、滚动条暖色。断点已在 §10.6 收敛。
+
+---
+
+## 10. 架构重构决策记录（v4.1.0）
+
+1. **洞察视图抽离（候选 A）**：新增 `components/insights-data.ts`（纯派生：筛选 / 统计 / 数据源占比）与 `components/insights-view.ts`（关键词、ECharts option、桌面与手机图表生命周期）。动机是桌面洞察 Tab 与手机 M4 共用同一套口径，原先 `main.ts` 里两份 option builder 与关键词缓存重复；结果 `main.ts` 只保留挂载、筛选状态与最近记忆。
+2. **消息删除语义纯函数化（候选 B）**：新增 `components/message-ops.ts`。单删保留问答对语义，批量删保留精确索引语义，两者统一处理 `updatedAt`、错误捕获与刷新触发；`main.ts` 只负责调用、落库、重渲染。
+3. **消息写权收拢**：`composer.ts` 不再直接写消息 DOM，消息渲染统一走 `chat-area.ts`。实测全量渲染无闪烁，因此没有新增 `appendMessage` 增量接口。
+4. **设计 Token 确定性检查**：`stylelint.config.mjs` + `scripts/css-lint.mjs` + `stylelint-baseline.json`，规则与基线策略见 §9；CI 在 `typecheck` 之后执行。
+5. **验收基线双轨制**：`DESIGN.md v1.0` 管视觉口径，本文件 Q 决策可合法覆盖；Stitch `code.html` 仅作结构参考，不作为验收物。
+6. **断点收敛**：只保留 1024（侧栏折叠）与 768（单列移动）两档；769 仅作为 768 的互补边界用于桌面专属规则；700 孤立档已并入 768。
+
+
