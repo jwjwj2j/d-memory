@@ -24,6 +24,17 @@ grep -n "sqlite" package.json
 - 若 ① 有输出：**先别覆盖**，把 3001 那段代码发我，我合并后再给你。
 - 若 ② 没有 better-sqlite3 且 Node < 22.5：执行 `npm i better-sqlite3`。
 
+### 2026-11-15 线上实际环境（已核对）
+
+| 项 | 实际值 |
+| --- | --- |
+| Node | v20.20.2（无 `node:sqlite`，走 better-sqlite3） |
+| 驱动 | `better-sqlite3@11.x` 已安装 |
+| 依赖 | `express@5` / `express-basic-auth` / `ejs` / `better-sqlite3`，**没有 cors**（server.js 已改成手写响应头，不需要装） |
+| 3001 后台 | 独立进程 `license-admin`（admin.js），`server.js` 内无 3001 代码，可安全覆盖 |
+| 旧表结构 | `licenses(id, code, machine_id, status TEXT 'active'/'banned', activated_at, last_seen_at, note)` |
+| 历史已激活 | 1 条，已自动回填为 desktop 名额 |
+
 ## 1. 备份
 
 ```bash

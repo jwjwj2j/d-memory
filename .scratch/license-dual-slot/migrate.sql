@@ -24,16 +24,16 @@ ALTER TABLE licenses ADD COLUMN expires_at TEXT;
 
 -- 3) 【可选】把历史上已激活的设备回填成 desktop 名额。
 --    server.js 运行时会自动回填，所以这一步不做也不会让老用户掉线。
---    如果你的旧表没有 created_at / last_verify_at 列，请删掉对应的 COALESCE。
+--    线上库的实际列是 activated_at / last_seen_at（没有 created_at / last_verify_at）。
 INSERT OR IGNORE INTO license_devices
   (code, platform, machine_id, activated_at, last_verify_at, expires_at)
 SELECT
   code,
   'desktop',
   machine_id,
-  COALESCE(created_at, last_verify_at, datetime('now')),
-  COALESCE(last_verify_at, created_at, datetime('now')),
-  datetime(COALESCE(last_verify_at, created_at, datetime('now')), '+10 years')
+  COALESCE(activated_at, last_seen_at, datetime('now')),
+  COALESCE(last_seen_at, activated_at, datetime('now')),
+  datetime(COALESCE(activated_at, last_seen_at, datetime('now')), '+10 years')
 FROM licenses
 WHERE machine_id IS NOT NULL AND TRIM(machine_id) <> '';
 

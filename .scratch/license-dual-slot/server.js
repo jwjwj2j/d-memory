@@ -19,7 +19,6 @@
 
 const path = require("node:path");
 const express = require("express");
-const cors = require("cors");
 
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
@@ -254,18 +253,25 @@ function createStore(db) {
     return findDevice(code, slot);
   }
 
-  /** 同步旧表的 machine_id / status / expires_at，保证 3001 后台仍能读出「已激活」。 */
-  function syncLegacyLicense(code, slot, machineId, expiresAt) {
+  /** 同步旧表的 machine_id / status / last_seen_at / expires_at，保证 3001 后台仍能读出「已激活」。 */
+  function syncLegacyLicense(code, slot, machineId, expiresAt, license) {
     const table = resolveLicenseTable();
     const sets = [];
     const params = [];
-    if (licenseColumns.includes("machine_id") && slot === "desktop") {
+    // 旧库用 machine_id IS NOT NULL 判断「已激活」，桌面名额必须写回去；
+    // 移动端名额不写，避免把桌面机器码覆盖成手机 ID。
+    if (slot === "desktop" && licenseColumns.includes("machine_id")) {
       sets.push("machine_id = ?");
       params.push(machineId);
     }
-    if (licenseColumns.includes("status")) sets.push("status = 1");
-    if (licenseColumns.includes("last_verify_at")) {
-      sets.push("last_verify_at = ?");
+    // 旧库 status 是文本（'active' / 'banned'），写数字会让后台筛选失效。
+    if (licenseColumns.includes("status")) sets.push("status = 'active'");
+    if (licenseColumns.includes("activated_at") && !license?.activated_at) {
+      sets.push("activated_at = ?");
+      params.push(nowIso());
+    }
+    if (licenseColumns.includes("last_seen_at")) {
+      sets.push("last_seen_at = ?");
       params.push(nowIso());
     }
     if (licenseColumns.includes("expires_at")) {
@@ -277,6 +283,13 @@ function createStore(db) {
     db.run(`UPDATE "${table}" SET ${sets.join(", ")} WHERE UPPER(code) = ?`, params);
   }
 
+  /** 只刷新旧表的最后活跃时间，供 3001 后台显示。 */
+  function touchLegacy(code) {
+    if (!licenseColumns.includes("last_seen_at")) return;
+    const table = resolveLicenseTable();
+    db.run(`UPDATE "${table}" SET last_seen_at = ? WHERE UPPER(code) = ?`, [nowIso(), code]);
+  }
+
   ensureSchema();
 
   return {
@@ -286,6 +299,7 @@ function createStore(db) {
     touchDevice,
     backfillLegacySlot,
     syncLegacyLicense,
+    touchLegacy,
     platformCount(code) {
       const rows = db.all("SELECT platform FROM license_devices WHERE code = ?", [code]);
       return rows.map((row) => row.platform);
@@ -329,7 +343,7 @@ function createLicenseService(store) {
       activatedAt: activatedAt.toISOString(),
       expiresAt: expiresAt.toISOString(),
     });
-    store.syncLegacyLicense(code, slot, machineId, expiresAt.toISOString());
+    store.syncLegacyLicense(code, slot, machineId, expiresAt.toISOString(), license);
     return {
       ok: true,
       platform: slot,
@@ -354,6 +368,7 @@ function createLicenseService(store) {
     }
 
     store.touchDevice(code, slot);
+    store.touchLegacy(code);
     return { ok: true, platform: slot, expiresAt: expiresAt.toISOString() };
   }
 
@@ -367,7 +382,17 @@ function createLicenseService(store) {
 function createApp(service) {
   const app = express();
   app.disable("x-powered-by");
-  app.use(cors());
+  // 线上环境只装了 express / better-sqlite3，没有 cors 包，这里手写响应头避免新增依赖。
+  app.use((req, res, next) => {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/health", (_req, res) => {
