@@ -198,21 +198,29 @@ pub fn set_storage_path(app: AppHandle, path: String, migrate: Option<bool>) -> 
 }
 
 #[tauri::command]
-pub fn read_data_file(app: AppHandle) -> Result<Option<String>, String> {
-    let file = current_data_dir(&app)?.join(DATA_FILE);
-    if !file.exists() {
-        return Ok(None);
-    }
-    fs::read_to_string(&file)
-        .map(Some)
-        .map_err(|error| format!("读取 data.json 失败：{error}"))
+pub async fn read_data_file(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<Option<String>, String> {
+        let file = current_data_dir(&app)?.join(DATA_FILE);
+        if !file.exists() {
+            return Ok(None);
+        }
+        fs::read_to_string(&file)
+            .map(Some)
+            .map_err(|error| format!("读取 data.json 失败：{error}"))
+    })
+    .await
+    .map_err(|error| format!("读取 data.json 失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn write_data_file(app: AppHandle, content: String) -> Result<(), String> {
-    let dir = current_data_dir(&app)?;
-    let file = dir.join(DATA_FILE);
-    atomic_write(&file, content.as_bytes()).map_err(|error| format!("保存 data.json 失败：{error}"))
+pub async fn write_data_file(app: AppHandle, content: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let dir = current_data_dir(&app)?;
+        let file = dir.join(DATA_FILE);
+        atomic_write(&file, content.as_bytes()).map_err(|error| format!("保存 data.json 失败：{error}"))
+    })
+    .await
+    .map_err(|error| format!("保存 data.json 失败：{error}"))?
 }
 
 fn write_zip(app: &AppHandle, target: &Path) -> Result<usize, String> {
@@ -477,26 +485,40 @@ fn read_json_file(app: &AppHandle, name: &str) -> Result<Option<String>, String>
 fn write_json_file(app: &AppHandle, name: &str, content: &str) -> Result<(), String> {
     let value: serde_json::Value = serde_json::from_str(content)
         .map_err(|error| format!("{name} 不是合法 JSON：{error}"))?;
-    let pretty = serde_json::to_vec_pretty(&value).map_err(|error| error.to_string())?;
-    atomic_write(&data_file(app, name)?, &pretty)
+    // 紧凑序列化：整库重写是高频路径，pretty 的缩进只会放大写入量与后续解析成本。
+    let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
+    atomic_write(&data_file(app, name)?, &bytes)
 }
 
 #[tauri::command]
-pub fn remove_legacy_data_file(app: AppHandle) -> Result<(), String> {
-    let file = current_data_dir(&app)?.join(DATA_FILE);
-    if file.exists() {
-        fs::remove_file(&file).map_err(|error| format!("删除旧 data.json 失败：{error}"))?;
-    }
-    Ok(())
+pub async fn remove_legacy_data_file(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = current_data_dir(&app)?.join(DATA_FILE);
+        if file.exists() {
+            fs::remove_file(&file).map_err(|error| format!("删除旧 data.json 失败：{error}"))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| format!("清理旧数据文件失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn load_database(app: AppHandle) -> Result<Option<String>, String> {
-    read_json_file(&app, DB_FILE)
+pub async fn load_database(app: AppHandle) -> Result<Option<String>, String> {
+    // 非 async 命令会在主线程执行：整库读取必须挪到阻塞线程池，否则启动/切换会卡 UI。
+    tauri::async_runtime::spawn_blocking(move || read_json_file(&app, DB_FILE))
+        .await
+        .map_err(|error| format!("读取数据库失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn save_conversation(app: AppHandle, conversation: serde_json::Value) -> Result<(), String> {
+pub async fn save_conversation(app: AppHandle, conversation: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_conversation_blocking(app, conversation))
+        .await
+        .map_err(|error| format!("保存对话失败：{error}"))?
+}
+
+fn save_conversation_blocking(app: AppHandle, conversation: serde_json::Value) -> Result<(), String> {
     // 锁中毒时继续用内部值：上一位持锁者 panic 不该让后续保存全部失败。
     let _guard = DB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let raw = read_json_file(&app, DB_FILE)?.unwrap_or_else(|| {
@@ -524,7 +546,13 @@ pub fn save_conversation(app: AppHandle, conversation: serde_json::Value) -> Res
 }
 
 #[tauri::command]
-pub fn save_conversations(app: AppHandle, conversations: serde_json::Value) -> Result<(), String> {
+pub async fn save_conversations(app: AppHandle, conversations: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_conversations_blocking(app, conversations))
+        .await
+        .map_err(|error| format!("保存对话列表失败：{error}"))?
+}
+
+fn save_conversations_blocking(app: AppHandle, conversations: serde_json::Value) -> Result<(), String> {
     let _guard = DB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let raw = read_json_file(&app, DB_FILE)?.unwrap_or_else(|| {
         r#"{"version":4,"conversations":[],"templates":[]}"#.to_string()
@@ -539,7 +567,13 @@ pub fn save_conversations(app: AppHandle, conversations: serde_json::Value) -> R
 }
 
 #[tauri::command]
-pub fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
+pub async fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || delete_conversation_blocking(app, id))
+        .await
+        .map_err(|error| format!("删除对话失败：{error}"))?
+}
+
+fn delete_conversation_blocking(app: AppHandle, id: String) -> Result<(), String> {
     let _guard = DB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let Some(raw) = read_json_file(&app, DB_FILE)? else { return Ok(()); };
     let mut database: serde_json::Value = serde_json::from_str(&raw)
@@ -551,7 +585,13 @@ pub fn delete_conversation(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn save_templates(app: AppHandle, templates: serde_json::Value) -> Result<(), String> {
+pub async fn save_templates(app: AppHandle, templates: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_templates_blocking(app, templates))
+        .await
+        .map_err(|error| format!("保存模板失败：{error}"))?
+}
+
+fn save_templates_blocking(app: AppHandle, templates: serde_json::Value) -> Result<(), String> {
     let _guard = DB_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let raw = read_json_file(&app, DB_FILE)?.unwrap_or_else(|| {
         r#"{"version":4,"conversations":[],"templates":[]}"#.to_string()
@@ -566,13 +606,17 @@ pub fn save_templates(app: AppHandle, templates: serde_json::Value) -> Result<()
 }
 
 #[tauri::command]
-pub fn load_usage_stats(app: AppHandle) -> Result<Option<String>, String> {
-    read_json_file(&app, USAGE_FILE)
+pub async fn load_usage_stats(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || read_json_file(&app, USAGE_FILE))
+        .await
+        .map_err(|error| format!("读取用量统计失败：{error}"))?
 }
 
 #[tauri::command]
-pub fn save_usage_stats(app: AppHandle, content: String) -> Result<(), String> {
-    write_json_file(&app, USAGE_FILE, &content)
+pub async fn save_usage_stats(app: AppHandle, content: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || write_json_file(&app, USAGE_FILE, &content))
+        .await
+        .map_err(|error| format!("保存用量统计失败：{error}"))?
 }
 
 fn master_key(app: &AppHandle) -> Result<[u8; 32], String> {
@@ -625,7 +669,13 @@ fn decrypt_text(value: &str, key: &[u8; 32]) -> String {
 }
 
 #[tauri::command]
-pub fn load_config(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn load_config(app: AppHandle) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || load_config_blocking(app))
+        .await
+        .map_err(|error| format!("读取配置失败：{error}"))?
+}
+
+fn load_config_blocking(app: AppHandle) -> Result<Option<String>, String> {
     let Some(raw) = read_json_file(&app, USER_CONFIG_FILE)? else { return Ok(None); };
     let key = master_key(&app)?;
     let mut config: serde_json::Value = serde_json::from_str(&raw)
@@ -643,7 +693,13 @@ pub fn load_config(app: AppHandle) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn save_config(app: AppHandle, content: String) -> Result<(), String> {
+pub async fn save_config(app: AppHandle, content: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || save_config_blocking(app, content))
+        .await
+        .map_err(|error| format!("保存配置失败：{error}"))?
+}
+
+fn save_config_blocking(app: AppHandle, content: String) -> Result<(), String> {
     let key = master_key(&app)?;
     let mut config: serde_json::Value = serde_json::from_str(&content)
         .map_err(|error| format!("config 不是合法 JSON：{error}"))?;
@@ -658,7 +714,7 @@ pub fn save_config(app: AppHandle, content: String) -> Result<(), String> {
     }
     atomic_write(
         &data_file(&app, USER_CONFIG_FILE)?,
-        &serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?,
+        &serde_json::to_vec(&config).map_err(|error| error.to_string())?,
     )
 }
 

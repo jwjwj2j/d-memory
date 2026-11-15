@@ -4,8 +4,7 @@
  * 桌面洞察 Tab 与手机洞察页共用同一套统计口径、关键词派生与 ECharts 生命周期。
  * 调用方只负责提供 mount 节点和筛选状态；派生、option 与图表实例都留在模块内部。
  */
-import * as echarts from "echarts";
-import "echarts-wordcloud";
+import type * as echarts from "echarts";
 import { extractKeywords } from "../../keywords";
 import { buildHeatmap, localDateKey } from "../../stats";
 import {
@@ -59,6 +58,8 @@ interface Surface {
   root: HTMLElement;
   kind: InsightsSurfaceKind;
   charts?: SurfaceCharts;
+  /** 图表库按需加载期间的进行中任务，避免并发 refresh 重复 init。 */
+  chartsLoading?: Promise<SurfaceCharts | undefined>;
 }
 
 /** 桌面与手机 DOM 契约的唯一映射点：模板改 data 属性时只改这里。 */
@@ -318,20 +319,40 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
     };
   }
 
-  function ensureCharts(surface: Surface): SurfaceCharts | undefined {
-    if (surface.charts) return surface.charts;
+  /** ECharts 与词云扩展按需加载：不进入洞察视图就不下载这两个大依赖。 */
+  let echartsLoader: Promise<typeof import("echarts")> | undefined;
+
+  function loadEcharts(): Promise<typeof import("echarts")> {
+    if (!echartsLoader) {
+      echartsLoader = import("echarts").then(async (lib) => {
+        await import("echarts-wordcloud");
+        return lib;
+      });
+    }
+    return echartsLoader;
+  }
+
+  function ensureCharts(surface: Surface): Promise<SurfaceCharts | undefined> {
+    if (surface.charts) return Promise.resolve(surface.charts);
+    if (surface.chartsLoading) return surface.chartsLoading;
     // 隐藏容器宽度为 0；等 surface 可见后由 refresh() 再初始化。
-    if (!surface.root.isConnected || surface.root.clientWidth === 0) return undefined;
+    if (!surface.root.isConnected || surface.root.clientWidth === 0) return Promise.resolve(undefined);
     const heatEl = surface.root.querySelector<HTMLElement>('[data-chart="heatmap"], [data-mchart="heatmap"]');
     const wordEl = surface.root.querySelector<HTMLElement>('[data-chart="wordcloud"], [data-mchart="wordcloud"]');
     const keywordEl = surface.root.querySelector<HTMLElement>('[data-chart="keywords"], [data-mchart="keywords"]');
-    if (!heatEl || !wordEl || !keywordEl) return undefined;
-    surface.charts = {
-      heat: echarts.init(heatEl, undefined, { renderer: "canvas" }),
-      word: echarts.init(wordEl, undefined, { renderer: "canvas" }),
-      keywords: echarts.init(keywordEl, undefined, { renderer: "canvas" }),
-    };
-    return surface.charts;
+    if (!heatEl || !wordEl || !keywordEl) return Promise.resolve(undefined);
+    const loading = loadEcharts().then((echartsLib) => {
+      surface.chartsLoading = undefined;
+      if (surface.charts) return surface.charts;
+      surface.charts = {
+        heat: echartsLib.init(heatEl, undefined, { renderer: "canvas" }),
+        word: echartsLib.init(wordEl, undefined, { renderer: "canvas" }),
+        keywords: echartsLib.init(keywordEl, undefined, { renderer: "canvas" }),
+      };
+      return surface.charts;
+    });
+    surface.chartsLoading = loading;
+    return loading;
   }
 
   function applyStats(surface: Surface, stats: InsightsStats): void {
@@ -366,12 +387,13 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
       existing.charts?.keywords.dispose();
       existing.root = root;
       existing.charts = undefined;
+      existing.chartsLoading = undefined;
       return;
     }
     surfaces.push({ root, kind });
   }
 
-  function refresh(): void {
+  async function refreshAsync(): Promise<void> {
     const now = Date.now();
     const filtered = filterInsightsConversations(host.conversations(), host.platform(), host.range(), now);
     const stats = buildInsightsStats(filtered, insightsRangeStart(host.range(), now));
@@ -384,7 +406,7 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
       const firstMount = !surface.charts;
       applyStats(surface, stats);
       applySource(surface, sourceHtml);
-      const charts = ensureCharts(surface);
+      const charts = await ensureCharts(surface);
       if (!charts) continue;
       charts.heat.setOption(heatOption, true);
       charts.word.setOption(wordOption, true);
@@ -395,6 +417,10 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
       // 只在首次初始化时定位到最近日期；换主题/刷新不重置用户滚动位置。
       if (surface.kind === "mobile" && firstMount) scrollHeatToLatest(surface);
     }
+  }
+
+  function refresh(): void {
+    void refreshAsync();
   }
 
   function resize(): void {

@@ -1,5 +1,6 @@
 import { escapeHtml } from "../../html";
 import { hardenCodeBlocks, renderMarkdown } from "../../markdown";
+import { bindCitationJump, decorateCitations } from "../citations";
 import { getAttachment } from "../db";
 import type { UniversalMessage } from "../types";
 
@@ -264,7 +265,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         ${refs
           .map(
             (ref, refIndex) =>
-              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}" title="[${refIndex + 1}]《${escapeHtml(ref.title)}》"><span class="message-ref-index">[${refIndex + 1}]</span>来自《${escapeHtml(ref.title)}》</button>`,
+              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}" data-cite-index="${refIndex + 1}" title="[${refIndex + 1}]《${escapeHtml(ref.title)}》"><span class="message-ref-index">[${refIndex + 1}]</span>来自《${escapeHtml(ref.title)}》</button>`,
           )
           .join("")}
       </div>`
@@ -350,9 +351,10 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       </div>`
       : "";
     // 只有附件的消息不再渲染空正文气泡，避免出现一条空白横线。
+    // [1] [2] 角标在 Markdown 渲染后再装饰，编号上限＝本条消息的来源条数。
     const contentHtml =
       shownContent.trim() || !attachmentsHtml
-        ? `<div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>`
+        ? `<div class="message-content ${bubbleClass}">${decorateCitations(renderMarkdown(shownContent), refs.length)}</div>`
         : "";
     const picked = messageSelection.get(tabId)?.has(index) ?? false;
     return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}${picked ? " is-picked" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
@@ -393,6 +395,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     }
     messagesEl.innerHTML = messages.map((message, index) => messageHtml(message, index, tabId)).join("");
     hardenCodeBlocks(messagesEl);
+    bindCitationJump(messagesEl);
     void hydrateAttachmentImages(messagesEl);
     if (messageSelection.has(tabId)) renderSelectionUi(tabId);
   }

@@ -29,11 +29,11 @@ describe("retrieveMemory 全库检索", () => {
     expect(results[0].snippet).toContain("数字电路");
   });
 
-  it("默认返回 6 条，含「全部」类提问时放宽到 10 条", () => {
+  it("默认最多返回 4 条，含「全部」类提问时放宽到 10 条", () => {
     const library = Array.from({ length: 12 }, (_, index) =>
       conversation(`c${index}`, `数字电路笔记 ${index}`, [`数字电路第 ${index} 讲：组合逻辑与触发器`]),
     );
-    expect(retrieveMemory("数字电路", library, undefined, 6)).toHaveLength(6);
+    expect(retrieveMemory("数字电路", library, undefined, 6)).toHaveLength(4);
     const everything = retrieveMemory("搜索关于数字电路的全部对话", library, undefined, 6);
     expect(everything.length).toBeGreaterThan(6);
   });

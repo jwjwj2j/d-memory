@@ -35,17 +35,80 @@ function documentText(conversation: UniversalConversation): string {
     .join("\n")}`.slice(0, 200_000);
 }
 
-function excerptFor(conversation: UniversalConversation, queryTokens: Set<string>, maxChars = 3000): string {
+type DocumentIndex = {
+  /** id:updatedAt，用于判断缓存是否过期 */
+  key: string;
+  counts: Map<string, number>;
+  length: number;
+  titleTokens: Set<string>;
+  /** 片段定位用的按条分词缓存，只有进入 top-N 的文档才会被填充 */
+  messageTokens: Map<number, Set<string>>;
+};
+
+/** 分词结果按对话缓存：检索不再每次都把整库重新切 2/3-gram。 */
+const INDEX_CACHE = new Map<string, DocumentIndex>();
+/** 缓存总量上限（按 token 数估算）：超过就整体清空，避免大库把内存吃满。 */
+const MAX_CACHED_TOKENS = 2_000_000;
+let cachedTokenCount = 0;
+
+function indexKeyOf(conversation: UniversalConversation): string {
+  return `${conversation.id}:${conversation.updatedAt}`;
+}
+
+function indexOf(conversation: UniversalConversation): DocumentIndex {
+  const key = indexKeyOf(conversation);
+  const cached = INDEX_CACHE.get(conversation.id);
+  if (cached && cached.key === key) return cached;
+  const tokens = tokenize(documentText(conversation));
+  // 先算再决定是否缓存：超大库宁可退回「每次现算」，也不要吃掉几百 MB 内存。
+  if (cachedTokenCount + tokens.length > MAX_CACHED_TOKENS) {
+    INDEX_CACHE.clear();
+    cachedTokenCount = 0;
+  }
+  const counts = new Map<string, number>();
+  for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
+  const index: DocumentIndex = {
+    key,
+    counts,
+    length: Math.max(1, tokens.length),
+    titleTokens: new Set(tokenize(conversation.title)),
+    messageTokens: new Map(),
+  };
+  INDEX_CACHE.set(conversation.id, index);
+  cachedTokenCount += tokens.length;
+  return index;
+}
+
+function messageTokensOf(index: DocumentIndex, content: string, position: number): Set<string> {
+  const cached = index.messageTokens.get(position);
+  if (cached) return cached;
+  const tokens = new Set(tokenize(content.slice(0, 6000)));
+  index.messageTokens.set(position, tokens);
+  return tokens;
+}
+
+/** 导入 / 删除 / 外部改动后手动清空，避免缓存与数据不一致。 */
+export function resetMemoryIndexCache(): void {
+  INDEX_CACHE.clear();
+  cachedTokenCount = 0;
+}
+
+function excerptFor(
+  conversation: UniversalConversation,
+  queryTokens: Set<string>,
+  index: DocumentIndex,
+  maxChars = 3000,
+): string {
   const messages = conversation.messages;
   let bestIndex = 0;
   let bestScore = -1;
-  messages.forEach((message, index) => {
-    const tokens = new Set(tokenize(message.content.slice(0, 6000)));
+  messages.forEach((message, position) => {
+    const tokens = messageTokensOf(index, message.content, position);
     let score = 0;
     for (const token of queryTokens) if (tokens.has(token)) score += 1;
     if (score > bestScore) {
       bestScore = score;
-      bestIndex = index;
+      bestIndex = position;
     }
   });
   const parts: string[] = [];
@@ -57,12 +120,12 @@ function excerptFor(conversation: UniversalConversation, queryTokens: Set<string
     if (bestIndex - offset >= 0) order.unshift(bestIndex - offset);
     if (bestIndex + offset < messages.length) order.push(bestIndex + offset);
   }
-  for (const index of order) {
+  for (const position of order) {
     const remaining = maxChars - total;
     if (remaining <= 60) break;
-    const prefix = messages[index].role === "user" ? "用户" : "助手";
-    const budget = Math.min(remaining, index === bestIndex ? 1200 : 500);
-    const body = messages[index].content.slice(0, budget);
+    const prefix = messages[position].role === "user" ? "用户" : "助手";
+    const budget = Math.min(remaining, position === bestIndex ? 1200 : 500);
+    const body = messages[position].content.slice(0, budget);
     const piece = `${prefix}：${body}`;
     parts.push(piece);
     total += piece.length + 2;
@@ -102,6 +165,15 @@ const QUERY_STOPWORDS = new Set([
  */
 const MIN_SPECIFIC_HITS = 2;
 const RELATIVE_SCORE_FLOOR = 0.3;
+/**
+ * 绝对阈值用「长度归一之前的加权命中量」，不能用归一后的 score：
+ * score 会被 sqrt(长度) 除一次，同样相关的 10 万字长对话分数只有短对话的几十分之一，
+ * 卡在 score 上会把正常召回也一起丢掉（长对话回归测试即为此）。
+ * 2 = 至少两次带权命中，挡掉「单个 2 字词偶然重叠」这种凑数来源。
+ */
+const MIN_ABSOLUTE_WEIGHT = 2;
+/** 宁可只引用 1 篇，也不拿第 5、6 篇凑数。 */
+const MAX_REFERENCES = 4;
 
 /**
  * 本地轻量 TF-IDF 检索：不依赖网络，按查询词对历史对话排序，
@@ -119,51 +191,64 @@ export function retrieveMemory(
   if (queryTokens.size === 0) return [];
   const specificTokens = [...queryTokens].filter((token) => token.length >= 3);
   const requiredSpecific = Math.min(MIN_SPECIFIC_HITS, specificTokens.length);
-  const effectiveLimit = wantsEverything ? Math.max(limit, 10) : limit;
+  const effectiveLimit = wantsEverything ? Math.max(limit, 10) : Math.min(limit, MAX_REFERENCES);
   const docs = conversations
     .filter((conversation) => conversation.id !== excludeConversationId && conversation.messages.length > 0)
-    .map((conversation) => {
-      const tokens = tokenize(documentText(conversation));
-      const counts = new Map<string, number>();
-      for (const token of tokens) counts.set(token, (counts.get(token) ?? 0) + 1);
-      return { conversation, counts, length: Math.max(1, tokens.length) };
-    });
+    .map((conversation) => ({ conversation, index: indexOf(conversation) }));
   if (docs.length === 0) return [];
+
+  // 已删除对话的缓存要跟着走，否则导入/删除循环会把内存越堆越大。
+  const liveIds = new Set(conversations.map((conversation) => conversation.id));
+  for (const cachedId of [...INDEX_CACHE.keys()]) {
+    if (!liveIds.has(cachedId)) {
+      const cached = INDEX_CACHE.get(cachedId);
+      if (cached) cachedTokenCount = Math.max(0, cachedTokenCount - cached.length);
+      INDEX_CACHE.delete(cachedId);
+    }
+  }
 
   const documentFrequency = new Map<string, number>();
   for (const doc of docs) {
     for (const token of queryTokens) {
-      if (doc.counts.has(token)) documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1);
+      if (doc.index.counts.has(token)) documentFrequency.set(token, (documentFrequency.get(token) ?? 0) + 1);
     }
   }
   const idf = (token: string) => Math.log((docs.length + 1) / ((documentFrequency.get(token) ?? 0) + 1)) + 1;
 
   const ranked = docs
     .map((doc) => {
-      let score = 0;
+      let weight = 0;
       for (const token of queryTokens) {
-        const count = doc.counts.get(token) ?? 0;
-        if (count > 0) score += count * idf(token);
+        const count = doc.index.counts.get(token) ?? 0;
+        if (count > 0) weight += count * idf(token);
       }
       // 用 sqrt(length) 归一化：长对话不再因为“词多”被压低分数。
-      score = (score / Math.sqrt(doc.length)) * 100;
-      if (tokenize(doc.conversation.title).some((token) => queryTokens.has(token))) score *= 1.35;
-      const specificHits = specificTokens.reduce((total, token) => total + (doc.counts.has(token) ? 1 : 0), 0);
-      return { ...doc, score, specificHits };
+      let score = (weight / Math.sqrt(doc.index.length)) * 100;
+      for (const token of queryTokens) {
+        if (doc.index.titleTokens.has(token)) {
+          score *= 1.35;
+          break;
+        }
+      }
+      const specificHits = specificTokens.reduce((total, token) => total + (doc.index.counts.has(token) ? 1 : 0), 0);
+      return { ...doc, weight, score, specificHits };
     })
     .filter((doc) => doc.score > 0)
+    // 准入闸门：加权命中量不足（偶然重叠）直接丢弃，绝不凑数。
+    .filter((doc) => doc.weight >= MIN_ABSOLUTE_WEIGHT)
     // 准入闸门：3 字词命中不够就整篇丢弃，绝不凑数。
     .filter((doc) => specificTokens.length === 0 || doc.specificHits >= requiredSpecific)
     .sort((a, b) => b.score - a.score);
   if (ranked.length === 0) return [];
   const bestScore = ranked[0].score;
   return ranked
+    // 相对阈值砍尾巴：低于最佳结果 30% 的一律不引用。
     .filter((doc) => doc.score >= bestScore * RELATIVE_SCORE_FLOOR)
     .slice(0, effectiveLimit)
     .map((doc) => ({
       conversationId: doc.conversation.id,
       title: doc.conversation.title,
-      snippet: excerptFor(doc.conversation, queryTokens),
+      snippet: excerptFor(doc.conversation, queryTokens, doc.index),
       score: Number(doc.score.toFixed(3)),
     }))
     .filter((ref) => ref.snippet.trim().length > 0);

@@ -4,7 +4,8 @@
   "version": "4.1.5",
   "identifier": "com.deepseek.organizer",
   "build": {
-    "frontendDist": "../dist-web"
+    "frontendDist": "../dist-tauri",
+    "beforeBuildCommand": "npm run build:tauri-web"
   },
   "app": {
     "withGlobalTauri": false,

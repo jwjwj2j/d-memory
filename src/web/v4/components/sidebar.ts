@@ -300,7 +300,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
         .sort(([a], [b]) => b.localeCompare(a))
         .map(([key, items], index) => {
           const open = index === 0 || Boolean(query);
-          return `<details class="month-group" ${open ? "open" : ""}>
+          return `<details class="month-group" data-month="${escapeHtml(key)}" ${open ? "open" : ""}>
           <summary>
             <span class="month-chevron">${icon("chevron-right")}</span>
             <span class="month-label">${escapeHtml(monthLabel(key))}</span>
@@ -331,14 +331,57 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     }
   }
 
+  /** 桌面端追加下一页：按月份把新条目塞进已有分组，缺的月份补一个分组，不重建整棵树。 */
+  function appendDesktopPage(): void {
+    const historyEl = listEl();
+    if (!historyEl || renderedRegular >= lastRegular.length) return;
+    const next = lastRegular.slice(renderedRegular, renderedRegular + PAGE_SIZE);
+    if (next.length === 0) return;
+    const buckets = new Map<string, UniversalConversation[]>();
+    for (const conversation of next) {
+      const key = monthKey(conversation.updatedAt || conversation.createdAt);
+      const bucket = buckets.get(key) ?? [];
+      bucket.push(conversation);
+      buckets.set(key, bucket);
+    }
+    const hint = historyEl.querySelector(".history-load-more");
+    for (const [key, items] of [...buckets.entries()].sort(([a], [b]) => b.localeCompare(a))) {
+      const markup = items.map((conversation) => itemHtml(conversation, lastChildMap)).join("");
+      const existing = historyEl.querySelector<HTMLElement>(`.month-group[data-month="${key}"]`);
+      if (existing) {
+        existing.querySelector(".month-items")?.insertAdjacentHTML("beforeend", markup);
+        const count = existing.querySelector(".month-count");
+        if (count) count.textContent = String((Number(count.textContent) || 0) + items.length);
+        continue;
+      }
+      const group = document.createElement("details");
+      group.className = "month-group";
+      group.dataset.month = key;
+      group.open = true;
+      group.innerHTML = `<summary>
+        <span class="month-chevron">${icon("chevron-right")}</span>
+        <span class="month-label">${escapeHtml(monthLabel(key))}</span>
+        <span class="month-count">${items.length}</span>
+      </summary>
+      <div class="month-items">${markup}</div>`;
+      if (hint) hint.insertAdjacentElement("beforebegin", group);
+      else historyEl.append(group);
+    }
+    renderedRegular += next.length;
+    renderLimit = Math.max(renderLimit, renderedRegular);
+    hint?.remove();
+    if (renderedRegular < lastRegular.length) {
+      historyEl.insertAdjacentHTML("beforeend", loadMoreHint());
+    }
+  }
+
   function loadMore(): void {
     if (renderedRegular >= lastRegular.length) return;
     if (host.isMobileLayout()) {
       appendMobilePage();
       return;
     }
-    renderLimit += PAGE_SIZE;
-    renderList();
+    appendDesktopPage();
   }
 
   function nearBottom(box: HTMLElement | null): boolean {

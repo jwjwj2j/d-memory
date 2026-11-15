@@ -5196,3 +5196,118 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
   display: none;
 }
 
+/* ================================================================== */
+/* 长列表渲染优化：跳过视口外的布局与绘制（元素仍在 DOM / 无障碍树中）  */
+/* ================================================================== */
+.message,
+.history-entry {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
+}
+
+/* ================================================================== */
+/* 引用角标：[1] [2] 可点击，跳转到对应来源卡片                         */
+/* ================================================================== */
+.cite-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin: 0 1px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: var(--primary-soft);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: super;
+  cursor: pointer;
+  user-select: none;
+}
+.cite-mark:hover,
+.cite-mark:focus-visible {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  outline: none;
+}
+.message-ref-pill.is-cite-flash,
+.search-hit.is-cite-flash {
+  border-color: var(--accent);
+  background: var(--primary-soft);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+/* ================================================================== */
+/* 移动端体验升级（放在最后，压过上面的历史规则）                       */
+/* ================================================================== */
+@media (max-width: 768px) {
+  /* 阅读态 AI 正文：小说流，无灰块 */
+  #app[data-read-mode="read"] .message.is-assistant .message-body,
+  #app[data-read-mode="read"] .message.is-assistant .message-content {
+    background: transparent;
+    border: 0;
+    box-shadow: none;
+  }
+  #app[data-read-mode="read"] .message-content {
+    font-size: 16px;
+    line-height: 1.8;
+  }
+  #app[data-read-mode="read"] .message-content p,
+  #app[data-read-mode="read"] .message-content ul,
+  #app[data-read-mode="read"] .message-content ol,
+  #app[data-read-mode="read"] .message-content blockquote {
+    margin: 0 0 16px;
+  }
+
+  /* 用户提问：不要左侧竖线，右对齐浅底大圆角气泡 */
+  #app[data-read-mode="read"] .message.is-user .message-content,
+  #app[data-read-mode="chat"] .message.is-user .message-content,
+  .conversation-panel .message.is-user .message-content {
+    background: var(--primary-soft);
+    color: var(--text);
+    border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+    border-left: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+    border-radius: 18px;
+    padding: 10px 14px;
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.7;
+  }
+
+  /* 来源卡片：单行横滑，超长标题省略号 */
+  .message-refs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .message-ref-pill {
+    flex: 0 0 auto;
+    max-width: 62vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 黄色「是否提炼摘要」提示：更淡、更小，不抢正文注意力 */
+  .context-hint {
+    padding: 2px 8px;
+    border-radius: 10px;
+    font-size: 10px;
+    color: color-mix(in srgb, var(--warning) 62%, var(--text-muted));
+    background: color-mix(in srgb, var(--warning-soft) 55%, transparent);
+    border-color: color-mix(in srgb, var(--warning) 16%, transparent);
+  }
+
+  /* 发送按钮颜色加深，和浅底输入框形成明确主操作 */
+  .composer-send {
+    background: var(--accent-strong);
+    color: var(--text-on-accent);
+  }
+  .composer-send:disabled {
+    background: color-mix(in srgb, var(--accent-strong) 45%, var(--panel));
+    color: color-mix(in srgb, var(--text-on-accent) 70%, transparent);
+  }
+}
+

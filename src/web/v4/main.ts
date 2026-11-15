@@ -1,4 +1,3 @@
-import QRCode from "qrcode";
 import { escapeHtml } from "../html";
 import { icon, type IconName } from "../icons";
 import { setupWindowChrome, listenTauriEvent, tauriInvoke } from "../tauri";
@@ -13,6 +12,7 @@ import { createInsightsView, type InsightsRange } from "./components/insights-vi
 import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
 import { messagePairRange, removeMessages } from "./message-ops";
+import { bindCitationJump, decorateCitations } from "./citations";
 import {
   deleteConversation as deleteConversationDb,
   listConversations,
@@ -819,6 +819,8 @@ let searchDebounce = 0;
 let searchRequestSeq = 0;
 /** 正在请求该 query 的 AI 摘要；防止切标签时重复付费。 */
 let searchPendingQuery = "";
+/** 新查询开始时中断上一次请求，旧请求的结果与 token 都不再浪费。 */
+let searchAbortController: AbortController | null = null;
 
 function ensureSearchPanel(tab: TabState): HTMLElement {
   const existing = panelState.get(tab.id);
@@ -865,16 +867,17 @@ function refreshSearchPanel(tab: TabState): void {
   countEl.textContent = `${refs.length} 个片段`;
   localEl.innerHTML = refs.length
     ? refs
-        .map((ref) => {
+        .map((ref, refIndex) => {
           const conversation = conversations.find((item) => item.id === ref.conversationId);
           const hitIndex = conversation?.messages.findIndex((message) =>
             message.content.includes(ref.snippet.slice(0, 24)),
           ) ?? -1;
           const platform = conversation ? platformLabel(conversation.platform) : "本地";
           const date = conversation ? formatDate(conversation.updatedAt) : "";
-          return `<button class="search-hit" type="button" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
+          // data-cite-index 与 AI 正文里的 [n] 角标一一对应。
+          return `<button class="search-hit" type="button" data-cite-index="${refIndex + 1}" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
             <div class="search-hit-head">
-              <strong>${escapeHtml(ref.title)}</strong>
+              <strong>[${refIndex + 1}] ${escapeHtml(ref.title)}</strong>
               <span class="search-hit-score">${ref.score.toFixed(2)}</span>
             </div>
             <span class="search-hit-snippet">${escapeHtml(ref.snippet)}</span>
@@ -902,37 +905,50 @@ function refreshSearchPanel(tab: TabState): void {
   if (tab.searchCachedQuery === query && tab.searchCachedHtml) {
     summaryEl.innerHTML = tab.searchCachedHtml;
     hardenCodeBlocks(summaryEl);
+    bindCitationJump(summaryEl);
     return;
   }
   if (searchPendingQuery === query) return;
   const seq = ++searchRequestSeq;
+  // 旧请求立刻中断：既省网络与 token，也让「改了查询马上回车」不再等前一次返回。
+  searchAbortController?.abort();
+  const controller = new AbortController();
+  searchAbortController = controller;
   searchPendingQuery = query;
   summaryEl.innerHTML = `<div class="search-loading"><span class="typing-dots"><i></i><i></i><i></i></span> 正在阅读本地记忆并总结…</div>`;
   const context = refs
-    .map((ref, index) => `[片段 ${index + 1}] ${ref.title}\n${ref.snippet}`)
+    .map((ref, index) => `[${index + 1}]《${ref.title}》\n${ref.snippet}`)
     .join("\n\n");
-  void completeOnce(activeApiConfig(), [
-    {
-      role: "system",
-      content:
-        "你是一个本地记忆搜索助手。请只依据用户提供的本地记忆片段回答搜索意图；如果片段不足，要明确说明，不要编造。输出简洁、可执行的中文总结。",
-    },
-    { role: "user", content: `搜索意图：${query}\n\n本地记忆：\n${context || "（无匹配）"}` },
-  ])
+  void completeOnce(
+    activeApiConfig(),
+    [
+      {
+        role: "system",
+        content:
+          "你是一个本地记忆搜索助手。请只依据用户提供的本地记忆片段回答搜索意图；如果片段不足，要明确说明，不要编造。" +
+          "只要用到了某条片段，就在对应句子末尾用 [1]、[2] 这样的编号标注出处，编号必须与片段编号一一对应；没用到的片段不要标注。" +
+          "输出简洁、可执行的中文总结。",
+      },
+      { role: "user", content: `搜索意图：${query}\n\n本地记忆：\n${context || "（无匹配）"}` },
+    ],
+    controller.signal,
+  )
     .then((answer) => {
       if (seq !== searchRequestSeq) return;
       searchPendingQuery = "";
       const html = answer.trim()
-        ? renderMarkdown(answer)
+        ? decorateCitations(renderMarkdown(answer), refs.length)
         : `<p class="search-empty">模型没有返回内容。</p>`;
       summaryEl.innerHTML = html;
       hardenCodeBlocks(summaryEl);
+      bindCitationJump(summaryEl);
       tab.searchCachedQuery = query;
       tab.searchCachedHtml = html;
     })
     .catch((error) => {
       if (seq !== searchRequestSeq) return;
       searchPendingQuery = "";
+      if (controller.signal.aborted) return;
       summaryEl.innerHTML = `<p class="api-error-inline">${escapeHtml(apiErrorText(error))}</p>`;
     });
 }
@@ -2182,6 +2198,7 @@ async function openLanSync(): Promise<void> {
       },
     );
     const info = await tauriInvoke<{ url: string; bytes: number; compressedBytes: number }>("start_lan_sync", { payload });
+    const { default: QRCode } = await import("qrcode");
     qr.src = await QRCode.toDataURL(info.url, { margin: 1, width: 260, color: { dark: "#0d1117", light: "#ffffff" } });
     setLanStatus(`等待手机扫码… ${(info.bytes / 1024).toFixed(1)} KB → ${(info.compressedBytes / 1024).toFixed(1)} KB`);
     lanSyncStop = async () => {

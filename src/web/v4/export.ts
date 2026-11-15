@@ -1,4 +1,3 @@
-import JSZip from "jszip";
 import { getOutputDir, writeOutputZip } from "../native-storage";
 import { openLocalPath } from "../tauri";
 import { isTauriRuntime } from "./data";
@@ -257,6 +256,7 @@ export async function exportConversations(
     }
   }
 
+  const { default: JSZip } = await import("jszip");
   const zip = new JSZip();
   const used = new Set<string>();
   const manifest: Array<{ id: string; title: string; createdAt: number; files: string[] }> = [];

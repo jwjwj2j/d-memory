@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-web/
+dist-tauri/
 out/
 *.zip
 .DS_Store
