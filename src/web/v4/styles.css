@@ -1624,12 +1624,14 @@ h1, h2, h3 { line-height: 1.25; }
   --border: #E5E7EB;
   --border-soft: #F0F1F3;
   --text: #111827;
-  --text-dim: #6B7280;
-  --text-muted: #9CA3AF;
+  /* 亮色下 #9CA3AF 对白底只有 2.5:1，达不到可读下限；
+     dim / muted 各降两档，保留层级且都过 4.5:1。 */
+  --text-dim: #4B5563;
+  --text-muted: #6B7280;
   --bg-rgb: 247 248 250;
   --fg-rgb: 17 24 39;
   --muted-rgb: 243 244 246;
-  --muted-fg-rgb: 156 163 175;
+  --muted-fg-rgb: 107 114 128;
   --primary-rgb: 77 107 254;
   --border-rgb: 229 231 235;
   --accent: #4D6BFE;
@@ -2268,6 +2270,12 @@ html[data-theme="light"] .composer-shell .composer {
   background: var(--panel-soft);
 }
 .outline-item.is-active span { color: var(--accent); }
+/* 暗色下 --accent-strong(#3F5BE8) 对面板底只有 2.98:1，11.5px 的激活项几乎读不出；
+   向正文色混 48% 提亮到约 7:1，仍保持“主色”观感。 */
+html[data-theme="dark"] .outline-item.is-active,
+html[data-theme="dark"] .outline-item.is-active span {
+  color: color-mix(in srgb, var(--accent) 52%, var(--text));
+}
 .outline-empty {
   margin: 10px 4px;
   color: var(--text-muted);
@@ -2723,6 +2731,30 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
   opacity: 1;
   pointer-events: auto;
 }
+/* 桌面端：操作栏淡入时不能占位——透明度为 0 但仍是 flex 子项，
+   18px 高度 + 10px margin-top 会在每条消息底部留出约 28px 死白。
+   改成贴在气泡下沿的悬浮层：不参与高度计算；因为仍是 .message 的后代，
+   指针从气泡底边下移时 hover 不会中断，按钮依旧可点。 */
+@media (min-width: 769px) {
+  .message-body { position: relative; }
+  .message-actions {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    transform: translateY(100%);
+    margin-top: 0;
+    padding-top: 4px;
+    z-index: 2;
+  }
+  /* 桌面图标按钮：视觉尺寸保持不变，命中区补到 24–28px。
+     .msg-action 间距 12px、.variant-btn 间距 4px，外扩后互不重叠。 */
+  .msg-action { position: relative; }
+  .msg-action::after { content: ""; position: absolute; inset: -5px; }
+  .variant-btn { position: relative; }
+  .variant-btn::after { content: ""; position: absolute; inset: -4px; }
+  #select-mode-button { position: relative; }
+  #select-mode-button::after { content: ""; position: absolute; inset: -3px; }
+}
 .msg-action {
   display: inline-flex;
   align-items: center;
@@ -2934,6 +2966,12 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
   gap: 6px;
   margin-top: 10px;
   padding-bottom: 2px;
+  /* 父级是 align-items:flex-start 的纵向 flex，这里必须显式撑满，
+     否则 nowrap 行会按 max-content 撑到内容总宽，横滑容器自身溢出气泡。 */
+  align-self: stretch;
+  width: auto;
+  max-width: 100%;
+  min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
@@ -3189,8 +3227,11 @@ html[data-theme="light"] .composer-shell .composer {
     white-space: pre;
     -webkit-overflow-scrolling: touch;
   }
-  /* 移动端没有 hover：长按 AI 回复后由 .is-actions-open 展开同一套操作栏 */
+  /* 移动端没有 hover：长按 AI 回复后由 .is-actions-open 展开同一套操作栏。
+     默认必须 display:none —— 透明但仍占位的 44px 操作栏会在每条 AI 卡底部留一条死白。 */
+  .message-actions { display: none; }
   .message.is-actions-open .message-actions {
+    display: flex;
     width: fit-content;
     padding: 2px 8px;
     border: 1px solid var(--border-soft);
@@ -4147,12 +4188,23 @@ html[data-theme="light"] .composer-shell .composer {
     color: var(--text-dim);
   }
   .variant-btn {
+    position: relative;
+    width: auto;
+    height: auto;
+    min-width: 32px;
+    min-height: 32px;
     border: 0;
     background: transparent;
     color: var(--text-dim);
     font-size: 14px;
     line-height: 1;
-    padding: 2px 4px;
+    padding: 4px 8px;
+  }
+  /* 视觉保持小巧，命中区域扩到 44×44：原来 16×16 手机上点不中 */
+  .variant-btn::after {
+    content: "";
+    position: absolute;
+    inset: -6px;
   }
   .variant-btn:disabled { opacity: 0.35; }
   .variant-count { font-variant-numeric: tabular-nums; }
@@ -4358,9 +4410,10 @@ html[data-theme="light"] .composer-shell .composer {
     top: 50%;
     transform: translateY(-50%);
     z-index: 70;
-    width: 34px;
+    /* 30px：左侧贴住消息卡右边缘（390 宽下卡右沿 360），不再压住气泡边框 */
+    width: 30px;
     height: 54px;
-    border-radius: 18px 0 0 18px;
+    border-radius: 15px 0 0 15px;
     border: 1px solid var(--border);
     border-right: 0;
     background: color-mix(in srgb, var(--panel) 92%, transparent);
