@@ -208,7 +208,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     return `<div class="${stateClasses}" data-conversation-id="${escapeHtml(conversation.id)}">
       <div class="history-card">
         <div class="history-card-top">
-          ${expandArrow}${checkbox}
+          ${checkbox}${expandArrow}
           <button class="history-open" type="button" data-open-conversation="${escapeHtml(conversation.id)}" title="${escapeHtml(host.conversationTitle(conversation))}">
             <span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
           </button>
@@ -467,7 +467,6 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
 
   document.getElementById("select-mode-button")?.addEventListener("click", () => setSelectionMode());
   document.getElementById("selection-select-all")?.addEventListener("click", () => selectAllVisible());
-  document.getElementById("selection-cancel")?.addEventListener("click", () => setSelectionMode(false));
   document.getElementById("selection-export")?.addEventListener("click", () => {
     const format = document.getElementById("selection-format") as HTMLSelectElement | null;
     options.onExportSelected(format?.value ?? "all");

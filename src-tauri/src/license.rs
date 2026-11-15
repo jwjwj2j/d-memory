@@ -32,6 +32,38 @@ const LICENSE_MIGRATED: &str = "license.migrated";
 const API_BASE: &str = "http://114.215.205.205:3000";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const LICENSE_FILE: &str = "license.json";
+/// 授权有效期：10 年。到期后需要重新激活。
+const LICENSE_SECONDS: u64 = 10 * 365 * 24 * 60 * 60;
+
+/// 服务端按平台分配名额：桌面端与移动端各一个，同一个码两端可以同时激活。
+/// 注意：上线字段与数据库槽位必须同名，统一用 `desktop` / `mobile`，
+/// 服务端对 `android` / `ios` 只做兼容归一化，不写进库。
+fn platform_id() -> &'static str {
+    if cfg!(target_os = "android") {
+        "mobile"
+    } else {
+        "desktop"
+    }
+}
+
+fn now_epoch() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+fn default_expires_at() -> String {
+    (now_epoch() + LICENSE_SECONDS).to_string()
+}
+
+/// 本地到期校验：空值（老授权文件）视为长期有效。
+fn is_expired(record: &LicenseRecord) -> bool {
+    match record.expires_at.trim().parse::<u64>() {
+        Ok(expires_at) => expires_at <= now_epoch(),
+        Err(_) => false,
+    }
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -40,6 +72,10 @@ pub struct LicenseRecord {
     pub machine_id: String,
     /// Unix 秒(字符串)，避免为一次写文件再引入时间格式化依赖。
     pub activated_at: String,
+    /// 授权到期时间（Unix 秒字符串）：激活时间 + 10 年。
+    /// 旧版本文件没有该字段，视为长期有效，下次在线校验成功时补齐。
+    #[serde(default)]
+    pub expires_at: String,
     /// 本地 HMAC 签名，旧版本文件没有该字段。
     #[serde(default)]
     pub sig: String,
@@ -89,7 +125,13 @@ fn license_file(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn payload(record: &LicenseRecord) -> String {
-    format!("{}|{}|{}", record.code, record.machine_id, record.activated_at)
+    let base = format!("{}|{}|{}", record.code, record.machine_id, record.activated_at);
+    if record.expires_at.is_empty() {
+        // 旧授权文件：沿用 v1 载荷，保证已付费用户不被签名变更踢下线。
+        base
+    } else {
+        format!("{base}|{}", record.expires_at)
+    }
 }
 
 fn sign(record: &LicenseRecord) -> String {
@@ -237,7 +279,11 @@ pub async fn save_license_code(app: AppHandle, code: String) -> Result<(), Strin
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/verify"))
-        .json(&serde_json::json!({ "code": code, "machineId": machine_id }))
+        .json(&serde_json::json!({
+            "code": code,
+            "machineId": machine_id,
+            "platform": platform_id(),
+        }))
         .send()
         .await
         .map_err(|error| network_error_text(&error))?;
@@ -254,16 +300,14 @@ pub async fn save_license_code(app: AppHandle, code: String) -> Result<(), Strin
     if !body.ok {
         return Err("激活码无效、已过期，或已绑定其他设备".to_string());
     }
-    let activated_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs().to_string())
-        .unwrap_or_else(|_| "0".to_string());
+    let activated_at = now_epoch().to_string();
     write_license(
         &app,
         &LicenseRecord {
             code,
             machine_id,
             activated_at,
+            expires_at: default_expires_at(),
             sig: String::new(),
         },
     )
@@ -288,7 +332,11 @@ pub async fn activate_license(app: AppHandle, code: String) -> Result<ActivateRe
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/activate"))
-        .json(&serde_json::json!({ "code": code, "machineId": machine_id }))
+        .json(&serde_json::json!({
+            "code": code,
+            "machineId": machine_id,
+            "platform": platform_id(),
+        }))
         .send()
         .await;
 
@@ -324,16 +372,14 @@ pub async fn activate_license(app: AppHandle, code: String) -> Result<ActivateRe
         });
     }
 
-    let activated_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs().to_string())
-        .unwrap_or_else(|_| "0".to_string());
+    let activated_at = now_epoch().to_string();
     write_license(
         &app,
         &LicenseRecord {
             code,
             machine_id,
             activated_at,
+            expires_at: default_expires_at(),
             sig: String::new(),
         },
     )?;
@@ -371,10 +417,23 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
         });
     }
 
+    // 授权到期：10 年期满后必须重新激活，不再走离线宽限。
+    if is_expired(&record) {
+        return Ok(VerifyResult {
+            ok: false,
+            reason: Some("expired".to_string()),
+            offline: None,
+        });
+    }
+
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/verify"))
-        .json(&serde_json::json!({ "code": record.code, "machineId": machine_id }))
+        .json(&serde_json::json!({
+            "code": &record.code,
+            "machineId": machine_id,
+            "platform": platform_id(),
+        }))
         .send()
         .await;
 
@@ -412,6 +471,14 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
         .map_err(|error| format!("解析授权响应失败：{error}"))?;
 
     if body.ok {
+        // 老授权文件没有到期时间：在线校验通过后补齐 10 年有效期并重签。
+        if record.expires_at.is_empty() {
+            let mut renewed = record.clone();
+            renewed.expires_at = default_expires_at();
+            if let Err(error) = write_license(&app, &renewed) {
+                eprintln!("[license] 补齐到期时间失败（不影响本次校验）：{error}");
+            }
+        }
         return Ok(VerifyResult {
             ok: true,
             reason: None,

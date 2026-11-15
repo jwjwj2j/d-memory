@@ -6,7 +6,7 @@ import { hardenCodeBlocks, renderMarkdown } from "../markdown";
 import { PLATFORM_ICONS } from "../platform-icons";
 import { localDateKey } from "../stats";
 import { PLATFORM_META, type ChatPlatform } from "../../types";
-import { ApiError, apiErrorText, testConnection, completeOnce } from "./api";
+import { ApiError, apiErrorText, testConnection, completeOnce, type ChatMessage } from "./api";
 import { createChatArea } from "./components/chat-area";
 import { createComposer } from "./components/composer";
 import { createInsightsView, type InsightsRange } from "./components/insights-view";
@@ -132,9 +132,8 @@ let editingProviderId: string | null = null;
 let providerDraftStatus: ProviderStatus = "unknown";
 /** 点某条 AI 回复后待确认的分支来源。 */
 let pendingFork: { messageIndex: number } | null = null;
-/** 消息多选模式：当前对话中被选中的消息索引。 */
-const selectedMessageIndexes = new Set<number>();
-let multiSelectModeTab: string | null = null;
+/** 正在重新生成的消息（`tabId:index`），防止重复点击。 */
+const regeneratingMessages = new Set<string>();
 
 interface PanelState {
   element: HTMLElement;
@@ -581,14 +580,12 @@ const chatArea = createChatArea(
       const tab = tabs.find((item) => item.id === tabId);
       return tab ? getConversation(tab)?.model : undefined;
     },
-    isMultiSelect: (tabId) => multiSelectModeTab === tabId,
-    selectedIndexes: () => selectedMessageIndexes,
   },
   {
     onCopyMessage: (index) => copyMessageAt(getActiveTab().id, index),
+    onRegenerate: (index) => void regenerateMessage(getActiveTab().id, index),
     onDeleteMessage: (index) => void deleteMessageAt(getActiveTab().id, index),
     onFork: (index) => openForkDialog(index),
-    onExtractTemplate: (index) => void extractTemplate(getActiveTab().id, index),
     onChangeVariant: (index, direction) => changeMessageVariant(getActiveTab().id, index, direction),
   },
 );
@@ -1330,40 +1327,6 @@ async function createBranchFrom(messageIndex: number, mode: BranchMode): Promise
   showToast(`已从这条回复分出新对话，带着 ${branch.messages.length} 条上下文。你可以在新对话里继续聊，原对话不受影响。`);
 }
 
-/** 模块三：用多选选中的消息创建一个分支对话。 */
-async function createBranchFromSelected(sourceConversationId: string): Promise<void> {
-  const conversation = conversations.find((c) => c.id === sourceConversationId);
-  if (!conversation || selectedMessageIndexes.size === 0) return;
-  const sorted = [...selectedMessageIndexes].sort((a, b) => a - b);
-  const selectedMessages = sorted
-    .map((i) => conversation.messages[i])
-    .filter((m): m is UniversalMessage => Boolean(m));
-  const now = Date.now();
-  const branch: UniversalConversation = {
-    id: `conv-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
-    title: `分支自「${conversationTitle(conversation).slice(0, 20)}」`,
-    platform: conversation.platform,
-    messages: selectedMessages.map((m) => ({ ...m })),
-    source: conversation.source,
-    createdAt: now,
-    updatedAt: now,
-    parentSessionId: conversation.id,
-    pinned: false,
-  };
-  try {
-    await putConversation(branch);
-  } catch (error) {
-    showSaveFailure(error);
-    return;
-  }
-  selectedMessageIndexes.clear();
-  multiSelectModeTab = null;
-  reloadConversations(false);
-  openConversation(branch.id);
-  sidebar.renderList();
-  showToast(`已用选中的 ${selectedMessages.length} 条消息创建分支，可在新对话中继续聊。`);
-}
-
 function refreshConversationPanel(tab: TabState): void {
   const state = panelState.get(tab.id);
   if (!state) return;
@@ -1613,44 +1576,80 @@ function changeMessageVariant(tabId: string, index: number, direction: "prev" | 
     .catch(() => refreshConversationPanel(tab));
 }
 
-async function extractTemplate(tabId: string, messageIndex: number): Promise<void> {
+/**
+ * 重新生成某条 AI 回复：取它之前最近的一条用户提问，用当前 provider 重新请求，
+ * 结果作为新候选追加到 alternatives，并切换到最新候选。
+ */
+async function regenerateMessage(tabId: string, index: number): Promise<void> {
   const tab = tabs.find((item) => item.id === tabId);
   const conversation = tab ? getConversation(tab) : undefined;
-  const target = conversation?.messages[messageIndex];
-  if (!tab || !conversation || !target || target.role !== "assistant" || !target.content.trim()) return;
-  const context = conversation.messages
-    .slice(Math.max(0, messageIndex - 5), messageIndex + 1)
-    .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
-    .join("\n\n");
-  showToast("正在提取通用模板…");
-  try {
-    const content = await completeOnce(activeApiConfig(), [
-      {
-        role: "system",
-        content:
-          "你是提示词工程师。请把下面的对话提取成一个可复用的通用 System Prompt，保留任务目标、输入约束、步骤、输出格式和失败处理。" +
-          "可替换信息使用 {{变量名}}；不要加入对话中的具体隐私内容。只输出提示词正文，不要解释。",
-      },
-      { role: "user", content: context },
-    ]);
-    if (!content.trim()) throw new Error("模型没有返回模板内容");
-    const template: PromptTemplate = {
-      id: uid("tpl"),
-      title: `${conversationTitle(conversation).slice(0, 18)} · 模板`,
-      content: content.trim(),
-      createdAt: Date.now(),
-      sourceConversationId: conversation.id,
-    };
-    try {
-      await putPromptTemplate(template);
-    } catch (error) {
-      showSaveFailure(error);
-      return;
+  const message = conversation?.messages[index];
+  if (!tab || !conversation || !message || message.role !== "assistant") return;
+  const key = `${tabId}:${index}`;
+  if (regeneratingMessages.has(key)) return;
+
+  const provider = activeProvider();
+  if (!provider?.apiKey.trim()) {
+    showToast("请先在设置中填写 API Key", "error");
+    openSettings();
+    return;
+  }
+
+  // 最近的用户提问是这次重答的落点；它之前的所有消息构成上下文。
+  let userIndex = -1;
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (conversation.messages[i].role === "user") {
+      userIndex = i;
+      break;
     }
-    templates = await listPromptTemplates();
-    showToast("已存入本地模板库");
+  }
+  if (userIndex < 0) {
+    showToast("这条回复前没有用户提问，无法重新生成", "error");
+    return;
+  }
+  const context: ChatMessage[] = conversation.messages
+    .slice(0, userIndex + 1)
+    .filter((item) => item.role !== "system" && item.content.trim())
+    .map((item) => ({
+      role: item.role === "assistant" ? "assistant" : "user",
+      content: item.content,
+    }));
+
+  regeneratingMessages.add(key);
+  chatArea.setRegenerating(tabId, index, true);
+  let usage: TokenUsage | undefined;
+  try {
+    const answer = await completeOnce(activeApiConfig(), context, undefined, (value) => {
+      usage = value;
+    });
+    if (!answer.trim()) throw new Error("模型没有返回内容");
+    const previous = message.alternatives?.length
+      ? message.alternatives
+      : [{ id: `${message.id}:v1`, content: message.content, createdAt: message.createdAt, model: message.model }];
+    const candidate = {
+      id: uid("alt"),
+      content: answer.trim(),
+      createdAt: Date.now(),
+      model: provider.model,
+    };
+    message.alternatives = [...previous, candidate];
+    message.activeVariant = message.alternatives.length - 1;
+    message.content = candidate.content;
+    message.model = message.model ?? provider.model;
+    message.providerName = message.providerName ?? providerLabel(provider);
+    if (usage) {
+      message.usage = usage;
+      recordUsage(provider, usage);
+    }
+    conversation.updatedAt = Date.now();
+    await putConversation(conversation);
+    refreshConversationSurfaces(tab);
+    showToast(`已生成第 ${message.alternatives.length} 版回答`);
   } catch (error) {
     showApiError(tabId, error);
+  } finally {
+    regeneratingMessages.delete(key);
+    chatArea.setRegenerating(tabId, index, false);
   }
 }
 
@@ -2973,87 +2972,6 @@ function bindEvents(): void {
     }
     if (action === "toggle-memory") composer.toggleMemory(active);
     if (action === "delete-conversation") void deleteCurrentConversation(active.id);
-    // ---- 消息多选模式 ----
-    if (action === "enter-multiselect") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (Number.isInteger(index)) {
-        multiSelectModeTab = active.id;
-        selectedMessageIndexes.clear();
-        selectedMessageIndexes.add(index);
-        refreshConversationPanel(active);
-      }
-    }
-    if (action === "toggle-message-select") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (Number.isInteger(index)) {
-        if (selectedMessageIndexes.has(index)) selectedMessageIndexes.delete(index);
-        else selectedMessageIndexes.add(index);
-        refreshConversationPanel(active);
-      }
-    }
-    if (action === "multiselect-up" || action === "multiselect-down") {
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      const conversation = getConversation(active);
-      if (!Number.isInteger(index) || !conversation) return;
-      // 找到当前选中范围的最小值和最大值，然后向指定方向扩展一条（问答对 = 2 条消息）。
-      let lo = index, hi = index;
-      for (const i of selectedMessageIndexes) { lo = Math.min(lo, i); hi = Math.max(hi, i); }
-      if (action === "multiselect-up" && lo >= 2) {
-        // 向上扩展一对问答（user + assistant）
-        selectedMessageIndexes.add(lo - 2);
-        selectedMessageIndexes.add(lo - 1);
-      } else if (action === "multiselect-down" && hi + 2 < conversation.messages.length) {
-        selectedMessageIndexes.add(hi + 1);
-        selectedMessageIndexes.add(hi + 2);
-      }
-      refreshConversationPanel(active);
-    }
-    if (action === "batch-copy") {
-      const conversation = getConversation(active);
-      if (!conversation) return;
-      const sorted = [...selectedMessageIndexes].sort((a, b) => a - b);
-      const text = sorted.map((i) => `[${conversation.messages[i]?.role ?? ""}] ${conversation.messages[i]?.content ?? ""}`).join("\n\n");
-      void navigator.clipboard.writeText(text).then(
-        () => showToast(`已复制 ${selectedMessageIndexes.size} 条消息`),
-        () => showToast("复制失败", "error"),
-      );
-    }
-    if (action === "batch-delete-messages") {
-      const conversation = getConversation(active);
-      if (!conversation) return;
-      const selectedCount = selectedMessageIndexes.size;
-      if (selectedCount === 0) return;
-      if (
-        !(await confirmAction({
-          title: "删除消息",
-          message: `确认删除选中的 ${selectedCount} 条消息？删除后 10 秒内可撤销。`,
-          confirmLabel: "删除",
-          danger: true,
-        }))
-      ) {
-        return;
-      }
-      const originalMessages = conversation.messages;
-      const nextMessages = removeMessages(conversation.messages, {
-        kind: "exact",
-        indexes: [...selectedMessageIndexes],
-      });
-      const updated = await persistMessageRemoval(conversation, nextMessages);
-      if (!updated) return;
-      selectedMessageIndexes.clear();
-      multiSelectModeTab = null;
-      refreshConversationSurfaces(active);
-      offerMessageUndo(active, updated, originalMessages, selectedCount);
-    }
-    if (action === "batch-fork") {
-      // 模块三：用选中消息创建分支。
-      if (active.conversationId) await createBranchFromSelected(active.conversationId);
-    }
-    if (action === "exit-multiselect") {
-      selectedMessageIndexes.clear();
-      multiSelectModeTab = null;
-      refreshConversationPanel(active);
-    }
     if (action === "summary") {
       summaryMode.add(active.id);
       refreshConversationPanel(active);
@@ -3177,6 +3095,85 @@ function isMobileLayout(): boolean {
 let mobileSelectMode = false;
 const mobileSelectedIds = new Set<string>();
 
+/** 移动端列表分页：首屏 60 条，滚动触底追加 60 条。 */
+const MOBILE_PAGE_SIZE = 60;
+let mobileRenderLimit = MOBILE_PAGE_SIZE;
+let mobileRendered = 0;
+let mobileLastSource: UniversalConversation[] = [];
+
+function resetMobilePaging(): void {
+  mobileRenderLimit = MOBILE_PAGE_SIZE;
+  mobileRendered = 0;
+}
+
+/**
+ * 移动端对话条目的 HTML。批量管理时左侧显示极简小方框。
+ * 单独抽出，供首屏渲染与触底追加复用（追加时不重建整个列表）。
+ */
+function mobileItemHtml(conversation: UniversalConversation): string {
+  const sourceLabel = conversation.source === "api" ? "API" : "IMPORT";
+  const selected = mobileSelectedIds.has(conversation.id);
+  const stateClasses = [
+    "mobile-home-item",
+    mobileSelectMode ? "is-selecting" : "",
+    selected ? "is-selected" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return `<button class="${stateClasses}" type="button" data-home-conversation="${escapeHtml(conversation.id)}">
+    ${
+      mobileSelectMode
+        ? `<span class="mobile-home-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? icon("check") : ""}</span>`
+        : ""
+    }
+    <strong>${escapeHtml(conversationTitle(conversation))}</strong>
+    <div class="mobile-home-meta">
+      <span class="history-source ${sourceLabel === "API" ? "is-api" : "is-import"}">${sourceLabel}</span>
+      <span>${escapeHtml(platformLabel(conversation.platform))}</span>
+      <span>${escapeHtml(formatDate(conversation.updatedAt))}</span>
+      <span>${conversation.messages.length} 条</span>
+    </div>
+  </button>`;
+}
+
+function mobileLoadMoreHint(): string {
+  return mobileRendered < mobileLastSource.length
+    ? `<div class="mobile-home-load-more">上滑加载更多</div>`
+    : "";
+}
+
+/** 只切换这一条对话的选中态，避免每次勾选都重建整张列表。 */
+function updateMobileSelectionRow(row: HTMLElement, selected: boolean): void {
+  row.classList.toggle("is-selected", selected);
+  const check = row.querySelector<HTMLElement>(".mobile-home-check");
+  if (!check) return;
+  check.classList.toggle("is-checked", selected);
+  check.innerHTML = selected ? icon("check") : "";
+}
+
+/** 触底追加下一页；只插入新节点。 */
+function appendMobilePage(): void {
+  const list = document.getElementById("mobile-home-list");
+  if (!list || mobileRendered >= mobileLastSource.length) return;
+  const next = mobileLastSource.slice(mobileRendered, mobileRendered + MOBILE_PAGE_SIZE);
+  if (next.length === 0) return;
+  list.querySelector(".mobile-home-load-more")?.remove();
+  list.insertAdjacentHTML("beforeend", next.map(mobileItemHtml).join(""));
+  mobileRendered += next.length;
+  mobileRenderLimit = Math.max(mobileRenderLimit, mobileRendered);
+  if (mobileRendered < mobileLastSource.length) {
+    list.insertAdjacentHTML("beforeend", mobileLoadMoreHint());
+  }
+}
+
+function mobileNearBottom(): boolean {
+  const page = document.getElementById("mobile-home");
+  if (!page) return false;
+  // 不可滚动的容器不算触底，否则首屏就会把所有分页加载出来。
+  if (page.scrollHeight <= page.clientHeight + 4) return false;
+  return page.scrollHeight - page.scrollTop - page.clientHeight < 120;
+}
+
 /** 把移动端批量管理栏同步到当前状态。 */
 function renderMobileBatchBar(): void {
   const bar = document.getElementById("mobile-batch-bar");
@@ -3236,35 +3233,11 @@ function renderMobileHome(): void {
     .sort((a, b) => (b.updatedAt || b.createdAt) - (a.updatedAt || a.createdAt));
   const list = page.querySelector<HTMLElement>("#mobile-home-list");
   if (!list) return;
-  list.innerHTML = source.length
-    ? source
-        .slice(0, 60)
-        .map((conversation) => {
-          const sourceLabel = conversation.source === "api" ? "API" : "IMPORT";
-          const selected = mobileSelectedIds.has(conversation.id);
-          const stateClasses = [
-            "mobile-home-item",
-            mobileSelectMode ? "is-selecting" : "",
-            selected ? "is-selected" : "",
-          ]
-            .filter(Boolean)
-            .join(" ");
-          return `<button class="${stateClasses}" type="button" data-home-conversation="${escapeHtml(conversation.id)}">
-            ${
-              mobileSelectMode
-                ? `<span class="mobile-home-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? icon("check") : ""}</span>`
-                : ""
-            }
-            <strong>${escapeHtml(conversationTitle(conversation))}</strong>
-            <div class="mobile-home-meta">
-              <span class="history-source ${sourceLabel === "API" ? "is-api" : "is-import"}">${sourceLabel}</span>
-              <span>${escapeHtml(platformLabel(conversation.platform))}</span>
-              <span>${escapeHtml(formatDate(conversation.updatedAt))}</span>
-              <span>${conversation.messages.length} 条</span>
-            </div>
-          </button>`;
-        })
-        .join("")
+  mobileLastSource = source;
+  const shown = source.slice(0, mobileRenderLimit);
+  mobileRendered = shown.length;
+  list.innerHTML = shown.length
+    ? shown.map(mobileItemHtml).join("") + mobileLoadMoreHint()
     : `<div class="mobile-home-empty">还没有对话。点上方「开启新对话」或从菜单导入历史。</div>`;
   renderMobileBatchBar();
 }
@@ -3360,25 +3333,8 @@ function initMobileShell(): void {
   });
   // ── 对话模式 ↔ 阅读模式 ──
   document.getElementById("mobile-mode-toggle")?.addEventListener("click", toggleReadMode);
-  // ── 长按消息：复制 / 删除 ──
+  // ── 长按 AI 回复：在气泡旁展开消息操作栏 ──
   bindMessageLongPress();
-  document.querySelectorAll<HTMLElement>("[data-sheet-action]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const action = button.dataset.sheetAction;
-      const index = sheetMessageIndex;
-      closeMessageSheet();
-      if (index === null) return;
-      const conversation = getConversation(getActiveTab());
-      const message = conversation?.messages[index];
-      if (action === "copy" && message) {
-        void navigator.clipboard.writeText(message.content).then(
-          () => showToast("已复制到剪贴板"),
-          () => showToast("复制失败", "error"),
-        );
-      }
-      if (action === "delete") void deleteMessageAt(activeTabId, index);
-    });
-  });
   // 设置页返回按钮
   document.getElementById("mobile-settings-back")?.addEventListener("click", () => {
     closeMobileSettings();
@@ -3402,7 +3358,10 @@ function initMobileShell(): void {
   });
   // M1 对话首页
   const homeSearch = document.getElementById("mobile-home-search") as HTMLInputElement | null;
-  homeSearch?.addEventListener("input", () => renderMobileHome());
+  homeSearch?.addEventListener("input", () => {
+    resetMobilePaging();
+    renderMobileHome();
+  });
   document.getElementById("mobile-home-new")?.addEventListener("click", () => {
     createDraftTab();
     setMobileView("conversation");
@@ -3424,7 +3383,6 @@ function initMobileShell(): void {
   document.getElementById("mobile-home-manage")?.addEventListener("click", () => {
     setMobileSelectMode(!mobileSelectMode);
   });
-  document.getElementById("mobile-batch-cancel")?.addEventListener("click", () => setMobileSelectMode(false));
   document.getElementById("mobile-batch-select-all")?.addEventListener("click", () => {
     const ids = [...document.querySelectorAll<HTMLElement>("#mobile-home-list [data-home-conversation]")]
       .map((node) => node.dataset.homeConversation)
@@ -3445,16 +3403,32 @@ function initMobileShell(): void {
       const id = row.dataset.homeConversation;
       if (mobileSelectedIds.has(id)) mobileSelectedIds.delete(id);
       else mobileSelectedIds.add(id);
-      renderMobileHome();
+      // 只切换这一条的选中态，不重建整个列表。
+      updateMobileSelectionRow(row, mobileSelectedIds.has(id));
+      renderMobileBatchBar();
       return;
     }
     openConversation(row.dataset.homeConversation);
   });
+  let mobileLoadScheduled = false;
+  document.getElementById("mobile-home")?.addEventListener(
+    "scroll",
+    () => {
+      if (mobileLoadScheduled) return;
+      mobileLoadScheduled = true;
+      window.requestAnimationFrame(() => {
+        mobileLoadScheduled = false;
+        if (mobileNearBottom()) appendMobilePage();
+      });
+    },
+    { passive: true },
+  );
   document.getElementById("mobile-home")?.addEventListener("click", (event) => {
     const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-platform]");
     const platform = pill?.dataset.platform;
     if (!platform || !PLATFORM_META.some((item) => item.id === platform)) return;
     dashboardPlatform = platform as ChatPlatform | "all";
+    resetMobilePaging();
     renderMobileHome();
     refreshDashboard();
   });
@@ -3737,7 +3711,6 @@ function resizeDashboardCharts(): void {
 /* ────────────────────────────────────────────────────────────── */
 
 const READ_MODE_KEY = "memory-terminal.mobile.read-mode";
-let sheetMessageIndex: number | null = null;
 
 /** 主题切换后统一重画所有图表：桌面洞察面板 + 手机洞察与统计。 */
 function refreshAllCharts(): void {
@@ -3791,18 +3764,6 @@ function toggleReadMode(): void {
   applyReadModeClass();
   showToast(read ? "已切回对话模式" : "已进入阅读模式", "info");
   window.setTimeout(() => chatArea.scrollToBottom(activeTabId), 80);
-}
-
-function openMessageSheet(index: number): void {
-  sheetMessageIndex = index;
-  const sheet = document.getElementById("message-sheet");
-  if (sheet) sheet.hidden = false;
-}
-
-function closeMessageSheet(): void {
-  sheetMessageIndex = null;
-  const sheet = document.getElementById("message-sheet");
-  if (sheet) sheet.hidden = true;
 }
 
 /* ── 历史列表长按：导出 / 删除（抽屉顶部已按规范清空，功能收在这里） ── */
@@ -3940,11 +3901,19 @@ async function moveSelectedToTrash(): Promise<void> {
   sidebar.setSelectionMode(false);
 }
 
-/** 长按气泡 500ms 弹出【复制 / 删除】操作表（移动端替代 hover 工具栏）。 */
+/** 长按 AI 回复 500ms：直接在气泡旁展开操作栏（复制 / 重新生成 / 分支 / 删除）。 */
 function bindMessageLongPress(): void {
   let timer = 0;
   let originX = 0;
   let originY = 0;
+  /** 长按刚展开后手指抬起产生的 click 不应立刻把操作栏收起。 */
+  let suppressCloseUntil = 0;
+
+  const closeAll = (except?: HTMLElement): void => {
+    document.querySelectorAll<HTMLElement>(".message.is-actions-open").forEach((message) => {
+      if (message !== except) message.classList.remove("is-actions-open");
+    });
+  };
   const cancel = () => {
     if (timer) window.clearTimeout(timer);
     timer = 0;
@@ -3954,15 +3923,18 @@ function bindMessageLongPress(): void {
     (event) => {
       if (!isMobileLayout()) return;
       const bubble = (event.target as HTMLElement).closest<HTMLElement>("[data-longpress-message]");
-      if (!bubble) return;
+      if (!bubble || !bubble.classList.contains("is-assistant")) return;
       const touch = event.touches[0];
       if (!touch) return;
       originX = touch.clientX;
       originY = touch.clientY;
       cancel();
       timer = window.setTimeout(() => {
-        const index = Number(bubble.dataset.longpressMessage);
-        if (Number.isInteger(index)) openMessageSheet(index);
+        timer = 0;
+        // 同一时间只展开一条消息的操作栏。
+        closeAll(bubble);
+        bubble.classList.toggle("is-actions-open");
+        suppressCloseUntil = Date.now() + 500;
       }, 500);
     },
     { passive: true },
@@ -3979,6 +3951,12 @@ function bindMessageLongPress(): void {
   );
   document.addEventListener("touchend", cancel, { passive: true });
   document.addEventListener("touchcancel", cancel, { passive: true });
+  // 点空白处收起：点在操作栏上的点击留给 chatArea 的分发。
+  document.addEventListener("click", (event) => {
+    if (Date.now() < suppressCloseUntil) return;
+    if ((event.target as HTMLElement).closest(".message-actions")) return;
+    closeAll();
+  });
 }
 
 function openMobileSettings(): void {
@@ -4118,11 +4096,6 @@ function handleAndroidBack(): boolean {
   const convSheet = document.getElementById("conv-sheet");
   if (convSheet && !convSheet.hidden) {
     closeConversationSheet();
-    return true;
-  }
-  const sheet = document.getElementById("message-sheet");
-  if (sheet && !sheet.hidden) {
-    closeMessageSheet();
     return true;
   }
   if (sidebar.isOpen()) {

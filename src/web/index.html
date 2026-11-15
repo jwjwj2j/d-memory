@@ -110,7 +110,6 @@
               <option value="markdown">Markdown</option>
               <option value="word">Word</option>
             </select>
-            <button id="selection-cancel" class="button ghost" type="button">取消</button>
             <button id="selection-delete" class="button danger-ghost" type="button">移入回收站</button>
             <button id="selection-export" class="button primary" type="button">导出选中</button>
           </div>
@@ -408,7 +407,7 @@
           <div>
             <p class="eyebrow">PROMPT LIBRARY</p>
             <h2 id="template-title">本地模板库</h2>
-            <p>从对话中提取的通用提示词，只保存在本机。</p>
+            <p>本地保存的可复用提示词，只保存在本机。</p>
           </div>
           <button id="template-close" class="icon-button" type="button" aria-label="关闭">×</button>
         </header>
@@ -465,7 +464,6 @@
         <span class="mobile-batch-count" id="mobile-batch-count">已选 0 项</span>
         <div class="mobile-batch-actions">
           <button id="mobile-batch-select-all" type="button">全选</button>
-          <button id="mobile-batch-cancel" type="button">取消</button>
           <button id="mobile-batch-delete" class="is-danger" type="button" disabled>移入回收站</button>
         </div>
       </div>
@@ -661,13 +659,6 @@
 
     <!-- 抽屉遮罩：点空白处收起历史抽屉 -->
     <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
-
-    <!-- 长按消息气泡弹出的操作表 -->
-    <div id="message-sheet" class="action-sheet" hidden role="dialog" aria-label="消息操作">
-      <button type="button" class="action-sheet-item" data-sheet-action="copy">复制</button>
-      <button type="button" class="action-sheet-item is-danger" data-sheet-action="delete">删除</button>
-      <button type="button" class="action-sheet-item action-sheet-cancel" data-sheet-action="cancel">取消</button>
-    </div>
 
     <!-- 长按历史列表项弹出的操作表（抽屉里不再放按钮，导出/删除收到这里） -->
     <div id="conv-sheet" class="action-sheet" hidden role="dialog" aria-label="对话操作">

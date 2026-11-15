@@ -212,7 +212,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
     const templates = host.getTemplates();
     templateList.innerHTML = templates.length
       ? templates.map(templateItemHtml).join("")
-      : `<div class="template-empty"><span>还没有模板</span><span>在任意 AI 回答上悬停，点击「提取为模板」</span></div>`;
+      : `<div class="template-empty"><span>还没有模板</span><span>保存的提示词模板会显示在这里</span></div>`;
   }
 
   async function openTemplates(): Promise<void> {

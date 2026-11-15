@@ -62,7 +62,7 @@ async function openAttachmentPreview(key: string, name: string): Promise<void> {
   document.body.append(overlay);
 }
 
-/** 聊天区只读取面板 DOM 与多选状态，不直接改动应用数据。 */
+/** 聊天区只读取面板 DOM 与对话元信息，不直接改动应用数据。 */
 export interface ChatAreaHost {
   getPanel(tabId: string): HTMLElement | undefined;
   getActiveTabId(): string;
@@ -71,15 +71,13 @@ export interface ChatAreaHost {
   conversationSource(tabId: string): "import" | "api" | undefined;
   /** 对话级模型名；单条消息没有 model 时作为页眉回退。 */
   conversationModel(tabId: string): string | undefined;
-  isMultiSelect(tabId: string): boolean;
-  selectedIndexes(): Set<number>;
 }
 
 export interface ChatAreaOptions {
   onCopyMessage(index: number): void;
+  onRegenerate(index: number): void;
   onDeleteMessage(index: number): void;
   onFork(index: number): void;
-  onExtractTemplate(index: number): void;
   onChangeVariant(index: number, direction: "prev" | "next"): void;
 }
 
@@ -96,7 +94,9 @@ export interface ChatAreaApi {
   markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
   scrollToTop(tabId: string): void;
-  /** 绑定消息级操作（复制/删除/分支/提取模板/版本切换）。 */
+  /** 重新生成进行中时让该条操作栏的刷新按钮禁用并旋转。 */
+  setRegenerating(tabId: string, index: number, loading: boolean): void;
+  /** 绑定消息级操作（复制/重新生成/分支/删除/版本切换）。 */
   bindActions(root: HTMLElement): void;
 }
 
@@ -126,11 +126,7 @@ const ICONS = {
   copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
   branch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
-  sparkles: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/><path d="M5 3v4"/><path d="M19 17v4"/><path d="M3 5h4"/><path d="M17 19h4"/></svg>`,
-  select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/></svg>`,
-  square: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/></svg>`,
-  up: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></svg>`,
-  down: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>`,
+  refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
 };
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
@@ -199,28 +195,16 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       : `<span class="message-model">${escapeHtml(message.model || message.providerName || host.conversationModel(tabId) || "本地记忆")}</span>
         ${tokenText ? `<span class="message-tokens">${escapeHtml(tokenText)}</span>` : ""}
         ${stopped && !tokenText ? `<span class="message-stopped">已停止</span>` : ""}`;
-    // 操作栏内嵌在 meta 行（MEMORY AI [local] 10/15 11:46 之后），靠右对齐。
-    // 无底色/无边框/无阴影，仅 hover 消息时淡入；不再绝对定位遮挡正文。
-    const inMultiSelect = host.isMultiSelect(tabId) && host.selectedIndexes().size > 0;
-    const isSelected = host.selectedIndexes().has(index);
-    const canExtract = !isUser && message.content.trim();
+    // 只有 AI 回复带操作栏：复制 / 重新生成 / 创建分支 / 删除（4 个内联图标）。
+    // 桌面悬停消息时淡入；移动端由长按给 .message 加 .is-actions-open 后显示。
     let actions = "";
-    if (!isSystem) {
-      if (inMultiSelect) {
-        actions = `<div class="message-actions is-multiselect" data-message-index="${index}">
-        <button type="button" class="msg-action ${isSelected ? "is-active" : ""}" data-action="toggle-message-select" data-message-index="${index}" title="选中/取消选中" aria-label="选中">${isSelected ? ICONS.select : ICONS.square}</button>
-        <button type="button" class="msg-action" data-action="multiselect-up" data-message-index="${index}" title="向上连续多选" aria-label="向上多选">${ICONS.up}</button>
-        <button type="button" class="msg-action" data-action="multiselect-down" data-message-index="${index}" title="向下连续多选" aria-label="向下多选">${ICONS.down}</button>
-      </div>`;
-      } else {
-        actions = `<div class="message-actions" data-message-index="${index}">
+    if (!isUser && !isSystem) {
+      actions = `<div class="message-actions" data-message-index="${index}">
         <button type="button" class="msg-action" data-action="copy-message" data-message-index="${index}" title="复制文本" aria-label="复制">${ICONS.copy}</button>
-        ${!isUser ? `<button type="button" class="msg-action" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">${ICONS.branch}</button>` : ""}
-        ${canExtract ? `<button type="button" class="msg-action" data-action="extract-template" data-message-index="${index}" title="提取为模板" aria-label="提取为模板">${ICONS.sparkles}</button>` : ""}
-        <button type="button" class="msg-action" data-action="enter-multiselect" data-message-index="${index}" title="进入多选模式" aria-label="多选">${ICONS.square}</button>
+        <button type="button" class="msg-action" data-action="regenerate-message" data-message-index="${index}" title="重新生成这条回复" aria-label="重新生成">${ICONS.refresh}</button>
+        <button type="button" class="msg-action" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">${ICONS.branch}</button>
         <button type="button" class="msg-action is-danger" data-action="delete-message" data-message-index="${index}" title="删除这条消息及对应问答" aria-label="删除">${ICONS.trash}</button>
       </div>`;
-      }
     }
     // 重新生成产生的多条候选：气泡底部 `< 1/2 >` 切换器（数据不足时不渲染）。
     const alternatives = message.alternatives ?? [];
@@ -279,7 +263,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       shownContent.trim() || !attachmentsHtml
         ? `<div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>`
         : "";
-    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
+    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body ${isUser ? "items-end" : "items-start"}">
       <header class="message-meta">
@@ -305,17 +289,6 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       return;
     }
     messagesEl.innerHTML = messages.map((message, index) => messageHtml(message, index, tabId)).join("");
-    // 多选模式下，在消息列表顶部插入全局操作条。
-    if (host.isMultiSelect(tabId) && host.selectedIndexes().size > 0) {
-      const bar = `<div class="multiselect-bar">
-          <span class="multiselect-count">已选 ${host.selectedIndexes().size} 条</span>
-          <button type="button" class="btn btn-sm" data-action="batch-copy">批量复制</button>
-          <button type="button" class="btn btn-sm" data-action="batch-fork">用选中创建分支</button>
-          <button type="button" class="btn btn-sm btn-danger" data-action="batch-delete-messages">批量删除</button>
-          <button type="button" class="btn btn-sm btn-ghost" data-action="exit-multiselect">取消</button>
-        </div>`;
-      messagesEl.insertAdjacentHTML("afterbegin", bar);
-    }
     hardenCodeBlocks(messagesEl);
     void hydrateAttachmentImages(messagesEl);
   }
@@ -372,6 +345,16 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     scrollToBottom(tabId);
   }
 
+  function setRegenerating(tabId: string, index: number, loading: boolean): void {
+    const button = messagesOf(tabId)?.querySelector<HTMLButtonElement>(
+      `.message[data-message-index="${index}"] [data-action="regenerate-message"]`,
+    );
+    if (!button) return;
+    button.disabled = loading;
+    button.classList.toggle("is-loading", loading);
+    button.setAttribute("aria-busy", String(loading));
+  }
+
   function bindActions(root: HTMLElement): void {
     root.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
@@ -399,14 +382,14 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         case "copy-message":
           options.onCopyMessage(index);
           break;
+        case "regenerate-message":
+          options.onRegenerate(index);
+          break;
         case "delete-message":
           options.onDeleteMessage(index);
           break;
         case "fork-message":
           options.onFork(index);
-          break;
-        case "extract-template":
-          options.onExtractTemplate(index);
           break;
         case "variant-prev":
           options.onChangeVariant(index, "prev");
@@ -428,6 +411,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     markStopped: (messageId) => stoppedMessageIds.add(messageId),
     scrollToBottom,
     scrollToTop,
+    setRegenerating,
     bindActions,
   };
 }

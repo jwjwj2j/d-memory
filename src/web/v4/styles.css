@@ -2392,26 +2392,28 @@ html[data-theme="light"] .composer-inline-hints {
 
 .selection-bar {
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 10px;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
   border-top: 1px solid var(--border);
   background: var(--bg);
   position: sticky;
   bottom: 0;
   z-index: 4;
 }
-.selection-count { font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
-.selection-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.selection-count { margin-right: auto; white-space: nowrap; font-family: var(--mono); font-size: 11px; color: var(--text-muted); }
+.selection-actions { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; min-width: 0; }
+#selection-bar .button { height: 28px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
 .selection-format {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 6px;
+  flex: 0 0 auto;
+  width: 84px;
+  padding: 4px 6px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--bg);
   color: var(--text);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 .history-check {
@@ -2711,8 +2713,7 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
 }
 .message:hover .message-actions,
 .message:focus-within .message-actions,
-.message.is-multiselected .message-actions,
-.message-actions.is-multiselect {
+.message.is-actions-open .message-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -2735,38 +2736,8 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
 .msg-action svg { width: 16px; height: 16px; display: block; } /* w-4 h-4 */
 .msg-action:hover { color: var(--text); opacity: 1; }
 .msg-action.is-danger:hover { color: var(--danger); }
-.msg-action.is-active { color: var(--accent-strong); opacity: 1; }
-/* 选中消息高亮 */
-.message.is-multiselected {
-  background: var(--accent-soft);
-  border-radius: var(--radius);
-  outline: 1px solid var(--accent);
-  outline-offset: 2px;
-}
-/* 多选全局操作条 */
-.multiselect-bar {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  margin-bottom: 10px;
-  background: var(--panel);
-  border: 1px solid var(--accent);
-  border-radius: var(--radius, 10px);
-  box-shadow: var(--shadow-md, 0 4px 12px rgba(0,0,0,0.2));
-}
-.multiselect-count {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--accent);
-  margin-right: auto;
-}
-.btn-danger { color: var(--danger); }
-.btn-danger:hover { background: rgba(248, 81, 73, 0.12); }
-.btn-ghost { color: var(--text-dim); }
+.msg-action:disabled { opacity: .5; cursor: progress; }
+.msg-action.is-loading svg { animation: toast-spin .8s linear infinite; }
 
 /* ------------------------------- 回收站 ------------------------------- */
 .trash-list {
@@ -3145,8 +3116,14 @@ html[data-theme="light"] .composer-shell .composer {
     white-space: pre;
     -webkit-overflow-scrolling: touch;
   }
-  /* 移动端没有 hover：消息操作交给长按 action-sheet，不显示悬浮条 */
-  .message-actions { display: none; }
+  /* 移动端没有 hover：长按 AI 回复后由 .is-actions-open 展开同一套操作栏 */
+  .message.is-actions-open .message-actions {
+    width: fit-content;
+    padding: 2px 8px;
+    border: 1px solid var(--border-soft);
+    border-radius: 12px;
+    background: var(--panel);
+  }
 
   /* 输入框区：宽度与视觉全部交给 composer 模块，这里不再写 padding / radius */
 
@@ -4084,7 +4061,6 @@ html[data-theme="light"] .composer-shell .composer {
   .message-avatar { display: none; }
   .message { margin: 10px 0; gap: 0; }
   .message-content { max-width: 100%; }
-  .message-actions { display: none; }
   .message-variants {
     display: inline-flex;
     align-items: center;
@@ -4615,7 +4591,7 @@ html[data-theme="light"] .composer-shell .composer {
     gap: 8px;
     padding: 10px 12px;
     border: 1px solid var(--border);
-    border-radius: 14px;
+    border-radius: 12px;
     background: var(--panel);
     box-shadow: var(--shadow-xl);
   }
@@ -4640,6 +4616,7 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-batch-actions button:disabled { opacity: .45; }
   .mobile-batch-actions button:active { background: var(--primary-soft); }
   .mobile-home-empty { padding: 24px 12px; color: var(--text-muted); font-size: 12px; text-align: center; }
+  .mobile-home-load-more { padding: 12px 8px 4px; text-align: center; color: var(--text-dim); font-size: 12px; opacity: .6; }
   .mobile-home-sync {
     display: flex;
     align-items: center;
