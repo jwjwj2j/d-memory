@@ -21,6 +21,10 @@ import {
   restoreConversation,
   purgeConversation,
   purgeExpiredDeleted,
+  conversationAttachmentBytes,
+  formatBytes,
+  listUnreferencedAttachmentKeys,
+  purgeUnreferencedAttachments,
   listPromptTemplates,
   loadNativeSettings,
   putConversation,
@@ -35,8 +39,15 @@ import {
   removeLegacyNativeSnapshot,
   SaveFailedError,
 } from "./data";
-import { importHistoryFile } from "./import";
-import { ensureLicenseGate, verifyLicense, activateLicense, getMachineId } from "./license";
+import { importHistoryFile, mergeImportedConversations, MobileImportTooLargeError } from "./import";
+import {
+  ensureLicenseGate,
+  verifyLicense,
+  activateLicense,
+  getMachineId,
+  activationFailureText,
+  describeActivateError,
+} from "./license";
 import { runScanSync } from "./sync-import";
 import {
   hasAndroidBackupBridge,
@@ -344,7 +355,7 @@ type ToastKind = "success" | "error" | "info";
 function showToast(message: string, kind: ToastKind = "success"): void {
   window.clearTimeout(toastTimer);
   window.clearTimeout(undoTimer);
-  toastEl.classList.remove("is-undo");
+  toastEl.classList.remove("is-undo", "is-progress");
   toastEl.classList.toggle("is-error", kind === "error");
   const icon = kind === "error" ? "!" : kind === "info" ? "i" : "✓";
   toastEl.innerHTML = `<span class="toast-icon" aria-hidden="true">${icon}</span><span class="toast-message">${escapeHtml(message)}</span>`;
@@ -353,6 +364,16 @@ function showToast(message: string, kind: ToastKind = "success"): void {
     toastEl.classList.remove("is-visible");
     toastEl.classList.remove("is-error");
   }, 2600);
+}
+
+/** 导入进度浮层：不自动消失，直到导入完成或被普通 Toast 替换。 */
+function showProgressToast(message: string): void {
+  window.clearTimeout(toastTimer);
+  window.clearTimeout(undoTimer);
+  toastEl.classList.remove("is-undo", "is-error");
+  toastEl.classList.add("is-progress");
+  toastEl.innerHTML = `<span class="toast-spinner" aria-hidden="true"></span><span class="toast-message">${escapeHtml(message)}</span>`;
+  toastEl.classList.add("is-visible");
 }
 
 function showUndoToast(message: string, onUndo: () => void): void {
@@ -388,6 +409,52 @@ function showActionToast(
     onAction();
   });
   undoTimer = window.setTimeout(() => toastEl.classList.remove("is-visible", "is-undo"), 10_000);
+}
+
+/* ------------------------------- 通用确认弹窗 ------------------------------- */
+
+interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+const confirmModal = document.getElementById("confirm-modal") as HTMLElement | null;
+let confirmResolve: ((value: boolean) => void) | null = null;
+
+function settleConfirm(value: boolean): void {
+  const resolve = confirmResolve;
+  confirmResolve = null;
+  confirmModal?.classList.add("hidden");
+  resolve?.(value);
+}
+
+/**
+ * 应用内确认弹窗，替代原生 window.confirm。
+ * 弹窗不是必须存在的节点（旧构建/测试环境里可能缺失），此时退回原生确认。
+ */
+function confirmAction(options: ConfirmOptions): Promise<boolean> {
+  if (!confirmModal) return Promise.resolve(window.confirm(options.message));
+  // 连续触发时先结算上一次，避免 Promise 永远悬空。
+  if (confirmResolve) settleConfirm(false);
+  const titleEl = document.getElementById("confirm-title");
+  const messageEl = document.getElementById("confirm-message");
+  const okButton = document.getElementById("confirm-ok") as HTMLButtonElement | null;
+  const cancelButton = document.getElementById("confirm-cancel") as HTMLButtonElement | null;
+  if (titleEl) titleEl.textContent = options.title;
+  if (messageEl) messageEl.textContent = options.message;
+  if (okButton) {
+    okButton.textContent = options.confirmLabel ?? "确定";
+    okButton.className = options.danger ? "button danger-ghost" : "button primary";
+  }
+  if (cancelButton) cancelButton.textContent = options.cancelLabel ?? "取消";
+  confirmModal.classList.remove("hidden");
+  okButton?.focus();
+  return new Promise((resolve) => {
+    confirmResolve = resolve;
+  });
 }
 
 /** 统一的写盘失败处理：中文提示 + 绝不显示「已保存」。 */
@@ -586,6 +653,7 @@ const sidebar = createSidebar(
     onSelectConversation: (conversationId) => openConversation(conversationId),
     onNewChat: () => createDraftTab(),
     onTogglePin: (conversationId) => void togglePinned(conversationId),
+    onDeleteConversation: (conversationId) => void deleteConversationById(conversationId),
     onOpenSheet: (conversationId) => openConversationSheet(conversationId),
     onExportSelected: (format) => exportSelectedConversations(format as ExportFormatChoice),
   },
@@ -740,6 +808,12 @@ function openConversation(conversationId: string): void {
     tabs.splice(insertAt, 0, tab);
   }
   setActiveTab(tab.id);
+  if (isMobileLayout()) sidebar.closeDrawer();
+  // 打开会话默认停在最新一条；二次校正兜住 Markdown/图片的延迟布局。
+  window.requestAnimationFrame(() => {
+    chatArea.scrollToBottom(tab.id);
+    window.setTimeout(() => chatArea.scrollToBottom(tab.id), 150);
+  });
 }
 
 let searchDebounce = 0;
@@ -977,8 +1051,11 @@ function platformLabel(platform: ChatPlatform): string {
   return PLATFORM_META.find((item) => item.id === platform)?.label ?? platform;
 }
 
+/** 导入只支持这三个平台；统计筛选不再展示永远为空的其它平台。 */
+const IMPORT_PLATFORM_FILTERS = new Set(["all", "deepseek", "chatgpt", "claude"]);
+
 function platformPillsHtml(): string {
-  return PLATFORM_META.map((meta) => {
+  return PLATFORM_META.filter((meta) => IMPORT_PLATFORM_FILTERS.has(meta.id)).map((meta) => {
     const active = meta.id === dashboardPlatform ? "is-active" : "";
     const iconMarkup =
       meta.id === "all"
@@ -1159,7 +1236,10 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   panelState.set(tab.id, { element: section });
   refreshConversationPanel(tab);
   if (!tab.scrollTop) {
-    window.requestAnimationFrame(() => chatArea.scrollToBottom(tab.id));
+    window.requestAnimationFrame(() => {
+      chatArea.scrollToBottom(tab.id);
+      window.setTimeout(() => chatArea.scrollToBottom(tab.id), 150);
+    });
   }
   return section;
 }
@@ -1362,7 +1442,16 @@ function showApiError(tabId: string, error: unknown): void {
 }
 
 async function loadDemoData(): Promise<void> {
-  if (conversations.length > 0 && !window.confirm("当前已有本地记忆。加载内置示例记忆会追加示例对话，是否继续？")) return;
+  if (
+    conversations.length > 0 &&
+    !(await confirmAction({
+      title: "加载示例记忆",
+      message: "当前已有本地记忆。加载内置示例记忆会追加示例对话，是否继续？",
+      confirmLabel: "继续加载",
+    }))
+  ) {
+    return;
+  }
   const demo = createDemoConversations();
   try {
     await putConversations(demo);
@@ -1399,10 +1488,15 @@ async function deleteCurrentConversation(tabId: string): Promise<void> {
   refreshDashboard();
   setActiveTab(DASHBOARD_TAB);
   renderTabs();
+  void updateTrashCount();
+  refreshMobileTrashCount();
   showUndoToast(`对话《${title}》已移至回收站`, () => {
     void (async () => {
       try {
-        await restoreConversation(conversation.id);
+        if (!(await restoreConversation(conversation.id))) {
+          showToast("该对话已被彻底删除，无法恢复", "error");
+          return;
+        }
       } catch (error) {
         showSaveFailure(error);
         return;
@@ -1442,6 +1536,36 @@ function refreshConversationSurfaces(tab: TabState): void {
 }
 
 /**
+ * 删除消息后的 10 秒轻量撤销。
+ * 消息删除仍然不进回收站；撤销只是把删除前的消息数组写回去。
+ * 如果这 10 秒里对话又被改过（例如又发了一条消息），放弃撤销以免覆盖新内容。
+ */
+function offerMessageUndo(
+  tab: TabState,
+  updated: UniversalConversation,
+  originalMessages: UniversalConversation["messages"],
+  removedCount: number,
+): void {
+  showUndoToast(`已删除 ${removedCount} 条消息`, () => {
+    void (async () => {
+      const current = conversations.find((item) => item.id === updated.id);
+      if (!current) {
+        showToast("对话已不存在，无法撤销", "error");
+        return;
+      }
+      if (current.messages !== updated.messages) {
+        showToast("对话内容已变化，无法撤销这次删除", "error");
+        return;
+      }
+      const restored = await persistMessageRemoval(current, originalMessages);
+      if (!restored) return;
+      refreshConversationSurfaces(tab);
+      showToast("已撤销删除");
+    })();
+  });
+}
+
+/**
  * 删除指定索引的消息。
  * - 用户消息：连同它后面紧跟的 AI 回复一起删除（一个问答对）。
  * - AI 回复：连同它前面紧跟的用户提问一起删除。
@@ -1459,7 +1583,7 @@ async function deleteMessageAt(tabId: string, index: number): Promise<void> {
   const updated = await persistMessageRemoval(conversation, nextMessages);
   if (!updated) return;
   refreshConversationSurfaces(tab);
-  showToast(`已删除 ${removedCount} 条消息`);
+  offerMessageUndo(tab, updated, messages, removedCount);
 }
 
 /** 复制指定消息的正文（聊天区操作栏「复制」）。 */
@@ -1663,10 +1787,19 @@ function saveProviderFromForm(): void {
   showToast(`已保存 ${providerLabel(draft)}`);
 }
 
-function deleteProvider(providerId: string): void {
+async function deleteProvider(providerId: string): Promise<void> {
   const provider = settings.providers.find((item) => item.id === providerId);
   if (!provider) return;
-  if (!window.confirm(`确定删除模型提供商“${providerLabel(provider)}”吗？`)) return;
+  if (
+    !(await confirmAction({
+      title: "删除模型提供商",
+      message: `确定删除模型提供商“${providerLabel(provider)}”吗？`,
+      confirmLabel: "删除",
+      danger: true,
+    }))
+  ) {
+    return;
+  }
   settings.providers = settings.providers.filter((item) => item.id !== providerId);
   if (settings.activeProviderId === providerId) settings.activeProviderId = settings.providers[0]?.id ?? null;
   saveSettings();
@@ -1852,7 +1985,16 @@ async function doRestoreBackup(): Promise<void> {
     // 手机端：走系统文件选择器（SAF），壳层把文件拷到缓存目录后回传路径
     const picked = await pickBackupFile();
     if (!picked) { showToast("没有选择备份文件", "info"); return; }
-    if (!window.confirm(`从「${picked.name}」恢复会覆盖当前所有数据，确定继续？`)) return;
+    if (
+      !(await confirmAction({
+        title: "从备份恢复",
+        message: `从「${picked.name}」恢复会覆盖当前所有数据，确定继续？`,
+        confirmLabel: "覆盖并恢复",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("restore_backup", { filePath: picked.path });
@@ -1863,7 +2005,16 @@ async function doRestoreBackup(): Promise<void> {
     }
     return;
   }
-  if (!window.confirm("恢复将覆盖当前所有数据，确定继续？")) return;
+  if (
+    !(await confirmAction({
+      title: "从备份恢复",
+      message: "恢复将覆盖当前所有数据，确定继续？",
+      confirmLabel: "覆盖并恢复",
+      danger: true,
+    }))
+  ) {
+    return;
+  }
   try {
     const [{ open }, { invoke }] = await Promise.all([
       import("@tauri-apps/plugin-dialog"),
@@ -1885,16 +2036,18 @@ async function chooseStoragePath(): Promise<void> {
     return;
   }
   try {
-    const [{ open, confirm }, { invoke }] = await Promise.all([
+    const [{ open }, { invoke }] = await Promise.all([
       import("@tauri-apps/plugin-dialog"),
       import("@tauri-apps/api/core"),
     ]);
     const selected = await open({ directory: true, multiple: false, title: "选择数据存储目录" });
     const path = Array.isArray(selected) ? selected[0] : selected;
     if (!path) return;
-    const migrate = await confirm("是否将旧目录中的数据迁移到新目录？", {
+    const migrate = await confirmAction({
       title: "更换数据存储目录",
-      kind: "warning",
+      message: "是否将旧目录中的数据迁移到新目录？不迁移时旧数据仍保留在原目录。",
+      confirmLabel: "迁移并切换",
+      cancelLabel: "不迁移",
     });
     const info = await invoke<{ path: string; defaultPath: string; isDefault: boolean }>("set_storage_path", {
       path,
@@ -2111,12 +2264,37 @@ async function refreshMobileStorageInfo(): Promise<void> {
   }
 }
 
+/** 移动端「本地数据」卡片：图片占用空间 + 未引用图片数量。 */
+async function refreshMobileAttachmentStats(): Promise<void> {
+  const sizeEl = document.getElementById("mobile-attachment-size");
+  const statsEl = document.getElementById("mobile-attachment-stats");
+  if (!sizeEl && !statsEl) return;
+  try {
+    const deleted = await listDeletedConversations();
+    const bytes = [...conversations, ...deleted].reduce(
+      (sum, item) => sum + conversationAttachmentBytes(item),
+      0,
+    );
+    const unreferenced = await listUnreferencedAttachmentKeys();
+    if (sizeEl) sizeEl.textContent = formatBytes(bytes);
+    if (statsEl) {
+      statsEl.textContent =
+        unreferenced.length > 0
+          ? `发现 ${unreferenced.length} 张未引用图片，可清理`
+          : "图片附件均在对话中使用中";
+    }
+  } catch {
+    if (statsEl) statsEl.textContent = "无法统计图片占用";
+  }
+}
+
 async function refreshMobileTrashCount(): Promise<void> {
   const el = document.getElementById("mobile-trash-count");
   if (!el) return;
   try {
     const deleted = await listDeletedConversations();
-    el.textContent = `${deleted.length} 条待清理`;
+    const bytes = deleted.reduce((sum, item) => sum + conversationAttachmentBytes(item), 0);
+    el.textContent = `${deleted.length} 条待清理${bytes > 0 ? ` · 含 ${formatBytes(bytes)} 图片` : ""}`;
   } catch {
     el.textContent = "";
   }
@@ -2155,6 +2333,7 @@ function openSettings(): void {
     : `${conversations.length} 条对话 · IndexedDB · 本机`;
   void refreshStorageInfo();
   void updateTrashCount();
+  void refreshAttachmentStats();
   if (isMobileLayout()) {
     setMobileView("settings");
     settingsModal.classList.remove("hidden");
@@ -2180,7 +2359,11 @@ async function updateTrashCount(): Promise<void> {
   if (!countEl) return;
   try {
     const deleted = await listDeletedConversations();
-    countEl.textContent = deleted.length > 0 ? `${deleted.length} 条对话待清理` : "";
+    const bytes = deleted.reduce((sum, item) => sum + conversationAttachmentBytes(item), 0);
+    countEl.textContent =
+      deleted.length > 0
+        ? `${deleted.length} 条对话待清理${bytes > 0 ? ` · 含 ${formatBytes(bytes)} 图片` : ""}`
+        : "";
   } catch {
     countEl.textContent = "";
   }
@@ -2210,10 +2393,12 @@ async function renderTrashList(): Promise<void> {
   trashListEl.innerHTML = deleted
     .map((item) => {
       const daysLeft = Math.max(0, 3 - Math.floor((Date.now() - (item.deletedAt ?? 0)) / (24 * 60 * 60 * 1000)));
+      const imageBytes = conversationAttachmentBytes(item);
+      const imageMeta = imageBytes > 0 ? ` · 含 ${formatBytes(imageBytes)} 图片` : "";
       return `<div class="trash-item" data-trash-id="${escapeHtml(item.id)}">
         <div class="trash-item-info">
           <span class="trash-item-title">${escapeHtml(conversationTitle(item))}</span>
-          <span class="trash-item-meta">${item.messages.length} 条消息 · ${daysLeft} 天后自动清理</span>
+          <span class="trash-item-meta">${item.messages.length} 条消息${imageMeta} · ${daysLeft} 天后自动清理</span>
         </div>
         <div class="trash-item-actions">
           <button type="button" class="button secondary" data-trash-action="restore" data-trash-id="${escapeHtml(item.id)}">恢复</button>
@@ -2224,6 +2409,47 @@ async function renderTrashList(): Promise<void> {
     .join("");
 }
 
+/** 设置页「本地图片附件」提示：当前有多少张图片已没有对话引用。 */
+async function refreshAttachmentStats(): Promise<void> {
+  const el = document.getElementById("attachment-stats");
+  if (!el) return;
+  try {
+    const keys = await listUnreferencedAttachmentKeys();
+    el.textContent = keys.length > 0 ? `发现 ${keys.length} 张未引用图片` : "没有未引用图片";
+  } catch {
+    el.textContent = "";
+  }
+}
+
+/** 维护项：清理重复导入/删除后残留在附件库里的旧图片。 */
+async function cleanupUnreferencedAttachments(): Promise<void> {
+  try {
+    const keys = await listUnreferencedAttachmentKeys();
+    if (keys.length === 0) {
+      showToast("没有发现未引用的图片", "info");
+      await refreshAttachmentStats();
+      await refreshMobileAttachmentStats();
+      return;
+    }
+    if (
+      !(await confirmAction({
+        title: "清理未引用图片",
+        message: `发现 ${keys.length} 张已没有对话引用的图片，清理后无法恢复。`,
+        confirmLabel: "立即清理",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    const removed = await purgeUnreferencedAttachments();
+    showToast(`已清理 ${removed} 张未引用图片`);
+    await refreshAttachmentStats();
+    await refreshMobileAttachmentStats();
+  } catch (error) {
+    showSaveFailure(error);
+  }
+}
+
 function refreshAllConversationPanels(): void {
   for (const tab of tabs) {
     if (tab.kind === "conversation") refreshConversationPanel(tab);
@@ -2232,43 +2458,64 @@ function refreshAllConversationPanels(): void {
 }
 
 async function importFile(file: File): Promise<void> {
-  showToast(`正在解析 ${file.name}…`);
+  showProgressToast(`正在解析 ${file.name}…`);
   try {
-    const result = await importHistoryFile(file, (text) => showToast(text));
+    const result = await importHistoryFile(file, showProgressToast);
     if (result.conversations.length === 0) {
       showToast("文件里没有识别出对话", "error");
       return;
     }
-    // 重复导入同一份导出（或同一份文件的旧 id 版本）时直接跳过，避免条目翻倍。
-    // 指纹里带上消息条数与首条内容，避免「同标题 + 同秒时间戳」的不同对话被误判。
-    const fingerprint = (item: {
-      title: string;
-      createdAt: number;
-      messages: { content: string }[];
-    }): string =>
-      `${item.title}\u0000${item.createdAt}\u0000${item.messages.length}\u0000${item.messages[0]?.content.slice(0, 40) ?? ""}`;
-    const existingIds = new Set(conversations.map((item) => item.id));
-    const existingKeys = new Set(conversations.map(fingerprint));
-    const fresh = result.conversations.filter(
-      (item) => !existingIds.has(item.id) && !existingKeys.has(fingerprint(item)),
+    // 重复导入不能直接跳过：旧记录可能缺少新版本才写入的附件 key（图片）。
+    // 命中已有对话时保留标题/分类/星标，只把消息更新为新导入的数据。
+    const { toWrite, added, updated } = mergeImportedConversations(
+      conversations,
+      result.conversations,
     );
-    const duplicates = result.conversations.length - fresh.length;
-    if (fresh.length === 0) {
-      showToast(`这 ${duplicates} 条对话之前已经导入过，无需重复导入`, "info");
+    if (toWrite.length === 0) {
+      showToast("文件里没有可写入的对话", "info");
       closeSettings();
       return;
     }
-    await putConversations(fresh);
+    showProgressToast(`正在写入 ${toWrite.length} 个对话…`);
+    await putConversations(toWrite);
     await reloadConversations();
-    const parts = [`已导入 ${fresh.length} 条对话`];
-    if (duplicates > 0) parts.push(`跳过 ${duplicates} 条重复`);
+    const parts: string[] = [];
+    if (added > 0) parts.push(`已导入 ${added} 条对话`);
+    if (updated > 0) parts.push(`更新 ${updated} 条已有对话`);
     if (result.skipped) parts.push(`跳过 ${result.skipped} 条无法识别`);
-    showToast(parts.join("，"));
+    showToast(parts.join("，") || "导入完成");
     closeSettings();
   } catch (error) {
+    if (error instanceof MobileImportTooLargeError) {
+      void offerDesktopSyncForLargeImport();
+      return;
+    }
     if (error instanceof SaveFailedError) showSaveFailure(error);
     else showToast(`导入失败：${error instanceof Error ? error.message : String(error)}`, "error");
   }
+}
+
+/**
+ * 移动端导入超大导出包时不直接报错：
+ * 先说明原因，再给出「生成电脑端同步二维码」入口，最后引导去扫码。
+ */
+async function offerDesktopSyncForLargeImport(): Promise<void> {
+  const openGuide = await confirmAction({
+    title: "文件太大，手机无法导入",
+    message:
+      "该导出包超过 150MB，手机内存不足以解析。请先在电脑端导入完整数据（含图片），再生成同步二维码，用手机扫码同步。",
+    confirmLabel: "生成电脑端同步二维码",
+    cancelLabel: "取消",
+  });
+  if (!openGuide) return;
+  const startScan = await confirmAction({
+    title: "在电脑端生成同步二维码",
+    message:
+      "步骤：① 打开电脑端 AI 记忆中枢；② 进入 设置 → 数据与安全 → 扫码同步；③ 点击「生成二维码」；④ 回到手机点击「去扫码」。",
+    confirmLabel: "去扫码",
+    cancelLabel: "稍后",
+  });
+  if (startScan) void startMobileScanSync();
 }
 
 /* ------------------------------------------------------------------ */
@@ -2337,14 +2584,14 @@ function bindEvents(): void {
       try {
         const result = await activateLicense(code);
         if (!result.ok) {
-          if (errorEl) errorEl.textContent = result.error ?? "激活失败，请检查激活码";
+          if (errorEl) errorEl.textContent = activationFailureText(result.error);
           return;
         }
         if (input) input.value = "";
         await refreshSettingsLicense();
         showToast("激活成功");
       } catch (error) {
-        if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+        if (errorEl) errorEl.textContent = describeActivateError(error);
       }
     })();
   });
@@ -2357,20 +2604,54 @@ function bindEvents(): void {
   document.getElementById("btn-backup-restore")?.addEventListener("click", () => void doRestoreBackup());
   // 回收站
   document.getElementById("open-trash")?.addEventListener("click", () => void openTrash());
+  document.getElementById("cleanup-attachments")?.addEventListener("click", () => void cleanupUnreferencedAttachments());
+  document.getElementById("selection-delete")?.addEventListener("click", () => void moveSelectedToTrash());
+  // 通用确认弹窗
+  document.getElementById("confirm-ok")?.addEventListener("click", () => settleConfirm(true));
+  document.getElementById("confirm-cancel")?.addEventListener("click", () => settleConfirm(false));
+  confirmModal?.addEventListener("click", (event) => {
+    if (event.target === confirmModal) settleConfirm(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && confirmResolve) {
+      // 只关闭确认框，不要让后续的 Esc 处理（例如关闭设置）也执行。
+      event.stopImmediatePropagation();
+      settleConfirm(false);
+    }
+  });
   document.getElementById("trash-close")?.addEventListener("click", closeTrash);
   trashModal.addEventListener("click", (event) => {
     if (event.target === trashModal) closeTrash();
   });
   document.getElementById("trash-empty-all")?.addEventListener("click", () => {
     void (async () => {
-      if (!window.confirm("确定要清空回收站吗？所有对话将被永久删除，不可恢复。")) return;
+      let deleted: UniversalConversation[] = [];
       try {
-        const deleted = await listDeletedConversations();
+        deleted = await listDeletedConversations();
+      } catch (error) {
+        showSaveFailure(error);
+        return;
+      }
+      if (deleted.length === 0) return;
+      const bytes = deleted.reduce((sum, item) => sum + conversationAttachmentBytes(item), 0);
+      const releaseHint = bytes > 0 ? `，并释放约 ${formatBytes(bytes)} 图片` : "";
+      if (
+        !(await confirmAction({
+          title: "清空回收站",
+          message: `将永久删除 ${deleted.length} 条对话${releaseHint}，不可恢复。`,
+          confirmLabel: "清空回收站",
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      try {
         for (const item of deleted) await purgeConversation(item.id);
         showToast(`已清空回收站，永久删除 ${deleted.length} 条对话`);
         await reloadConversations();
         await renderTrashList();
         void updateTrashCount();
+        refreshMobileTrashCount();
       } catch (error) {
         showSaveFailure(error);
       }
@@ -2386,16 +2667,34 @@ function bindEvents(): void {
     void (async () => {
       try {
         if (action === "restore") {
-          await restoreConversation(id);
+          if (!(await restoreConversation(id))) {
+            showToast("该对话不存在或已被彻底删除", "error");
+            await renderTrashList();
+            return;
+          }
           showToast("已恢复对话");
         } else if (action === "purge") {
-          if (!window.confirm("确定要永久删除这条对话吗？此操作不可恢复。")) return;
+          const deleted = await listDeletedConversations();
+          const targetItem = deleted.find((entry) => entry.id === id);
+          const bytes = targetItem ? conversationAttachmentBytes(targetItem) : 0;
+          const releaseHint = bytes > 0 ? `将释放约 ${formatBytes(bytes)} 图片，` : "";
+          if (
+            !(await confirmAction({
+              title: "彻底删除",
+              message: `确定永久删除这条对话吗？${releaseHint}本地图片附件也会一并删除，且不可恢复。`,
+              confirmLabel: "永久删除",
+              danger: true,
+            }))
+          ) {
+            return;
+          }
           await purgeConversation(id);
           showToast("已永久删除");
         }
         await reloadConversations();
         await renderTrashList();
         void updateTrashCount();
+        refreshMobileTrashCount();
       } catch (error) {
         showSaveFailure(error);
       }
@@ -2436,7 +2735,7 @@ function bindEvents(): void {
     const remove = target.closest<HTMLElement>("[data-provider-delete]");
     if (remove?.dataset.providerDelete) {
       event.stopPropagation();
-      deleteProvider(remove.dataset.providerDelete);
+      void deleteProvider(remove.dataset.providerDelete);
       return;
     }
     const card = target.closest<HTMLElement>("[data-provider-id]");
@@ -2464,12 +2763,18 @@ function bindEvents(): void {
     if (file) void importFile(file);
   });
   settingsModal.addEventListener("click", (event) => {
-    const themeButton = (event.target as HTMLElement).closest<HTMLElement>("[data-theme-mode]");
-    if (themeButton?.dataset.themeMode) {
-      setTheme(themeButton.dataset.themeMode as AppSettings["theme"]);
-      return;
-    }
     if (event.target === settingsModal) closeSettings();
+  });
+
+  // 主题切换：全局事件委托，桌面设置页/手机设置页/后续动态渲染的按钮都能生效。
+  // 必须放在 bindEvents（桌面、手机都会执行），不能放进 initMobileShell。
+  document.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+      "[data-theme-mode], [data-theme-set]",
+    );
+    if (!button) return;
+    const value = button.dataset.themeMode ?? button.dataset.themeSet;
+    if (value === "dark" || value === "light" || value === "system") setTheme(value);
   });
 
   searchEl.addEventListener("keydown", (event) => {
@@ -2714,10 +3019,21 @@ function bindEvents(): void {
       );
     }
     if (action === "batch-delete-messages") {
-      if (!confirm(`确认删除选中的 ${selectedMessageIndexes.size} 条消息？`)) return;
       const conversation = getConversation(active);
       if (!conversation) return;
       const selectedCount = selectedMessageIndexes.size;
+      if (selectedCount === 0) return;
+      if (
+        !(await confirmAction({
+          title: "删除消息",
+          message: `确认删除选中的 ${selectedCount} 条消息？删除后 10 秒内可撤销。`,
+          confirmLabel: "删除",
+          danger: true,
+        }))
+      ) {
+        return;
+      }
+      const originalMessages = conversation.messages;
       const nextMessages = removeMessages(conversation.messages, {
         kind: "exact",
         indexes: [...selectedMessageIndexes],
@@ -2727,7 +3043,7 @@ function bindEvents(): void {
       selectedMessageIndexes.clear();
       multiSelectModeTab = null;
       refreshConversationSurfaces(active);
-      showToast(`已删除 ${selectedCount} 条消息`);
+      offerMessageUndo(active, updated, originalMessages, selectedCount);
     }
     if (action === "batch-fork") {
       // 模块三：用选中消息创建分支。
@@ -2857,6 +3173,48 @@ function isMobileLayout(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
 }
 
+/* 移动端首页：批量管理模式（选择模式），不依赖桌面端的 selection-bar。 */
+let mobileSelectMode = false;
+const mobileSelectedIds = new Set<string>();
+
+/** 把移动端批量管理栏同步到当前状态。 */
+function renderMobileBatchBar(): void {
+  const bar = document.getElementById("mobile-batch-bar");
+  if (bar) bar.hidden = !mobileSelectMode;
+  const count = document.getElementById("mobile-batch-count");
+  if (count) count.textContent = `已选 ${mobileSelectedIds.size} 项`;
+  const deleteButton = document.getElementById("mobile-batch-delete") as HTMLButtonElement | null;
+  if (deleteButton) deleteButton.disabled = mobileSelectedIds.size === 0;
+  const allButton = document.getElementById("mobile-batch-select-all");
+  if (allButton) {
+    const ids = [...document.querySelectorAll<HTMLElement>("#mobile-home-list [data-home-conversation]")]
+      .map((node) => node.dataset.homeConversation)
+      .filter((id): id is string => Boolean(id));
+    const allSelected = ids.length > 0 && ids.every((id) => mobileSelectedIds.has(id));
+    allButton.textContent = allSelected ? "取消全选" : "全选";
+  }
+}
+
+function setMobileSelectMode(on: boolean): void {
+  mobileSelectMode = on;
+  if (!on) mobileSelectedIds.clear();
+  const button = document.getElementById("mobile-home-manage");
+  if (button) {
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+  renderMobileHome();
+  renderMobileBatchBar();
+}
+
+/** 批量管理：把选中的移动端对话移入回收站。 */
+async function deleteMobileSelection(): Promise<void> {
+  const targets = conversations.filter((item) => mobileSelectedIds.has(item.id));
+  if (targets.length === 0) return;
+  if (!(await moveConversationsToTrash(targets))) return;
+  setMobileSelectMode(false);
+}
+
 /**
  * 移动端视图：主区域常驻「对话」，历史列表是左边缘滑出的抽屉。
  * settings / insights 是覆盖全屏的二级页。
@@ -2883,7 +3241,20 @@ function renderMobileHome(): void {
         .slice(0, 60)
         .map((conversation) => {
           const sourceLabel = conversation.source === "api" ? "API" : "IMPORT";
-          return `<button class="mobile-home-item" type="button" data-home-conversation="${escapeHtml(conversation.id)}">
+          const selected = mobileSelectedIds.has(conversation.id);
+          const stateClasses = [
+            "mobile-home-item",
+            mobileSelectMode ? "is-selecting" : "",
+            selected ? "is-selected" : "",
+          ]
+            .filter(Boolean)
+            .join(" ");
+          return `<button class="${stateClasses}" type="button" data-home-conversation="${escapeHtml(conversation.id)}">
+            ${
+              mobileSelectMode
+                ? `<span class="mobile-home-check ${selected ? "is-checked" : ""}" aria-hidden="true">${selected ? icon("check") : ""}</span>`
+                : ""
+            }
             <strong>${escapeHtml(conversationTitle(conversation))}</strong>
             <div class="mobile-home-meta">
               <span class="history-source ${sourceLabel === "API" ? "is-api" : "is-import"}">${sourceLabel}</span>
@@ -2895,11 +3266,14 @@ function renderMobileHome(): void {
         })
         .join("")
     : `<div class="mobile-home-empty">还没有对话。点上方「开启新对话」或从菜单导入历史。</div>`;
+  renderMobileBatchBar();
 }
 
 function setMobileView(view: MobileView): void {
   const app = document.getElementById("app");
   if (!app) return;
+  // 离开首页时退出批量管理，避免回到列表还残留选择状态。
+  if (view !== "chats" && mobileSelectMode) setMobileSelectMode(false);
   app.dataset.mobileView = view;
   const home = document.getElementById("mobile-home");
   if (home) home.hidden = view !== "chats";
@@ -3042,9 +3416,39 @@ function initMobileShell(): void {
     sidebar.closeDrawer();
     fileInput.click();
   });
+  // 管理对话：从抽屉进入首页批量管理模式（移动端不再依赖被隐藏的 selection-bar）
+  document.getElementById("mobile-drawer-select")?.addEventListener("click", () => {
+    sidebar.closeDrawer();
+    setMobileSelectMode(true);
+  });
+  document.getElementById("mobile-home-manage")?.addEventListener("click", () => {
+    setMobileSelectMode(!mobileSelectMode);
+  });
+  document.getElementById("mobile-batch-cancel")?.addEventListener("click", () => setMobileSelectMode(false));
+  document.getElementById("mobile-batch-select-all")?.addEventListener("click", () => {
+    const ids = [...document.querySelectorAll<HTMLElement>("#mobile-home-list [data-home-conversation]")]
+      .map((node) => node.dataset.homeConversation)
+      .filter((id): id is string => Boolean(id));
+    if (ids.length === 0) return;
+    if (ids.every((id) => mobileSelectedIds.has(id))) mobileSelectedIds.clear();
+    else for (const id of ids) mobileSelectedIds.add(id);
+    renderMobileHome();
+  });
+  document.getElementById("mobile-batch-delete")?.addEventListener("click", () => void deleteMobileSelection());
+  document.getElementById("mobile-cleanup-attachments")?.addEventListener("click", () => {
+    void cleanupUnreferencedAttachments();
+  });
   document.getElementById("mobile-home-list")?.addEventListener("click", (event) => {
     const row = (event.target as HTMLElement).closest<HTMLElement>("[data-home-conversation]");
-    if (row?.dataset.homeConversation) openConversation(row.dataset.homeConversation);
+    if (!row?.dataset.homeConversation) return;
+    if (mobileSelectMode) {
+      const id = row.dataset.homeConversation;
+      if (mobileSelectedIds.has(id)) mobileSelectedIds.delete(id);
+      else mobileSelectedIds.add(id);
+      renderMobileHome();
+      return;
+    }
+    openConversation(row.dataset.homeConversation);
   });
   document.getElementById("mobile-home")?.addEventListener("click", (event) => {
     const pill = (event.target as HTMLElement).closest<HTMLElement>("[data-platform]");
@@ -3067,13 +3471,6 @@ function initMobileShell(): void {
   });
   document.getElementById("mobile-restore-btn")?.addEventListener("click", () => {
     void doRestoreBackup();
-  });
-  // 主题切换：走 setTheme，才能同时保存设置 + 重画图表（亮色热力图/词云）
-  document.querySelectorAll<HTMLElement>("[data-theme-set]").forEach((button) => {
-    button.addEventListener("click", () => {
-      const value = button.dataset.themeSet;
-      if (value === "dark" || value === "light" || value === "system") setTheme(value);
-    });
   });
   // M5 设置卡组：存储路径 / 回收站 / 洞察 / 批量导出 / 本地授权
   document.getElementById("mobile-copy-storage")?.addEventListener("click", () => {
@@ -3101,14 +3498,14 @@ function initMobileShell(): void {
       try {
         const result = await activateLicense(code);
         if (!result.ok) {
-          if (errorEl) errorEl.textContent = result.error ?? "激活失败，请检查激活码";
+          if (errorEl) errorEl.textContent = activationFailureText(result.error);
           return;
         }
         if (input) input.value = "";
         await refreshMobileLicense();
         showToast("激活成功");
       } catch (error) {
-        if (errorEl) errorEl.textContent = error instanceof Error ? error.message : String(error);
+        if (errorEl) errorEl.textContent = describeActivateError(error);
       }
     })();
   });
@@ -3247,8 +3644,10 @@ function initMobileProviderCard(): void {
         setModalOpen(true);
       });
       item.querySelector("[data-mobile-provider-delete]")?.addEventListener("click", () => {
-        deleteProvider(p.id);
-        refreshMobileProviderList?.();
+        void (async () => {
+          await deleteProvider(p.id);
+          refreshMobileProviderList?.();
+        })();
       });
       listEl.appendChild(item);
     }
@@ -3424,12 +3823,22 @@ function closeConversationSheet(): void {
 async function deleteConversationById(conversationId: string): Promise<void> {
   const conversation = conversations.find((item) => item.id === conversationId);
   if (!conversation) return;
+  const title = conversationTitle(conversation);
+  if (
+    !(await confirmAction({
+      title: "移到回收站",
+      message: `确定将对话《${title}》移到回收站？3 天内可恢复。`,
+      confirmLabel: "移到回收站",
+      danger: true,
+    }))
+  ) {
+    return;
+  }
   const tab = tabs.find((item) => item.conversationId === conversationId);
   if (tab) {
     await deleteCurrentConversation(tab.id);
     return;
   }
-  const title = conversationTitle(conversation);
   try {
     await softDeleteConversation(conversation.id);
   } catch (error) {
@@ -3439,10 +3848,15 @@ async function deleteConversationById(conversationId: string): Promise<void> {
   await reloadConversations(false);
   sidebar.renderList();
   refreshDashboard();
+  void updateTrashCount();
+  refreshMobileTrashCount();
   showUndoToast(`对话《${title}》已移至回收站`, () => {
     void (async () => {
       try {
-        await restoreConversation(conversation.id);
+        if (!(await restoreConversation(conversation.id))) {
+          showToast("该对话已被彻底删除，无法恢复", "error");
+          return;
+        }
       } catch (error) {
         showSaveFailure(error);
         return;
@@ -3452,6 +3866,78 @@ async function deleteConversationById(conversationId: string): Promise<void> {
       showToast("已恢复对话");
     })();
   });
+}
+
+/**
+ * 把一批对话移入回收站（不物理删除，可在回收站恢复）。
+ * 桌面端选择模式与移动端批量管理共用这一份逻辑。
+ * 返回 false 表示用户取消或写盘失败。
+ */
+async function moveConversationsToTrash(targets: UniversalConversation[]): Promise<boolean> {
+  if (targets.length === 0) return false;
+  const bytes = targets.reduce((sum, item) => sum + conversationAttachmentBytes(item), 0);
+  const imageHint = bytes > 0 ? `其中约 ${formatBytes(bytes)} 图片会在彻底删除时释放。` : "";
+  if (
+    !(await confirmAction({
+      title: "移入回收站",
+      message: `确定将选中的 ${targets.length} 条对话移入回收站吗？3 天内可恢复。${imageHint}`,
+      confirmLabel: "移入回收站",
+      danger: true,
+    }))
+  ) {
+    return false;
+  }
+  try {
+    for (const item of targets) await softDeleteConversation(item.id);
+  } catch (error) {
+    showSaveFailure(error);
+    return false;
+  }
+  const removedIds = new Set(targets.map((item) => item.id));
+  for (const tab of tabs) {
+    if (tab.conversationId && removedIds.has(tab.conversationId)) {
+      panelState.get(tab.id)?.element.remove();
+      panelState.delete(tab.id);
+      summaryMode.delete(tab.id);
+    }
+  }
+  tabs = tabs.filter((tab) => !(tab.conversationId && removedIds.has(tab.conversationId)));
+  if (!tabs.some((tab) => tab.id === activeTabId)) setActiveTab(DASHBOARD_TAB);
+  renderTabs();
+  await reloadConversations();
+  renderMobileHome();
+  void updateTrashCount();
+  refreshMobileTrashCount();
+  showUndoToast(`已将 ${targets.length} 条对话移入回收站`, () => {
+    void (async () => {
+      let restored = 0;
+      for (const item of targets) {
+        try {
+          if (await restoreConversation(item.id)) restored += 1;
+        } catch {
+          // 单条恢复失败不影响其余对话。
+        }
+      }
+      await reloadConversations();
+      renderMobileHome();
+      showToast(
+        restored === targets.length
+          ? `已恢复 ${restored} 条对话`
+          : `已恢复 ${restored} 条对话，其余已被彻底删除`,
+        restored === targets.length ? "success" : "info",
+      );
+    })();
+  });
+  return true;
+}
+
+/** 桌面端选择模式：把勾选的对话批量移入回收站。 */
+async function moveSelectedToTrash(): Promise<void> {
+  const ids = sidebar.selectedIds();
+  const targets = conversations.filter((item) => ids.has(item.id));
+  if (targets.length === 0) return;
+  if (!(await moveConversationsToTrash(targets))) return;
+  sidebar.setSelectionMode(false);
 }
 
 /** 长按气泡 500ms 弹出【复制 / 删除】操作表（移动端替代 hover 工具栏）。 */
@@ -3516,6 +4002,7 @@ function openMobileSettings(): void {
   void refreshMobileLicense();
   void refreshMobileStorageInfo();
   void refreshMobileTrashCount();
+  void refreshMobileAttachmentStats();
 }
 
 function closeMobileSettings(): void {

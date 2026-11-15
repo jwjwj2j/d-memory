@@ -1,9 +1,20 @@
 import type { PromptTemplate, UniversalConversation } from "./types";
 
 const DB_NAME = "ai-memory-v4";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE = "conversations";
 const TEMPLATE_STORE = "prompt_templates";
+const ATTACHMENT_STORE = "conversation_attachments";
+
+/** 导入 ZIP 里的图片原图；与对话分开存，列表查询不会把大 Blob 一起读出来。 */
+export interface StoredAttachment {
+  key: string;
+  name: string;
+  size: number;
+  mime: string;
+  createdAt: number;
+  blob: Blob;
+}
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -22,6 +33,10 @@ function openDatabase(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(TEMPLATE_STORE)) {
         const templates = db.createObjectStore(TEMPLATE_STORE, { keyPath: "id" });
         templates.createIndex("createdAt", "createdAt");
+      }
+      if (!db.objectStoreNames.contains(ATTACHMENT_STORE)) {
+        const attachments = db.createObjectStore(ATTACHMENT_STORE, { keyPath: "key" });
+        attachments.createIndex("createdAt", "createdAt");
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -96,6 +111,65 @@ export async function clearConversations(): Promise<void> {
   const tx = db.transaction(STORE, "readwrite");
   const done = transactionDone(tx);
   tx.objectStore(STORE).clear();
+  await done;
+}
+
+export async function putAttachment(attachment: StoredAttachment): Promise<void> {
+  // 同一张图重复导入时直接复用，避免再次写入几百 MB Blob。
+  const existing = await getAttachment(attachment.key);
+  if (existing && existing.size === attachment.size) return;
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+  const done = transactionDone(tx);
+  tx.objectStore(ATTACHMENT_STORE).put(attachment);
+  await done;
+}
+
+export async function getAttachment(key: string): Promise<StoredAttachment | undefined> {
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readonly");
+  const done = transactionDone(tx);
+  const value = await requestResult(
+    tx.objectStore(ATTACHMENT_STORE).get(key) as IDBRequest<StoredAttachment | undefined>,
+  );
+  await done;
+  return value;
+}
+
+export async function deleteAttachment(key: string): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+  const done = transactionDone(tx);
+  tx.objectStore(ATTACHMENT_STORE).delete(key);
+  await done;
+}
+
+/** 只取 key，不把几百 MB 的 Blob 读进内存。 */
+export async function listAttachmentKeys(): Promise<string[]> {
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readonly");
+  const done = transactionDone(tx);
+  const keys = await requestResult(tx.objectStore(ATTACHMENT_STORE).getAllKeys());
+  await done;
+  return keys.map((key) => String(key));
+}
+
+/** 批量删除附件（未引用图片清理用），一次事务完成。 */
+export async function deleteAttachments(keys: string[]): Promise<void> {
+  if (keys.length === 0) return;
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+  const done = transactionDone(tx);
+  const store = tx.objectStore(ATTACHMENT_STORE);
+  for (const key of keys) store.delete(key);
+  await done;
+}
+
+export async function clearAttachments(): Promise<void> {
+  const db = await openDatabase();
+  const tx = db.transaction(ATTACHMENT_STORE, "readwrite");
+  const done = transactionDone(tx);
+  tx.objectStore(ATTACHMENT_STORE).clear();
   await done;
 }
 

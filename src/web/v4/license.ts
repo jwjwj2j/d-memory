@@ -23,13 +23,24 @@ export interface VerifyResult {
   offline?: boolean;
 }
 
+/** 激活失败时统一追加的排查提示。 */
+const ACTIVATION_HINT = "请确认使用的是最新后台生成的码，检查大小写，或确认是否绑定其他设备";
+
 const VERIFY_REASON_TEXT: Record<string, string> = {
   no_license: "尚未激活，请输入激活码",
+  invalid_code: `激活码无效。${ACTIVATION_HINT}`,
+  missing_params: "激活码参数不完整，请重新输入",
   banned: "该激活码已被禁用，请联系客服",
-  machine_mismatch: "该激活码绑定了其他设备，无法在本机使用",
+  machine_mismatch: "该激活码绑定了其他设备，无法在本机使用；如确认是本机，请联系客服解绑",
   network_error: "无法连接授权服务器，请检查网络后重试",
   server_error: "授权服务器异常，请稍后重试",
 };
+
+/** 把服务端/底层的激活失败原因包装成用户能直接照做的提示。 */
+export function activationFailureText(error?: string): string {
+  const reason = error?.trim() || "激活码无效";
+  return `激活失败：${reason}。${ACTIVATION_HINT}。`;
+}
 
 export function verifyLicense(): Promise<VerifyResult> {
   return tauriInvoke<VerifyResult>("verify_license");
@@ -53,7 +64,7 @@ function describeVerifyFailure(reason?: string): string {
   return "授权校验未通过，请重新输入激活码";
 }
 
-function describeActivateError(error: unknown): string {
+export function describeActivateError(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error ?? "");
   const lower = text.toLowerCase();
   if (lower.includes("timeout") || text.includes("超时")) {
@@ -65,7 +76,7 @@ function describeActivateError(error: unknown): string {
   if (text.includes("应用数据目录") || text.includes("授权文件")) {
     return "授权信息无法写入本地，请检查数据目录权限或磁盘空间";
   }
-  return text.trim() || "激活失败，请稍后重试";
+  return activationFailureText(text);
 }
 
 function describeScanError(error: unknown): string {
@@ -154,7 +165,7 @@ export async function ensureLicenseGate(): Promise<boolean> {
           resolve(true);
           return;
         }
-        setError(result.error?.trim() || "激活失败，请检查激活码");
+        setError(activationFailureText(result.error));
       } catch (error) {
         setError(describeActivateError(error));
       } finally {

@@ -684,10 +684,10 @@ pub async fn create_backup(app: AppHandle) -> Result<String, String> {
     // 从 1970-01-01 开始推算
     let mut year = 1970i64;
     loop {
-        let yd = if (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)) { 366 } else { 365 };
+        let yd = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) { 366 } else { 365 };
         if days >= yd { days -= yd; year += 1; } else { break; }
     }
-    let leap = (year % 4 == 0 && (year % 100 != 0 || year % 400 == 0));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let month_days: [i64; 12] = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let mut month = 1i64;
     for &md in &month_days {

@@ -20,6 +20,8 @@ export interface SidebarOptions {
   onSearch?(query: string): void;
   /** 点置顶按钮（持久化与提示由外部负责）。 */
   onTogglePin(conversationId: string): void;
+  /** 点删除按钮：整条对话移入回收站。 */
+  onDeleteConversation(conversationId: string): void;
   /** 移动端长按历史条目（弹操作表）。 */
   onOpenSheet(conversationId: string): void;
   /** 批量导出。 */
@@ -211,6 +213,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
             <span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
           </button>
           ${hasChildren ? `<span class="history-branch-count">${children.length} 分支</span>` : ""}
+          <button class="history-delete" type="button" data-delete-id="${escapeHtml(conversation.id)}" aria-label="移到回收站" title="移到回收站">${icon("trash")}</button>
           <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${icon("pin")}</button>
         </div>
         <div class="history-card-meta">
@@ -424,6 +427,12 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
       return;
     }
     const target = event.target as HTMLElement;
+    const remove = target.closest<HTMLElement>("[data-delete-id]");
+    if (remove?.dataset.deleteId) {
+      event.stopPropagation();
+      options.onDeleteConversation(remove.dataset.deleteId);
+      return;
+    }
     const pin = target.closest<HTMLElement>("[data-pin-id]");
     if (pin?.dataset.pinId) {
       event.stopPropagation();

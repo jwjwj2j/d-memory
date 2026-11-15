@@ -111,6 +111,7 @@
               <option value="word">Word</option>
             </select>
             <button id="selection-cancel" class="button ghost" type="button">取消</button>
+            <button id="selection-delete" class="button danger-ghost" type="button">移入回收站</button>
             <button id="selection-export" class="button primary" type="button">导出选中</button>
           </div>
         </div>
@@ -125,6 +126,10 @@
           <button class="mobile-drawer-action" id="mobile-drawer-import" type="button">
             <span class="mobile-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg></span>
             <span><strong>导入历史</strong><em>支持 JSON / ZIP 归档</em></span>
+          </button>
+          <button class="mobile-drawer-action" id="mobile-drawer-select" type="button">
+            <span class="mobile-drawer-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg></span>
+            <span><strong>管理对话</strong><em>批量移入回收站或导出</em></span>
           </button>
         </div>
 
@@ -224,12 +229,20 @@
                   <span id="trash-count" class="field-hint"></span>
                 </div>
               </article>
+              <article class="settings-card-block">
+                <h3>本地图片附件</h3>
+                <p class="settings-card-desc">重复导入或删除对话后，附件库可能残留已没有对话引用的旧图片。</p>
+                <div class="settings-row">
+                  <button id="cleanup-attachments" class="button secondary" type="button">清理未引用图片</button>
+                  <span id="attachment-stats" class="field-hint"></span>
+                </div>
+              </article>
             </section>
 
             <section class="settings-section" data-settings-section="access" hidden>
               <article class="settings-card-block">
                 <h3>模型提供商</h3>
-                <p class="settings-card-desc">只支持 DeepSeek、Kimi 与任意 OpenAI 兼容服务。</p>
+                <p class="settings-card-desc">多平台 API 直连：DeepSeek、Kimi，以及任意 OpenAI 兼容服务（通义、豆包、自建网关等）。</p>
                 <div id="provider-list" class="provider-list"></div>
                 <button id="provider-add" class="provider-add has-icon" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>添加模型提供商</button>
               </article>
@@ -242,7 +255,7 @@
               </article>
               <article class="settings-card-block">
                 <h3>导入历史</h3>
-                <p class="settings-card-desc">支持 9 个平台的 JSON / ZIP 导出文件，重复导入自动去重。</p>
+                <p class="settings-card-desc">导入支持 DeepSeek、ChatGPT、Claude 官方导出的 JSON / ZIP；重复导入会更新已有对话。</p>
                 <div class="settings-row">
                   <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
                   <button id="settings-info" class="button ghost" type="button">数据说明</button>
@@ -291,6 +304,24 @@
         </div>
         <footer class="settings-actions">
           <button id="trash-empty-all" class="button danger-ghost" type="button">清空回收站</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="modal hidden" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+      <section class="modal-card confirm-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">CONFIRM</p>
+            <h2 id="confirm-title">确认操作</h2>
+          </div>
+        </header>
+        <div class="settings-body">
+          <p id="confirm-message" class="confirm-message"></p>
+        </div>
+        <footer class="settings-actions">
+          <button id="confirm-cancel" class="button ghost" type="button">取消</button>
+          <button id="confirm-ok" class="button primary" type="button">确定</button>
         </footer>
       </section>
     </div>
@@ -414,9 +445,14 @@
           <p class="mobile-home-eyebrow">LOCAL MEMORY</p>
           <h1>对话</h1>
         </div>
-        <button id="mobile-home-menu" class="mobile-header-btn" type="button" aria-label="打开菜单">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
-        </button>
+        <div class="mobile-home-head-actions">
+          <button id="mobile-home-manage" class="mobile-header-btn" type="button" aria-label="管理对话" aria-pressed="false" title="管理对话">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+          </button>
+          <button id="mobile-home-menu" class="mobile-header-btn" type="button" aria-label="打开菜单">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg>
+          </button>
+        </div>
       </header>
       <div class="mobile-home-search">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
@@ -425,6 +461,14 @@
       <nav class="platform-pills mobile-home-pills" data-mhome-pills aria-label="按平台筛选"></nav>
       <button id="mobile-home-new" class="mobile-home-new has-icon" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>开启新对话</button>
       <div id="mobile-home-list" class="mobile-home-list"></div>
+      <div class="mobile-batch-bar" id="mobile-batch-bar" hidden>
+        <span class="mobile-batch-count" id="mobile-batch-count">已选 0 项</span>
+        <div class="mobile-batch-actions">
+          <button id="mobile-batch-select-all" type="button">全选</button>
+          <button id="mobile-batch-cancel" type="button">取消</button>
+          <button id="mobile-batch-delete" class="is-danger" type="button" disabled>移入回收站</button>
+        </div>
+      </div>
       <p class="mobile-home-sync">已同步至本地最新快照</p>
     </section>
 
@@ -459,7 +503,7 @@
             <h3>模型提供商</h3>
             <span class="mobile-card-meta" id="mobile-provider-count">0 已启用</span>
           </header>
-          <p id="mobile-provider-hint">DeepSeek / Kimi / 任意 OpenAI 兼容端点，对话时可随时切换。</p>
+          <p id="mobile-provider-hint">多平台 API 直连：DeepSeek / Kimi / 任意 OpenAI 兼容端点，对话时可随时切换。</p>
           <div class="mobile-provider-list" id="mobile-provider-list"></div>
           <button class="mobile-settings-add" id="mobile-add-provider" type="button">+ 添加提供商</button>
           <!-- 添加/编辑弹窗 -->
@@ -503,6 +547,13 @@
             <em id="mobile-index-count">已索引 0 条交互记忆节点</em>
           </div>
           <p class="mobile-last-backup">上次备份：<span id="mobile-last-backup-time">从未备份</span></p>
+          <div class="mobile-attachment-row">
+            <span class="mobile-attachment-copy">
+              <strong>图片附件 <em id="mobile-attachment-size">0 KB</em></strong>
+              <em id="mobile-attachment-stats">正在统计…</em>
+            </span>
+            <button class="mobile-attachment-clean" id="mobile-cleanup-attachments" type="button">清理未引用</button>
+          </div>
         </section>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">

@@ -1,6 +1,66 @@
 import { escapeHtml } from "../../html";
 import { hardenCodeBlocks, renderMarkdown } from "../../markdown";
+import { getAttachment } from "../db";
 import type { UniversalMessage } from "../types";
+
+/** 已解码的附件 URL 缓存；同一张图在多次重渲染之间复用。 */
+const attachmentUrls = new Map<string, string>();
+
+async function resolveAttachmentUrl(key: string): Promise<string | undefined> {
+  const cached = attachmentUrls.get(key);
+  if (cached) return cached;
+  try {
+    const stored = await getAttachment(key);
+    if (!stored) return undefined;
+    const url = URL.createObjectURL(stored.blob);
+    attachmentUrls.set(key, url);
+    return url;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 消息列表插入 DOM 后，按需把图片 Blob 换成可显示的 URL。 */
+async function hydrateAttachmentImages(root: HTMLElement): Promise<void> {
+  const images = root.querySelectorAll<HTMLImageElement>("img[data-attachment-key]");
+  for (const image of images) {
+    const key = image.dataset.attachmentKey;
+    if (!key || image.src) continue;
+    const url = await resolveAttachmentUrl(key);
+    if (!url) {
+      const figure = image.closest<HTMLElement>(".message-attachment-figure");
+      figure?.classList.add("is-missing");
+      const caption = figure?.querySelector<HTMLElement>(".message-attachment-caption");
+      if (caption && !caption.dataset.missing) {
+        caption.dataset.missing = "1";
+        caption.textContent = `${caption.textContent ?? ""} · 原图未随导出包导入`;
+      }
+      continue;
+    }
+    image.src = url;
+  }
+}
+
+async function openAttachmentPreview(key: string, name: string): Promise<void> {
+  const url = await resolveAttachmentUrl(key);
+  if (!url) return;
+  const overlay = document.createElement("div");
+  overlay.className = "attachment-lightbox";
+  overlay.innerHTML = `<button class="attachment-lightbox-close" type="button" aria-label="关闭">×</button><img src="${url}" alt="${escapeHtml(name)}" />`;
+  const close = (): void => {
+    overlay.remove();
+    document.removeEventListener("keydown", onKey);
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") close();
+  };
+  overlay.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target === overlay || target.closest(".attachment-lightbox-close")) close();
+  });
+  document.addEventListener("keydown", onKey);
+  document.body.append(overlay);
+}
 
 /** 聊天区只读取面板 DOM 与多选状态，不直接改动应用数据。 */
 export interface ChatAreaHost {
@@ -52,8 +112,17 @@ function formatTokenCount(value: number): string {
   return value.toLocaleString("en-US");
 }
 
+/** 附件大小：官方导出可能没有 size，返回空串交给模板省略。 */
+function formatFileSize(bytes?: number): string {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
 /** Lucide 细描边图标（内联 SVG，无任何图标库依赖）。 */
 const ICONS = {
+  file: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>`,
   copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>`,
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
   branch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
@@ -79,7 +148,18 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
 
   function scrollToBottom(tabId: string): void {
     const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
-    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    if (!scroller) return;
+    // 强制瞬时跳转：CSS 的 smooth 会让首次定位停在半路，之后再校正一次。
+    const previous = scroller.style.scrollBehavior;
+    scroller.style.scrollBehavior = "auto";
+    const jump = (): void => {
+      scroller.scrollTop = scroller.scrollHeight;
+    };
+    jump();
+    window.requestAnimationFrame(() => {
+      jump();
+      scroller.style.scrollBehavior = previous;
+    });
   }
 
   function scrollToTop(tabId: string): void {
@@ -170,6 +250,35 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       : isSystem
         ? "SYSTEM"
         : "MEMORY AI";
+    // 有 key 的图片懒加载原图；其余附件保持只读卡片并明确标注未随包导入。
+    const attachmentsHtml = message.attachments?.length
+      ? `<div class="message-attachments">
+        ${message.attachments
+          .map((attachment) => {
+            const size = formatFileSize(attachment.size);
+            const isImage = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(attachment.name);
+            if (attachment.key) {
+              return `<button class="message-attachment-figure" type="button" data-attachment-image="${escapeHtml(attachment.key)}" data-attachment-name="${escapeHtml(attachment.name)}">
+                <img data-attachment-key="${escapeHtml(attachment.key)}" alt="${escapeHtml(attachment.name)}" loading="lazy" decoding="async" />
+                <span class="message-attachment-caption">${escapeHtml(attachment.name)}${size ? ` · ${escapeHtml(size)}` : ""}</span>
+              </button>`;
+            }
+            return `<div class="message-attachment">
+            <span class="message-attachment-icon" aria-hidden="true">${ICONS.file}</span>
+            <span class="message-attachment-body">
+              <span class="message-attachment-name" title="${escapeHtml(attachment.name)}">${escapeHtml(attachment.name)}</span>
+              <span class="message-attachment-meta">${size ? `${escapeHtml(size)} · ` : ""}${isImage ? "原图未随导出包导入" : "原文件未随导出包导入"}</span>
+            </span>
+          </div>`;
+          })
+          .join("")}
+      </div>`
+      : "";
+    // 只有附件的消息不再渲染空正文气泡，避免出现一条空白横线。
+    const contentHtml =
+      shownContent.trim() || !attachmentsHtml
+        ? `<div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>`
+        : "";
     return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"} ${isSelected ? "is-multiselected" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body ${isUser ? "items-end" : "items-start"}">
@@ -179,7 +288,8 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         ${importedUser ? "" : `<time>${host.formatDate(message.createdAt)}</time>`}
       </header>
       ${thinking}
-      <div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>
+      ${contentHtml}
+      ${attachmentsHtml}
       ${variantsHtml}
       ${memoryRefs}
       ${actions}
@@ -207,6 +317,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       messagesEl.insertAdjacentHTML("afterbegin", bar);
     }
     hardenCodeBlocks(messagesEl);
+    void hydrateAttachmentImages(messagesEl);
   }
 
   function beginStream(tabId: string, index: number, model?: string): void {
@@ -264,6 +375,15 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
   function bindActions(root: HTMLElement): void {
     root.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      const imageEl = target.closest<HTMLElement>("[data-attachment-image]");
+      if (imageEl?.dataset.attachmentImage) {
+        event.preventDefault();
+        void openAttachmentPreview(
+          imageEl.dataset.attachmentImage,
+          imageEl.dataset.attachmentName ?? "图片",
+        );
+        return;
+      }
       const actionEl = target.closest<HTMLElement>("[data-action]");
       if (!actionEl?.dataset.action) return;
       // 「回到顶部」是面板级按钮，不在消息容器内，先于消息操作分发。

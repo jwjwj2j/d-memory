@@ -4,6 +4,7 @@ import type {
   DeepSeekMessage,
   MessageRole,
 } from "../types";
+import { normalizeHistoryRecord } from "./deepseek-adapter";
 import { parseOfficialExport } from "./official-export";
 
 type JsonRecord = Record<string, unknown>;
@@ -288,6 +289,12 @@ function parseGeneric(item: JsonRecord, fallback: ChatPlatform): ChatConversatio
   };
 }
 
+/** DeepSeek 官方单会话 JSON：messages 里是 fragments，而不是 content。 */
+function hasFragmentMessages(item: JsonRecord): boolean {
+  if (!Array.isArray(item.messages)) return false;
+  return item.messages.some((message) => isRecord(message) && Array.isArray(message.fragments));
+}
+
 function platformFromFileName(fileName: string): ChatPlatform | undefined {
   for (const [pattern, platform] of PLATFORM_HINTS) {
     if (pattern.test(fileName)) return platform;
@@ -312,6 +319,7 @@ export function detectPlatform(
       }
     }
     if (Array.isArray(item.chat_messages)) return "claude";
+    if (hasFragmentMessages(item)) return "deepseek";
     if (Array.isArray(item.messages)) {
       const explicit = asString(item.platform).toLowerCase();
       if (VALID_PLATFORMS.has(explicit as ChatPlatform)) return explicit as ChatPlatform;
@@ -359,6 +367,10 @@ export function parseUniversalItem(
     return parseChatGPT(item, "chatgpt");
   }
   if (Array.isArray(item.chat_messages)) return parseClaude(item, hint ?? "claude");
+  if (hasFragmentMessages(item)) {
+    const parsed = normalizeHistoryRecord(item, firstString(item.id, item.session_id, item.uuid));
+    if (parsed) return { ...parsed, platform: "deepseek" };
+  }
   if (Array.isArray(item.messages) || Array.isArray(item.message_list)) {
     return parseGeneric(item, hint ?? "deepseek");
   }

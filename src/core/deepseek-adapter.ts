@@ -154,7 +154,13 @@ function collectAttachments(value: unknown): MessageAttachment[] {
     if (!name) continue;
     const rawSize = item.file_size ?? item.size;
     const size = typeof rawSize === "number" && Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : undefined;
-    attachments.push(size === undefined ? { name } : { name, size });
+    // export_path 指向 ZIP 里的原始文件（chat_sessions/<id>_files/...），导入图片时靠它取字节。
+    const path = firstString(item.export_path, item.path, item.file_path);
+    attachments.push({
+      name,
+      ...(size === undefined ? {} : { size }),
+      ...(path ? { path } : {}),
+    });
   }
   return attachments;
 }
@@ -195,9 +201,18 @@ function parseFragments(raw: unknown): ParsedFragments | null {
     if (type === "REQUEST") requestText += `${requestText ? "\n\n" : ""}${content}`;
     else if (type === "RESPONSE") responseText += `${responseText ? "\n\n" : ""}${content}`;
     else if (type === "THINK") thinking += `${thinking ? "\n\n" : ""}${content}`;
-    else if (type === "SEARCH" || type === "TOOL_SEARCH") sources.push(...collectSources(item.results));
-    else if (type === "FILE") attachments.push(...collectAttachments(item.files));
-    // TIP（AI 生成提示）、TOOL_OPEN 等没有可归档正文，忽略。
+    else if (
+      type === "SEARCH" ||
+      type === "TOOL_SEARCH" ||
+      type === "TOOL_OPEN" ||
+      type === "READ_LINK"
+    ) {
+      // SEARCH / TOOL_SEARCH 把结果放在 results；TOOL_OPEN / READ_LINK 可能直接带 url。
+      sources.push(...collectSources(item.results));
+      const url = firstString(item.url, item.link, item.source_url);
+      if (url) sources.push({ url, title: firstString(item.title, item.name, item.site_name) || url });
+    } else if (type === "FILE") attachments.push(...collectAttachments(item.files));
+    // TIP（AI 生成提示）、CONTENT_RISK（合规水印）没有可归档正文，忽略。
   }
 
   return {

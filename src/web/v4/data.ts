@@ -5,6 +5,7 @@ import type {
   UsageStats,
 } from "./types";
 import { emptyUsageStats } from "./types";
+import { deleteAttachment, deleteAttachments, listAttachmentKeys } from "./db";
 import { parseJsonOffMainThread } from "../off-main-thread";
 
 export interface DatabaseFile {
@@ -139,6 +140,59 @@ export async function listDeletedConversations(): Promise<UniversalConversation[
     .sort((a, b) => (b.deletedAt ?? 0) - (a.deletedAt ?? 0));
 }
 
+/** 收集对话里所有图片附件的本地 key，彻底删除时一并清理。 */
+export function collectAttachmentKeys(conversation: UniversalConversation): string[] {
+  const keys = new Set<string>();
+  for (const message of conversation.messages) {
+    for (const attachment of message.attachments ?? []) {
+      if (attachment.key) keys.add(attachment.key);
+    }
+  }
+  return [...keys];
+}
+
+/** 对话内已写入本地附件库的图片总字节数（同一个 key 只计一次，不读 Blob）。 */
+export function conversationAttachmentBytes(conversation: UniversalConversation): number {
+  const seen = new Map<string, number>();
+  for (const message of conversation.messages) {
+    for (const attachment of message.attachments ?? []) {
+      if (!attachment.key || seen.has(attachment.key)) continue;
+      seen.set(attachment.key, typeof attachment.size === "number" ? attachment.size : 0);
+    }
+  }
+  let total = 0;
+  for (const size of seen.values()) total += size;
+  return total;
+}
+
+/** 人类可读的字节数，用于回收站「含 X MB 图片」。 */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** 附件库里已经没有任何对话引用的图片 key（重复导入/删除后残留的旧图）。 */
+export async function listUnreferencedAttachmentKeys(): Promise<string[]> {
+  const db = await loadDatabase();
+  const referenced = new Set<string>();
+  for (const conversation of db.conversations) {
+    for (const key of collectAttachmentKeys(conversation)) referenced.add(key);
+  }
+  const stored = await listAttachmentKeys();
+  return stored.filter((key) => !referenced.has(key));
+}
+
+/** 清理未引用图片，返回清理数量。 */
+export async function purgeUnreferencedAttachments(): Promise<number> {
+  const keys = await listUnreferencedAttachmentKeys();
+  if (keys.length === 0) return 0;
+  await deleteAttachments(keys);
+  return keys.length;
+}
+
 /** 软删除：标记 isDeleted=true 和 deletedAt，不物理抹除。 */
 export async function softDeleteConversation(id: string): Promise<void> {
   const db = await loadDatabase();
@@ -152,27 +206,38 @@ export async function softDeleteConversation(id: string): Promise<void> {
   await putConversation(updated);
 }
 
-/** 恢复：清除 isDeleted / deletedAt。 */
-export async function restoreConversation(id: string): Promise<void> {
+/** 恢复：清除 isDeleted / deletedAt；对话已被彻底删除时返回 false。 */
+export async function restoreConversation(id: string): Promise<boolean> {
   const db = await loadDatabase();
   const target = db.conversations.find((item) => item.id === id);
-  if (!target) return;
+  if (!target) return false;
   const { isDeleted: _removed, deletedAt: _removedAt, ...rest } = target;
   await putConversation(rest as UniversalConversation);
+  return true;
 }
 
 /** 物理删除（回收站里的「彻底删除」/「清空回收站」用）。 */
 export async function purgeConversation(id: string): Promise<void> {
   const db = await loadDatabase();
+  const target = db.conversations.find((item) => item.id === id);
+  const attachmentKeys = target ? collectAttachmentKeys(target) : [];
   const next = db.conversations.filter((item) => item.id !== id);
   if (isTauriRuntime()) {
     await tauriInvoke("delete_conversation", { id });
     cache = { ...db, conversations: next };
-    return;
+  } else {
+    const nextDb: DatabaseFile = { ...db, conversations: next };
+    writeLocal(DB_FALLBACK, nextDb);
+    cache = nextDb;
   }
-  const nextDb: DatabaseFile = { ...db, conversations: next };
-  writeLocal(DB_FALLBACK, nextDb);
-  cache = nextDb;
+  // 回收站清空后图片 Blob 不应继续占空间；失败不影响对话本身的删除。
+  for (const key of attachmentKeys) {
+    try {
+      await deleteAttachment(key);
+    } catch {
+      // 附件可能已不存在，忽略。
+    }
+  }
 }
 
 /**

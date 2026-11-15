@@ -13,6 +13,10 @@ export interface MessageSource {
 export interface MessageAttachment {
   name: string;
   size?: number;
+  /** 官方导出 ZIP 内的相对路径（FILE 片段的 export_path）。 */
+  path?: string;
+  /** 已写入本地附件库的键；有值时前端可懒加载原图。 */
+  key?: string;
 }
 
 /** 支持导入的 AI 平台。 */

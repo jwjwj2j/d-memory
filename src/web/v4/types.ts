@@ -34,12 +34,22 @@ export interface UsageStats {
   updatedAt: number;
 }
 
+export interface UniversalAttachment {
+  name: string;
+  /** 字节数；官方导出缺省时为空。 */
+  size?: number;
+  /** 已写入附件库的键；有值时阅读界面直接懒加载原图。 */
+  key?: string;
+}
+
 export interface UniversalMessage {
   id: string;
   role: UniversalRole;
   content: string;
   createdAt: number;
   thinking?: string;
+  /** 官方导出里的附件元数据；二进制原文件不会随导出包导入。 */
+  attachments?: UniversalAttachment[];
   /** 这条消息是否由 V4 的 API 对话生成。 */
   source?: "import" | "api";
   model?: string;
