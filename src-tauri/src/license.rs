@@ -15,6 +15,9 @@ use std::{
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use hmac::{Hmac, Mac};
+// Android 端用 ThreadRng 生成设备 ID，需要 RngCore 提供 fill_bytes。
+#[cfg(target_os = "android")]
+use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 use tauri::{AppHandle, Manager};
