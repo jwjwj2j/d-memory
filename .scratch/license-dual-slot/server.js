@@ -5,7 +5,7 @@
  *
  * 与旧版的差异：
  * 1. 一个激活码 = 1 个桌面端名额 + 1 个移动端名额（`license_devices` 表，主键 code+platform）。
- * 2. 每个名额激活时写入 expires_at = 激活时刻 + 10 年，之后 10 年内校验一律通过。
+ * 2. 每个名额激活时写入 expires_at = 9999-12-31（永久授权），校验端不再按到期拒绝。
  * 3. 所有业务失败都返回 HTTP 200 + { ok:false }：客户端把非 2xx 当成「断网宽限」，
  *    返回 4xx 反而会让被吊销的用户继续使用。
  * 4. 启动时自动补建表/补列，migrate.sql 只是可选的显式迁移。
@@ -23,7 +23,8 @@ const express = require("express");
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || "0.0.0.0";
 const DB_PATH = process.env.LICENSE_DB || path.join(__dirname, "license.db");
-const LICENSE_YEARS = 10;
+/** 永久授权：写入一个足够远的哨兵时间，同时校验端不再因到期拒绝。 */
+const PERMANENT_EXPIRES_AT = "9999-12-31T23:59:59.000Z";
 const MAX_MACHINE_ID_LENGTH = 256;
 
 /** 平台 → 名额槽位。未知/缺省一律按桌面端处理，保证 4.1.3 及更早版本不掉线。 */
@@ -113,12 +114,6 @@ function parseTime(value) {
   }
   const parsed = new Date(text.includes("T") ? text : `${text.replace(" ", "T")}Z`);
   return Number.isNaN(parsed.getTime()) ? null : parsed;
-}
-
-function addYears(date, years) {
-  const next = new Date(date.getTime());
-  next.setFullYear(next.getFullYear() + years);
-  return next;
 }
 
 /**
@@ -233,10 +228,7 @@ function createStore(db) {
     if (!legacyMachine) return null;
     const activatedAt =
       parseTime(license?.last_verify_at) || parseTime(license?.activated_at) || parseTime(license?.created_at) || new Date();
-    const expiresAt =
-      parseTime(license?.expires_at) && parseTime(license?.expires_at).getTime() > Date.now()
-        ? parseTime(license?.expires_at)
-        : addYears(activatedAt, LICENSE_YEARS);
+    const expiresAt = new Date(PERMANENT_EXPIRES_AT);
     try {
       insertDevice({
         code,
@@ -331,11 +323,11 @@ function createLicenseService(store) {
         };
       }
       store.touchDevice(code, slot);
-      return { ok: true, platform: slot, expiresAt: device.expires_at, message: `${label}已激活` };
+      return { ok: true, platform: slot, expiresAt: PERMANENT_EXPIRES_AT, message: `${label}已激活` };
     }
 
     const activatedAt = new Date();
-    const expiresAt = addYears(activatedAt, LICENSE_YEARS);
+    const expiresAt = new Date(PERMANENT_EXPIRES_AT);
     store.insertDevice({
       code,
       slot,
@@ -362,14 +354,10 @@ function createLicenseService(store) {
     if (!device) return { ok: false, reason: "not_activated" };
     if (device.machine_id !== machineId) return { ok: false, reason: "device_mismatch" };
 
-    const expiresAt = parseTime(device.expires_at);
-    if (!expiresAt || expiresAt.getTime() <= Date.now()) {
-      return { ok: false, reason: "expired" };
-    }
-
+    // 永久授权：不再按 expires_at 拒绝，只有停用 / 设备不符会让校验失败。
     store.touchDevice(code, slot);
     store.touchLegacy(code);
-    return { ok: true, platform: slot, expiresAt: expiresAt.toISOString() };
+    return { ok: true, platform: slot, expiresAt: PERMANENT_EXPIRES_AT };
   }
 
   return { activate, verify };
@@ -396,7 +384,7 @@ function createApp(service) {
   app.use(express.json({ limit: "32kb" }));
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, time: nowIso(), slots: 2, licenseYears: LICENSE_YEARS });
+    res.json({ ok: true, time: nowIso(), slots: 2, license: "permanent", licenseYears: "permanent" });
   });
 
   app.post("/api/activate", (req, res, next) => {
@@ -455,7 +443,7 @@ function startServer() {
   const app = createApp(service);
   const server = app.listen(PORT, HOST, () => {
     console.log(`[license-server] listening on http://${HOST}:${PORT}`);
-    console.log(`[license-server] database: ${DB_PATH}（每码 1 桌面 + 1 移动，有效期 ${LICENSE_YEARS} 年）`);
+    console.log(`[license-server] database: ${DB_PATH}（每码 1 桌面 + 1 移动，永久有效）`);
   });
 
   let closing = false;

@@ -1023,11 +1023,11 @@ h1, h2, h3 { line-height: 1.25; }
   justify-content: space-between;
   gap: 14px;
   margin-bottom: 8px;
-  padding: 7px 10px;
-  border: 1px solid rgba(210,153,34,.28);
-  border-radius: 5px;
-  background: rgba(210,153,34,.06);
-  color: var(--warning);
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-soft);
+  color: var(--text-dim);
   font-size: 11px;
 }
 .text-button { color: var(--accent-strong); font-family: var(--mono); font-size: 10px; padding: 2px 4px; }
@@ -1063,6 +1063,12 @@ h1, h2, h3 { line-height: 1.25; }
 .send-button { background: var(--accent); color: var(--text-on-accent); }
 .send-button:hover { background: var(--accent-strong); }
 .send-button:active { transform: scale(.97); }
+/* 发送按钮禁用态也保持蓝紫主色，避免在浅色底上发灰看不清 */
+.send-button:disabled {
+  opacity: 1;
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
 .send-key { margin-left: 6px; font-family: var(--mono); opacity: .75; }
 .stop-button { background: var(--panel-soft); color: var(--danger); border: 1px solid rgba(248,81,73,.35); }
 .stop-button:hover { background: rgba(248,81,73,.1); }
@@ -2125,11 +2131,11 @@ html[data-theme="light"] .composer-shell .composer {
   align-items: center;
   gap: 8px;
   margin: 0 0 6px;
-  padding: 5px 8px;
-  border-radius: 5px;
-  color: var(--warning);
-  background: var(--warning-soft);
-  border: 1px solid color-mix(in srgb, var(--warning) 25%, transparent);
+  padding: 5px 9px;
+  border-radius: 10px;
+  color: var(--text-dim);
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
   font-size: 10px;
 }
 .context-hint .text-button { font-size: 9px; white-space: nowrap; }
@@ -2739,6 +2745,53 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
 .msg-action:disabled { opacity: .5; cursor: progress; }
 .msg-action.is-loading svg { animation: toast-spin .8s linear infinite; }
 
+/* 消息级多选：勾选框 + 底部悬浮工具条（入口在 AI 回复的多选图标） */
+.message-pick {
+  display: none;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: transparent;
+  transition: background-color .12s ease, border-color .12s ease, color .12s ease;
+}
+.message-pick svg { width: 12px; height: 12px; display: block; }
+.messages.is-selecting .message-pick { display: grid; }
+.messages.is-selecting .message { cursor: pointer; }
+.messages.is-selecting .message-actions { display: none; }
+.messages.is-selecting .message.is-picked .message-pick {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--text-on-accent);
+}
+.message-selection-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  box-shadow: var(--shadow-overlay);
+  white-space: nowrap;
+}
+.message-selection-count {
+  margin-right: 4px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.message-selection-bar .button { height: 28px; padding: 0 8px; font-size: 11px; }
+
 /* ------------------------------- 回收站 ------------------------------- */
 .trash-list {
   max-height: 50vh;
@@ -2873,13 +2926,27 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
   white-space: pre-wrap;
 }
 
-.message-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+/* 引用卡片：单行横向滑动，长标题省略号截断 */
+.message-refs {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.message-refs::-webkit-scrollbar { display: none; }
 .message-ref-pill {
-  max-width: 240px;
+  flex: 0 0 auto;
+  max-width: min(70vw, 240px);
   overflow: hidden;
   padding: 3px 8px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--panel-soft);
   color: var(--text-dim);
   font-size: 11px;
@@ -2889,7 +2956,13 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
   transition: color .12s ease, border-color .12s ease;
 }
 .message-ref-pill:hover { color: var(--text); border-color: var(--accent); }
-.message-ref-more { color: var(--text-muted); font-size: 11px; }
+.message-ref-index {
+  margin-right: 4px;
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
 
 .message-variants {
   display: inline-flex;
@@ -4217,7 +4290,7 @@ html[data-theme="light"] .composer-shell .composer {
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
   }
   #app[data-read-mode="read"] .conversation-body { padding: 14px 20px 32px; }
-  /* 阅读态与对话态统一：用户右对齐蓝底气泡，AI 左对齐深灰气泡（不再用竖线+灰块） */
+  /* 阅读态：用户右侧极浅蓝气泡（不用竖线、不用实心蓝），AI 纯正文流 */
   #app[data-read-mode="read"] .message.is-user { justify-content: flex-end; }
   #app[data-read-mode="read"] .message.is-user .message-body {
     flex: 0 1 auto;
@@ -4229,34 +4302,42 @@ html[data-theme="light"] .composer-shell .composer {
   #app[data-read-mode="read"] .message.is-user .message-content {
     width: auto;
     max-width: 100%;
-    background: var(--bubble-user);
-    color: var(--bubble-user-text);
-    border: 0;
-    border-radius: 12px 12px 0 12px;
+    background: var(--primary-soft);
+    color: var(--text);
+    border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
+    border-radius: 12px;
     padding: 10px 14px;
     font-size: 15px;
     font-weight: 500;
     line-height: 1.7;
   }
   #app[data-read-mode="read"] .message.is-assistant .message-body {
-    flex: 0 1 auto;
-    max-width: 88%;
-    align-items: flex-start;
-    padding: 10px 14px 12px;
-    background: var(--bubble-ai);
-    border: 1px solid var(--border);
-    border-radius: 12px 12px 12px 0;
+    flex: 1 1 auto;
+    max-width: 100%;
+    align-items: stretch;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
   }
   #app[data-read-mode="read"] .message.is-assistant .message-content {
     width: 100%;
     background: transparent;
-    color: var(--bubble-ai-text);
+    color: var(--text);
     border: 0;
     border-radius: 0;
     padding: 0;
     font-size: 15px;
-    line-height: 1.75;
+    line-height: 1.85;
   }
+  /* 正文呼吸感：段落之间固定 16px，末段不留白 */
+  #app[data-read-mode="read"] .message-content p,
+  #app[data-read-mode="read"] .message-content ul,
+  #app[data-read-mode="read"] .message-content ol,
+  #app[data-read-mode="read"] .message-content blockquote { margin: 0 0 16px; }
+  #app[data-read-mode="read"] .message-content > :last-child { margin-bottom: 0; }
+  /* 版本切换原本靠 align-items:flex-start 收窄，正文流下要单独收一下，避免拉成整行白条 */
+  #app[data-read-mode="read"] .message .message-variants { align-self: flex-start; }
   .message-content pre {
     max-width: 100%;
     margin: 10px 0;

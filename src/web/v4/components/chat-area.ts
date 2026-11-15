@@ -79,6 +79,10 @@ export interface ChatAreaOptions {
   onDeleteMessage(index: number): void;
   onFork(index: number): void;
   onChangeVariant(index: number, direction: "prev" | "next"): void;
+  /** 消息级多选：批量复制选中消息正文。 */
+  onCopyMessages(indexes: number[]): void;
+  /** 消息级多选：批量删除选中消息（精确索引，可撤销）。 */
+  onDeleteMessages(indexes: number[]): void;
 }
 
 export interface ChatAreaApi {
@@ -98,6 +102,8 @@ export interface ChatAreaApi {
   setRegenerating(tabId: string, index: number, loading: boolean): void;
   /** 绑定消息级操作（复制/重新生成/分支/删除/版本切换）。 */
   bindActions(root: HTMLElement): void;
+  /** 退出消息级多选（批量删除后由外部调用）。 */
+  exitMessageSelection(tabId: string): void;
 }
 
 const EMPTY_HTML = `<div class="conversation-empty relative mx-auto flex w-full max-w-[620px] flex-col items-center pt-[12vh] text-center text-muted-foreground">
@@ -127,12 +133,16 @@ const ICONS = {
   trash: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></svg>`,
   branch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
+  check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>`,
+  select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/><path d="m11 13 2 2 4-4"/></svg>`,
 };
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
   const streams = new Map<string, { latest: string; frame: number }>();
   /** 被手动停止的回答 id；仅本会话内有效，用于渲染「已停止」标记。 */
   const stoppedMessageIds = new Set<string>();
+  /** 消息级多选：key = tabId，存在即为选择模式；值为选中的消息索引。 */
+  const messageSelection = new Map<string, Set<number>>();
 
   function panelOf(tabId: string): HTMLElement | undefined {
     return host.getPanel(tabId);
@@ -140,6 +150,87 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
 
   function messagesOf(tabId: string): HTMLElement | null {
     return panelOf(tabId)?.querySelector<HTMLElement>("[data-messages]") ?? null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 消息级多选：入口就在 AI 回复的操作栏里（复制 / 重新生成旁边）      */
+  /* ------------------------------------------------------------------ */
+
+  function selectionBarOf(tabId: string): HTMLElement | null {
+    return panelOf(tabId)?.querySelector<HTMLElement>("[data-message-selection]") ?? null;
+  }
+
+  function selectionOf(tabId: string): Set<number> | undefined {
+    return messageSelection.get(tabId);
+  }
+
+  function toggleSelection(tabId: string, index: number): void {
+    const selection = messageSelection.get(tabId);
+    if (!selection) return;
+    if (selection.has(index)) selection.delete(index);
+    else selection.add(index);
+    renderSelectionUi(tabId);
+  }
+
+  function toggleSelectAll(tabId: string): void {
+    const selection = messageSelection.get(tabId);
+    const messagesEl = messagesOf(tabId);
+    if (!selection || !messagesEl) return;
+    const total = messagesEl.querySelectorAll<HTMLElement>(".message").length;
+    if (selection.size >= total) selection.clear();
+    else for (let index = 0; index < total; index += 1) selection.add(index);
+    renderSelectionUi(tabId);
+  }
+
+  function enterMessageSelection(tabId: string, index: number): void {
+    const selection = new Set<number>([index]);
+    messageSelection.set(tabId, selection);
+    messagesOf(tabId)?.querySelectorAll(".is-actions-open").forEach((node) => node.classList.remove("is-actions-open"));
+    renderSelectionUi(tabId);
+  }
+
+  function exitMessageSelection(tabId: string): void {
+    if (!messageSelection.delete(tabId)) return;
+    renderSelectionUi(tabId);
+  }
+
+  /** 只改类名与工具条，不重建消息 DOM，避免打断滚动与图片解码。 */
+  function renderSelectionUi(tabId: string): void {
+    const messagesEl = messagesOf(tabId);
+    const panel = panelOf(tabId);
+    if (!messagesEl || !panel) return;
+    const selection = selectionOf(tabId);
+    messagesEl.classList.toggle("is-selecting", Boolean(selection));
+    messagesEl.querySelectorAll<HTMLElement>(".message[data-message-index]").forEach((article) => {
+      const index = Number(article.dataset.messageIndex);
+      article.classList.toggle("is-picked", selection?.has(index) ?? false);
+    });
+    const existing = selectionBarOf(tabId);
+    if (!selection) {
+      existing?.remove();
+      return;
+    }
+    let bar = existing;
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.className = "message-selection-bar";
+      bar.dataset.messageSelection = "1";
+      bar.innerHTML = `<span class="message-selection-count"></span>
+        <button type="button" class="button ghost" data-select-action="all">全选</button>
+        <button type="button" class="button ghost" data-select-action="copy">复制</button>
+        <button type="button" class="button danger-ghost" data-select-action="delete">删除</button>
+        <button type="button" class="button ghost" data-select-action="exit">退出</button>`;
+      (panel.querySelector<HTMLElement>(".conversation-body") ?? panel).append(bar);
+    }
+    const total = messagesEl.querySelectorAll<HTMLElement>(".message").length;
+    const count = bar.querySelector<HTMLElement>(".message-selection-count");
+    if (count) count.textContent = `已选 ${selection.size} 条`;
+    const allButton = bar.querySelector<HTMLButtonElement>('[data-select-action="all"]');
+    if (allButton) allButton.textContent = total > 0 && selection.size >= total ? "取消全选" : "全选";
+    const copyButton = bar.querySelector<HTMLButtonElement>('[data-select-action="copy"]');
+    if (copyButton) copyButton.disabled = selection.size === 0;
+    const deleteButton = bar.querySelector<HTMLButtonElement>('[data-select-action="delete"]');
+    if (deleteButton) deleteButton.disabled = selection.size === 0;
   }
 
   function scrollToBottom(tabId: string): void {
@@ -167,16 +258,15 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
-    const shownRefs = refs.slice(0, 3);
+    // 编号与 Prompt 里的 [记忆 N] 一致：单行横向滑动，不换行堆叠。
     const memoryRefs = refs.length
       ? `<div class="message-refs">
-        ${shownRefs
+        ${refs
           .map(
-            (ref) =>
-              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}">来自《${escapeHtml(ref.title)}》</button>`,
+            (ref, refIndex) =>
+              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}" title="[${refIndex + 1}]《${escapeHtml(ref.title)}》"><span class="message-ref-index">[${refIndex + 1}]</span>来自《${escapeHtml(ref.title)}》</button>`,
           )
           .join("")}
-        ${refs.length > 3 ? `<span class="message-ref-more" title="还有 ${refs.length - 3} 条">…</span>` : ""}
       </div>`
       : "";
     const thinking = message.thinking?.trim()
@@ -195,7 +285,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       : `<span class="message-model">${escapeHtml(message.model || message.providerName || host.conversationModel(tabId) || "本地记忆")}</span>
         ${tokenText ? `<span class="message-tokens">${escapeHtml(tokenText)}</span>` : ""}
         ${stopped && !tokenText ? `<span class="message-stopped">已停止</span>` : ""}`;
-    // 只有 AI 回复带操作栏：复制 / 重新生成 / 创建分支 / 删除（4 个内联图标）。
+    // 只有 AI 回复带操作栏：复制 / 重新生成 / 创建分支 / 多选 / 删除（5 个内联图标）。
     // 桌面悬停消息时淡入；移动端由长按给 .message 加 .is-actions-open 后显示。
     let actions = "";
     if (!isUser && !isSystem) {
@@ -203,6 +293,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         <button type="button" class="msg-action" data-action="copy-message" data-message-index="${index}" title="复制文本" aria-label="复制">${ICONS.copy}</button>
         <button type="button" class="msg-action" data-action="regenerate-message" data-message-index="${index}" title="重新生成这条回复" aria-label="重新生成">${ICONS.refresh}</button>
         <button type="button" class="msg-action" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">${ICONS.branch}</button>
+        <button type="button" class="msg-action" data-action="select-message" data-message-index="${index}" title="多选消息" aria-label="多选消息">${ICONS.select}</button>
         <button type="button" class="msg-action is-danger" data-action="delete-message" data-message-index="${index}" title="删除这条消息及对应问答" aria-label="删除">${ICONS.trash}</button>
       </div>`;
     }
@@ -263,7 +354,9 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       shownContent.trim() || !attachmentsHtml
         ? `<div class="message-content ${bubbleClass}">${renderMarkdown(shownContent)}</div>`
         : "";
-    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
+    const picked = messageSelection.get(tabId)?.has(index) ?? false;
+    return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}${picked ? " is-picked" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
+    <span class="message-pick" aria-hidden="true">${ICONS.check}</span>
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body ${isUser ? "items-end" : "items-start"}">
       <header class="message-meta">
@@ -284,13 +377,24 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
   function renderMessages(tabId: string, messages: UniversalMessage[]): void {
     const messagesEl = messagesOf(tabId);
     if (!messagesEl) return;
+    // 重新渲染时清掉越界的选中索引（删消息、换对话都会走到这里）。
+    const selection = messageSelection.get(tabId);
+    if (selection) {
+      for (const index of selection) {
+        if (index < 0 || index >= messages.length) selection.delete(index);
+      }
+      if (messages.length === 0) messageSelection.delete(tabId);
+    }
     if (messages.length === 0) {
       messagesEl.innerHTML = EMPTY_HTML;
+      messagesEl.classList.remove("is-selecting");
+      selectionBarOf(tabId)?.remove();
       return;
     }
     messagesEl.innerHTML = messages.map((message, index) => messageHtml(message, index, tabId)).join("");
     hardenCodeBlocks(messagesEl);
     void hydrateAttachmentImages(messagesEl);
+    if (messageSelection.has(tabId)) renderSelectionUi(tabId);
   }
 
   function beginStream(tabId: string, index: number, model?: string): void {
@@ -358,6 +462,43 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
   function bindActions(root: HTMLElement): void {
     root.addEventListener("click", (event) => {
       const target = event.target as HTMLElement;
+      // 多选工具条按钮（挂在 .conversation-body 上，不属于任何一条消息）。
+      const selectAction = target.closest<HTMLElement>("[data-select-action]")?.dataset.selectAction;
+      if (selectAction) {
+        const tabId = target.closest<HTMLElement>(".tab-panel")?.dataset.tabId ?? host.getActiveTabId();
+        const selection = selectionOf(tabId);
+        if (!selection) return;
+        if (selectAction === "exit") exitMessageSelection(tabId);
+        else if (selectAction === "all") toggleSelectAll(tabId);
+        else if (selection.size === 0) return;
+        else if (selectAction === "copy") options.onCopyMessages([...selection].sort((a, b) => a - b));
+        else if (selectAction === "delete") options.onDeleteMessages([...selection].sort((a, b) => a - b));
+        return;
+      }
+      const actionEl = target.closest<HTMLElement>("[data-action]");
+      // 「回到顶部」是面板级按钮，不在消息容器内，先于消息操作分发。
+      if (actionEl?.dataset.action === "scroll-top") {
+        const tabId = actionEl.closest<HTMLElement>(".tab-panel")?.dataset.tabId ?? host.getActiveTabId();
+        scrollToTop(tabId);
+        return;
+      }
+      if (!target.closest("[data-messages]")) return;
+      const article = target.closest<HTMLElement>("[data-message-index]");
+      const index = Number(article?.dataset.messageIndex);
+      if (!Number.isInteger(index)) return;
+      const tabId = article?.closest<HTMLElement>(".tab-panel")?.dataset.tabId ?? host.getActiveTabId();
+      // 进入/退出多选：入口与复制、重新生成放在同一栏。
+      if (actionEl?.dataset.action === "select-message") {
+        if (messageSelection.has(tabId)) exitMessageSelection(tabId);
+        else enterMessageSelection(tabId, index);
+        return;
+      }
+      // 选择态下点击消息任意位置（含正文）= 勾选/取消，不触发单条操作。
+      if (messageSelection.has(tabId)) {
+        toggleSelection(tabId, index);
+        return;
+      }
+      if (!actionEl?.dataset.action) return;
       const imageEl = target.closest<HTMLElement>("[data-attachment-image]");
       if (imageEl?.dataset.attachmentImage) {
         event.preventDefault();
@@ -367,17 +508,6 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         );
         return;
       }
-      const actionEl = target.closest<HTMLElement>("[data-action]");
-      if (!actionEl?.dataset.action) return;
-      // 「回到顶部」是面板级按钮，不在消息容器内，先于消息操作分发。
-      if (actionEl.dataset.action === "scroll-top") {
-        const tabId = actionEl.closest<HTMLElement>(".tab-panel")?.dataset.tabId ?? host.getActiveTabId();
-        scrollToTop(tabId);
-        return;
-      }
-      if (!target.closest("[data-messages]")) return;
-      const index = Number(target.closest<HTMLElement>("[data-message-index]")?.dataset.messageIndex);
-      if (!Number.isInteger(index)) return;
       switch (actionEl.dataset.action) {
         case "copy-message":
           options.onCopyMessage(index);
@@ -413,5 +543,6 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     scrollToTop,
     setRegenerating,
     bindActions,
+    exitMessageSelection,
   };
 }

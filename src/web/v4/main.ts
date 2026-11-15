@@ -587,6 +587,8 @@ const chatArea = createChatArea(
     onDeleteMessage: (index) => void deleteMessageAt(getActiveTab().id, index),
     onFork: (index) => openForkDialog(index),
     onChangeVariant: (index, direction) => changeMessageVariant(getActiveTab().id, index, direction),
+    onCopyMessages: (indexes) => copyMessagesAt(getActiveTab().id, indexes),
+    onDeleteMessages: (indexes) => void deleteMessagesAt(getActiveTab().id, indexes),
   },
 );
 
@@ -1560,6 +1562,52 @@ function copyMessageAt(tabId: string, index: number): void {
   );
 }
 
+/** 消息级多选：按索引拼接选中消息的正文并复制。 */
+function copyMessagesAt(tabId: string, indexes: readonly number[]): void {
+  const tab = tabs.find((item) => item.id === tabId);
+  const messages = tab ? getConversation(tab)?.messages : undefined;
+  if (!messages || indexes.length === 0) return;
+  const text = [...indexes]
+    .sort((a, b) => a - b)
+    .map((index) => messages[index]?.content.trim() ?? "")
+    .filter(Boolean)
+    .join("\n\n---\n\n");
+  if (!text) {
+    showToast("选中的消息没有可复制文本", "error");
+    return;
+  }
+  void navigator.clipboard.writeText(text).then(
+    () => showToast(`已复制 ${indexes.length} 条消息`),
+    () => showToast("复制失败", "error"),
+  );
+}
+
+/** 消息级多选：按精确索引批量删除，可撤销。 */
+async function deleteMessagesAt(tabId: string, indexes: readonly number[]): Promise<void> {
+  const tab = tabs.find((item) => item.id === tabId);
+  const conversation = tab ? getConversation(tab) : undefined;
+  if (!tab || !conversation || indexes.length === 0) return;
+  const messages = conversation.messages;
+  const nextMessages = removeMessages(messages, { kind: "exact", indexes });
+  const removedCount = messages.length - nextMessages.length;
+  if (removedCount === 0) return;
+  if (
+    !(await confirmAction({
+      title: "删除消息",
+      message: `确定删除选中的 ${removedCount} 条消息吗？删除后不会进入回收站，但可以立即撤销。`,
+      confirmLabel: "删除",
+      danger: true,
+    }))
+  ) {
+    return;
+  }
+  const updated = await persistMessageRemoval(conversation, nextMessages);
+  if (!updated) return;
+  chatArea.exitMessageSelection(tabId);
+  refreshConversationSurfaces(tab);
+  offerMessageUndo(tab, updated, messages, removedCount);
+}
+
 /** 切换重新生成产生的候选版本 `< 1/2 >`。 */
 function changeMessageVariant(tabId: string, index: number, direction: "prev" | "next"): void {
   const tab = tabs.find((item) => item.id === tabId);
@@ -2204,7 +2252,11 @@ async function refreshSettingsLicense(): Promise<void> {
   try {
     const [verified, machineId] = await Promise.all([verifyLicense(), getMachineId()]);
     machineEl.textContent = machineId;
-    statusEl.textContent = verified.ok ? (verified.offline ? "已激活 · 离线" : "已激活") : "未激活";
+    statusEl.textContent = verified.ok
+      ? verified.offline
+        ? "已激活 · 永久有效（离线）"
+        : "已激活 · 永久有效"
+      : "未激活";
     statusEl.className = verified.ok ? "settings-ok" : "settings-warn";
     errorEl.textContent = verified.ok ? "" : verified.reason ?? "";
   } catch (error) {
@@ -2230,7 +2282,11 @@ async function refreshMobileLicense(): Promise<void> {
   try {
     const [verified, machineId] = await Promise.all([verifyLicense(), getMachineId()]);
     machineEl.textContent = machineId;
-    statusEl.textContent = verified.ok ? (verified.offline ? "已激活 · 离线" : "已激活") : "未激活";
+    statusEl.textContent = verified.ok
+      ? verified.offline
+        ? "已激活 · 永久有效（离线）"
+        : "已激活 · 永久有效"
+      : "未激活";
     statusEl.classList.toggle("is-ok", verified.ok);
     statusEl.classList.toggle("is-warn", !verified.ok);
     if (errorEl) errorEl.textContent = verified.ok ? "" : verified.reason ?? "";
@@ -3922,6 +3978,8 @@ function bindMessageLongPress(): void {
     "touchstart",
     (event) => {
       if (!isMobileLayout()) return;
+      // 多选状态下列表点击一律用于勾选，不再弹单条操作栏。
+      if ((event.target as HTMLElement).closest(".messages.is-selecting")) return;
       const bubble = (event.target as HTMLElement).closest<HTMLElement>("[data-longpress-message]");
       if (!bubble || !bubble.classList.contains("is-assistant")) return;
       const touch = event.touches[0];

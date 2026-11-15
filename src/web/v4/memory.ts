@@ -95,6 +95,15 @@ const QUERY_STOPWORDS = new Set([
 ]);
 
 /**
+ * 相关度闸门（防止「只要字面重叠就凑数」）：
+ * - 只用 3 字词做准入判断，2 字词太容易偶然命中（如「问题」「搜索」）；
+ * - 命中不足的对话直接丢弃，既不渲染卡片也不发给 API；
+ * - 排序后再砍掉明显低于最佳结果的尾巴。
+ */
+const MIN_SPECIFIC_HITS = 2;
+const RELATIVE_SCORE_FLOOR = 0.3;
+
+/**
  * 本地轻量 TF-IDF 检索：不依赖网络，按查询词对历史对话排序，
  * 返回最相关的若干篇对话片段。用于“挂载历史记忆”。
  */
@@ -108,6 +117,8 @@ export function retrieveMemory(
   const rawTokens = tokenize(query).filter((token) => !QUERY_STOPWORDS.has(token));
   const queryTokens = new Set(rawTokens.length > 0 ? rawTokens : tokenize(query));
   if (queryTokens.size === 0) return [];
+  const specificTokens = [...queryTokens].filter((token) => token.length >= 3);
+  const requiredSpecific = Math.min(MIN_SPECIFIC_HITS, specificTokens.length);
   const effectiveLimit = wantsEverything ? Math.max(limit, 10) : limit;
   const docs = conversations
     .filter((conversation) => conversation.id !== excludeConversationId && conversation.messages.length > 0)
@@ -127,7 +138,7 @@ export function retrieveMemory(
   }
   const idf = (token: string) => Math.log((docs.length + 1) / ((documentFrequency.get(token) ?? 0) + 1)) + 1;
 
-  return docs
+  const ranked = docs
     .map((doc) => {
       let score = 0;
       for (const token of queryTokens) {
@@ -137,10 +148,17 @@ export function retrieveMemory(
       // 用 sqrt(length) 归一化：长对话不再因为“词多”被压低分数。
       score = (score / Math.sqrt(doc.length)) * 100;
       if (tokenize(doc.conversation.title).some((token) => queryTokens.has(token))) score *= 1.35;
-      return { ...doc, score };
+      const specificHits = specificTokens.reduce((total, token) => total + (doc.counts.has(token) ? 1 : 0), 0);
+      return { ...doc, score, specificHits };
     })
     .filter((doc) => doc.score > 0)
-    .sort((a, b) => b.score - a.score)
+    // 准入闸门：3 字词命中不够就整篇丢弃，绝不凑数。
+    .filter((doc) => specificTokens.length === 0 || doc.specificHits >= requiredSpecific)
+    .sort((a, b) => b.score - a.score);
+  if (ranked.length === 0) return [];
+  const bestScore = ranked[0].score;
+  return ranked
+    .filter((doc) => doc.score >= bestScore * RELATIVE_SCORE_FLOOR)
     .slice(0, effectiveLimit)
     .map((doc) => ({
       conversationId: doc.conversation.id,
@@ -160,6 +178,9 @@ export function buildMemorySystemPrompt(refs: MemoryReference[]): string {
     "你拥有用户的本地历史记忆。下面是从用户过去记录中检索出的参考材料，" +
     "它们可能相关，也可能不完整。请优先利用这些材料保持连续性；如果材料与问题无关，不要强行引用或编造。\n\n" +
     `参考以下我过去的记录：\n${material}\n\n` +
-    "回答时自然衔接，不必逐条复述参考材料。"
+    "回答要求：\n" +
+    "1. 只要用到了某条材料，就在对应句子末尾用 [1]、[2] 这样的编号标注出处，编号必须与上面的条目一一对应；\n" +
+    "2. 没用到的材料不要标注，也不要复述；\n" +
+    "3. 编号只能来自上面给出的条目，不要编造不存在的编号。"
   );
 }

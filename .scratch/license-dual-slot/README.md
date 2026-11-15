@@ -1,4 +1,4 @@
-# 授权服务改造：一码两端 + 10 年有效期
+# 授权服务改造：一码两端 + 永久授权
 
 产出三份东西：
 
@@ -72,7 +72,7 @@ curl -s http://127.0.0.1:3000/api/health
 健康检查应返回：
 
 ```json
-{"ok":true,"time":"...","slots":2,"licenseYears":10}
+{"ok":true,"time":"...","slots":2,"license":"permanent","licenseYears":"permanent"}
 ```
 
 ---
@@ -89,7 +89,7 @@ curl -s http://127.0.0.1:3000/api/health
 curl -s -X POST http://114.215.205.205:3000/api/activate \
   -H 'Content-Type: application/json' \
   -d '{"code":"DS-XXXX-XXXX-XXXX","machineId":"pc-A","platform":"desktop"}'
-# 期望 {"ok":true,"platform":"desktop","expiresAt":"2036-...","message":"桌面端激活成功"}
+# 期望 {"ok":true,"platform":"desktop","expiresAt":"9999-12-31T23:59:59.000Z","message":"桌面端激活成功"}
 ```
 
 ### 5.2 同一个码激活移动端（这是本次核心）
@@ -98,7 +98,7 @@ curl -s -X POST http://114.215.205.205:3000/api/activate \
 curl -s -X POST http://114.215.205.205:3000/api/activate \
   -H 'Content-Type: application/json' \
   -d '{"code":"DS-XXXX-XXXX-XXXX","machineId":"phone-A","platform":"mobile"}'
-# 期望 {"ok":true,"platform":"mobile","expiresAt":"2036-...","message":"移动端激活成功"}
+# 期望 {"ok":true,"platform":"mobile","expiresAt":"9999-12-31T23:59:59.000Z","message":"移动端激活成功"}
 ```
 
 ### 5.3 拒绝：桌面端换第二台电脑
@@ -166,7 +166,7 @@ sqlite3 /opt/license-server/license.db \
 curl -s -X POST http://114.215.205.205:3000/api/verify \
   -H 'Content-Type: application/json' \
   -d '{"code":"老码","machineId":"老机器码"}'
-# 期望 ok:true；此时数据库里会自动出现一条 desktop 记录，到期时间 = 激活时间 + 10 年
+# 期望 ok:true；此时数据库里会自动出现一条 desktop 记录（永久有效）
 ```
 
 ---
