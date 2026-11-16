@@ -1,0 +1,292 @@
+# 项目记忆 · AI 必读
+
+> 这是给 agent 的操作记忆，不是给新人看的介绍。命令与脚本名以 `package.json` 为准，本文只写环境里查不到的东西：**为什么这样做、哪里会炸、怎么判对错**。
+> 覆盖版本：4.1.6｜最后校准：2026-11-16
+
+## 0. 何时读这份
+
+| 你要做的事 | 直接跳到 |
+|---|---|
+| 打 Windows 包 / Android 包 | §3、§5 |
+| 遇到构建报错（尤其 `os error 145`、`拒绝访问`） | §4 |
+| 改检索、引用、Prompt | §6 |
+| 升版本号、发版 | §2 第 4–6 条、§5 |
+| 清理磁盘、删构建目录 | §8、§4 E7–E9 |
+| 复现「产物是不是最新」的判断 | §5.3 |
+
+## 1. 一句话地图
+
+**AI 记忆中枢 (Memory Terminal)**：Tauri 2 桌面 + 安卓应用，前端是**原生 TypeScript + DOM**（不是 React/Vue），把多平台 AI 对话导入本地记忆库，聊天时用本地 TF-IDF 检索片段注入 Prompt，并用 `[1] [2]` 标注出处。
+
+```
+src/web/v4/            前端主实现（main.ts 入口、memory.ts 检索、citations.ts 角标、components/）
+src-tauri/src/         Rust 后端（storage.rs 读写 database.json / config.json / usage_stats.json）
+wasm-tfidf/            WASM 版 TF-IDF（独立 crate）
+companion/             浏览器扩展与桥接（server.mjs）
+vite.tauri.config.ts   → dist-tauri（多文件，Tauri 桌面/安卓用）
+vite.web.config.ts     → dist-web（单文件，网页/扩展用）
+tests/                 vitest，含检索阈值的契约测试
+```
+
+## 2. 硬不变量（改代码前必须知道）
+
+1. **数据本机**：桌面端主数据是 `database.json`，Key 加密存在 `config.json`，不经过中转。手机同步只在用户主动打开时临时起局域网 HTTP。
+2. **费用/价格统计已彻底移除**，任何改动都不要把它加回来。
+3. **两条产物链是独立的**：`dist-web`（`vite-plugin-singlefile`，一个 HTML）与 `dist-tauri`（多 chunk，ECharts/docx/QRCode 动态加载）。改任何前端代码都要问一句：两条链都成立吗？
+4. **版本三处一致**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`。`Cargo.lock` 里本包版本靠 `cargo build` 自动跟上，不一致会多出一条"锁文件漂移"的 diff。
+5. **Android 版本标签不在上面三处**：`versionName` / `versionCode` 来自 `src-tauri/gen/android/app/tauri.properties`，**只有 `tauri android build` 会重写它**。
+6. **产物不入库**：`release/` 只有 README；发布包放 `dist-release/<version>/`（该目录未被 `.gitignore` 覆盖，提交前看清 `git status`）。
+7. **检索阈值的语义不可混用**：绝对阈值卡「加权命中量」，相对阈值才卡归一化分数。把绝对判断加在归一分数上会误杀长对话（有单测守着）。
+
+## 3. 构建配方（照抄即可）
+
+### 3.1 Windows 安装包（NSIS）
+
+```powershell
+cd <repo>
+$env:TMP              = "<repo>\.tmp\build-tmp"
+$env:TEMP             = $env:TMP
+$env:TMPDIR           = $env:TMP
+$env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\Temp\ds-build\target-<ver>"
+$env:CARGO_BUILD_JOBS = "2"
+npm run tauri build
+```
+
+**为什么**：工作区 `src-tauri/target` 会触发 `out\probe` 清理竞态（§4 E1）；`CARGO_BUILD_JOBS=2` 压低内存峰值，避免 `LNK1102`。
+
+**产物**：`%CARGO_TARGET_DIR%\release\bundle\nsis\AI 记忆中枢_<ver>_x64-setup.exe`
+
+### 3.2 Android APK（arm64）
+
+```powershell
+robocopy "D:\Program Files\.cargo" "<repo>\.tmp\cargo-home" /E     # 仅首次，约 0.9GB
+$env:TMP              = "<repo>\.tmp\build-tmp"
+$env:TEMP             = $env:TMP
+$env:TMPDIR           = $env:TMP
+$env:CARGO_HOME       = "<repo>\.tmp\cargo-home"
+$env:CARGO_NET_OFFLINE= "true"
+$env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\Temp\ds-build\target-<ver>"
+$env:CARGO_BUILD_JOBS = "2"
+npx tauri android build --apk --target aarch64
+```
+
+**为什么**：`CARGO_HOME` 在 `D:\Program Files\.cargo`，不可写，插件 build script 建 `.tauri` 时会 `os error 5`（§4 E2）。复制一份到工作区是唯一不需要提权的解法。
+
+**产物**：`src-tauri\gen\android\app\build\outputs\apk\universal\release\app-universal-release.apk`
+
+### 3.3 完成判据（三步都过才算成功）
+
+```powershell
+# 1) 版本来源
+Get-Content src-tauri\gen\android\app\tauri.properties     # 期望 4001006 / 4.1.6
+# 2) Android manifest
+$bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descending)[0].FullName
+& (Join-Path $bt 'aapt2.exe') dump badging <apk> | Select-String 'package:|native-code'
+#    期望 versionName='4.1.6'、versionCode='4001006'、native-code: 'arm64-v8a'
+# 3) Windows 版本资源
+(Get-Item <exe>).VersionInfo.ProductVersion   # 期望 4.1.6
+```
+
+### 3.4 重试策略（何时必须停）
+
+同一错误连续出现 ≥ 2 次就**换策略**，不要再原样重跑。判断依据只看日志关键字：
+
+- 含 `out\probe` / `os error 145` → 换 `CARGO_TARGET_DIR`，不要继续清理重试（实测 4 轮全败，每轮 9 秒复现）。
+- 含 `拒绝访问` / `os error 5` → 查是不是在写 `D:\` 或 `Program Files`；沙箱与提权都无解时改用可写副本。
+- 含 `LNK1102` → 降 `CARGO_BUILD_JOBS`。
+- 其他错误 → 立刻停，读完整栈，不要盲试。
+
+## 4. 失败目录（错误原文 → 根因 → 正解）
+
+### E1 · `out\probe` 清理竞态（最高频）
+
+```
+Failed to clean up ...\target\release\build\<crate>-<hash>\out\probe: 目录不是空的。 (os error 145)
+```
+- 触发 crate 轮换出现：`thiserror`、`anyhow`、`proc-macro2`。
+- 根因：rustc 的探针编译结束后删 `probe` 目录，瞬间被安全软件/系统句柄占用。
+- 正解：`CARGO_TARGET_DIR` 移出工作区（`%LOCALAPPDATA%\Temp\...`）。
+- 误区：原地 `Remove-Item` 后重试、`dangerouslyDisableSandbox` —— 都无效。
+
+### E2 · `tauri-plugin` 建不出 `.tauri`（Android 专属）
+
+```
+tauri-plugin: failed to create .tauri directory: 拒绝访问。 (os error 5)
+```
+- 根因：插件要在 registry 源码目录（`CARGO_HOME` 下）创建 `.tauri`，而 `D:\Program Files\.cargo` 对当前账户只读（`mkdir` 直接 Access Denied）。
+- 正解：`CARGO_HOME=<repo>/.tmp/cargo-home` + `CARGO_NET_OFFLINE=true`。
+- 注意：只有移动端构建需要，桌面端不建这个目录。
+
+### E3 · PowerShell 5.1 把中文脚本按 GBK 解码
+
+```
+Unexpected token ... The string is missing the terminator: ".
+```
+- 根因：无 BOM 的 UTF-8 `.ps1` 被按 ANSI 解码，中文三字节拆错导致引号失配。
+- 正解：**自动化脚本一律纯 ASCII**；要中文输出就写进文件（`Out-File -Encoding utf8`），不放进脚本字面量。
+
+### E4 · APK 版本号停在旧值
+
+- 现象：`tauri.conf.json` 已是 4.1.6，APK 里 `versionName=4.1.5`。
+- 根因：直接用 Gradle（`assembleRelease` / Android Studio）只会读 `tauri.properties`，不会重写它。
+- 正解：走 `npx tauri android build`，或先手改 properties 再 Gradle。
+- 判据：见 §3.3，**不要靠文件名判断版本**。
+
+### E5 · 检索绝对阈值卡错对象
+
+- 现象：长对话相关片段被整批丢弃。
+- 根因：把绝对阈值加在长度归一后的分数上；篇幅越长归一分数越低。
+- 正解：绝对阈值卡 `weight`（加权命中量 ≥ 2），相对阈值才用归一分数（≥ 0.3），见 §6.2。
+- 契约：`tests/web-memory.test.ts` 守着「最多 4 篇引用」与阈值行为，改阈值必跑该测试。
+
+### E6 · 动态 import 被静默架空
+
+```
+INEFFECTIVE_DYNAMIC_IMPORT: jszip is dynamically imported by export.ts
+but also statically imported by dataset.ts
+```
+- 正解：拆包时**逐个读这条告警**；同一模块只要还有一处静态引用，拆出去就不生效。当前 `jszip` 仍属此列。
+
+### E7 · 清理时删掉了更新的产物
+
+- 事故：删除临时 `target` 目录后，用户手打的、时间更晚的安装包随之消失。
+- 规则：**删除任何构建目录前，先列一遍产物（`Get-ChildItem -Recurse -Filter *.exe/*.apk`）并确认用户手上是否有更晚副本**；有疑问就先问。
+
+### E8 · 删除不等于释放空间
+
+- 现象：删 `target`（9.94GB），磁盘只涨 1.3GB。
+- 根因：删除被路由进回收站（`E:\$Recycle.Bin` 曾占 9.43GB）。
+- 规则：报「已释放」前必须看 `Get-PSDrive` 实际余量；回收站需用户手动清空，agent 不代为操作。
+
+### E9 · `D:\t` 等目录删不动
+
+- 现象：ACL 显示 `Authenticated Users: Modify`，写入/删除仍 Access Denied；非沙箱同样失败。
+- 根因：完整性级别或安全软件拦截，普通 token 无效。
+- 正解：让用户在管理员终端执行；或先 `robocopy <empty> <dir> /MIR` 再删（对超长路径也有效）。
+
+### E10 · 超长路径删不掉
+
+- 现象：`未能找到路径“ChannelDeserializer$deserialize$1.dex”的一部分`。
+- 正解：`robocopy <emptyDir> <target> /MIR /R:0 /W:0` 清空，再删目录。
+
+## 5. 产物与校验
+
+### 5.1 命名与位置
+
+| 平台 | 文件名 | 归档位置 |
+|---|---|---|
+| Windows | `AI 记忆中枢_<ver>_x64-setup.exe` | `dist-release/<ver>/` |
+| Android | `AI 记忆中枢_<ver>_arm64.apk` | `dist-release/<ver>/` |
+
+### 5.2 交付四要素
+
+给用户的每个包必须同时给出：**绝对路径、字节数、时间戳、版本证据（ProductVersion / versionName+versionCode / ABI）**。缺一项就等于没说清。
+
+### 5.3 「是不是最新」的判定顺序
+
+1. `git log -1` 拿提交时间；
+2. 产物时间戳晚于该提交；
+3. 读**包内**证据（`aapt2 dump badging` / `VersionInfo` / 内嵌 `tauri.conf.json`），不看文件名里的版本；
+4. 文件多份时比 SHA256，确认不是改名复制。
+
+> 实例：某个 APK 内容已是 4.1.6（内嵌配置可证），但 manifest 仍报 4.1.5 —— 只看文件名会漏。
+
+### 5.4 SHA256
+
+复制产物后立刻比对源与目标的哈希；建议在 `dist-release/<ver>/SHA256SUMS` 留档。
+
+## 6. 检索与 Prompt 资产
+
+### 6.1 System Prompt 原文
+
+`src/web/v4/memory.ts` · `buildMemorySystemPrompt()`（约 L257–270）：
+
+```text
+你拥有用户的本地历史记忆。下面是从用户过去记录中检索出的参考材料，它们可能相关，也可能不完整。请优先利用这些材料保持连续性；如果材料与问题无关，不要强行引用或编造。
+
+参考以下我过去的记录：
+[记忆 1]《标题》
+片段正文
+[记忆 2]《标题》
+片段正文
+
+回答要求：
+1. 只要用到了某条材料，就在对应句子末尾用 [1]、[2] 这样的编号标注出处，编号必须与上面的条目一一对应；
+2. 没用到的材料不要标注，也不要复述；
+3. 编号只能来自上面给出的条目，不要编造不存在的编号。
+```
+
+设计意图：显式允许「无关就不引用」，这是解决「拿《PyCharm》凑数回答《卡拉马佐夫》」的关键句；第 3 条防编号幻觉。
+
+### 6.2 阈值常量（`memory.ts`）
+
+| 常量 | 值 | 语义 |
+|---|---|---|
+| `MIN_SPECIFIC_HITS` | 2 | 至少命中 2 个"具体词"才参与 |
+| `MIN_ABSOLUTE_WEIGHT` | 2 | 加权命中量的**绝对**下限 |
+| `RELATIVE_SCORE_FLOOR` | 0.3 | 相对当前最高分的下限 |
+| `MAX_REFERENCES` | 4 | 单次最多注入 4 篇 |
+| `MAX_CACHED_TOKENS` | 2,000,000 | 分词缓存上限，超限整表清空 |
+
+缓存键是 `id`，失效依据 `updatedAt`；删除对话时同步回收。
+
+### 6.3 引用装饰（`citations.ts`）
+
+- 在 **Markdown 渲染之后**把 `[n]` 替换成 `<sup class="cite-mark" data-cite-index="n">`；
+- 编号上限 = 本条消息实际来源条数，越界不装饰；
+- 代码块内的 `[1]` 原样保留。
+
+### 6.4 已知缺口
+
+- `jszip` 仍被 `src/web/dataset.ts` 静态引用，未进动态 chunk（E6）。
+- 未做 FTS5 旁路索引与本地 embedding；若要上，注意 SQLite `unicode61` 切不动中文，需 `trigram`（3.34+，`<3` 字查询退化）或外部分词 + 自定义 tokenizer。
+- DeepSeek 上下文缓存按**前缀完整匹配**：片段按 `conversationId` 稳定排序可提高命中率，目前未做。
+
+## 7. 本机环境事实（换机器需重新验证）
+
+| 事实 | 影响 |
+|---|---|
+| `CARGO_HOME = D:\Program Files\.cargo`，只读 | Android 构建必须用可写副本（E2） |
+| 工作区 `target` 被安全软件扫描 | 必须把 `CARGO_TARGET_DIR` 移出工作区（E1） |
+| `D:\` 部分目录写入被拒 | 需要管理员或改用 E: 下路径 |
+| 默认 shell 是 PowerShell 5.1 | 脚本纯 ASCII（E3） |
+| Android SDK 在 `E:\Sdk`（`local.properties` 可确认） | `aapt2` 在 `E:\Sdk\build-tools\<ver>\aapt2.exe` |
+| 删除默认进回收站 | 空间不会立刻释放（E8） |
+
+## 8. 协作约定（从 27 条真实提示词提炼）
+
+1. **破坏性操作先出清单**。删目录、清缓存、删仓库之前，列出「将删什么、体积多少、影响什么」，等确认。
+2. **构建命令要可复制**。给命令时带全环境变量与目标目录，不要只写「打包一下」。
+3. **产物必须可核对**。路径 + 大小 + 时间 + 版本证据，四件套。
+4. **模块化拆解优于一次性大改**。本轮把需求拆成四个模块、每模块跑 typecheck + 单测，执行几乎无歧义。
+5. **提交文案给定就照抄**；没给定就一句话说清「为什么改」。
+6. **判断"最新"要读包内证据**，不以文件名与口头描述为准（§5.3）。
+7. **不要在被要求「直接做」时省略安全步骤**，但也不要反复请示已经批准过的事。
+
+## 9. 变更索引（4.1.5 → 4.1.6）
+
+| 提交 | 内容 | 影响面 |
+|---|---|---|
+| `445863d` | 移动端阅读态重排、引用阈值、永久授权 | 前端 + 授权 |
+| `a453251` | 桌面端消息底部死白、大纲对比度、图标命中区 | `styles.css` |
+| `8fae8c5` | Cargo.lock 版本同步、去 Cargo.toml BOM | 构建元数据 |
+| `10b557a` | 存储异步化、分词缓存、引用角标、移动端阅读态、首屏拆包 | 前后端 + 构建配置 |
+| `6398a21` | 版本号 4.1.6 与发布文案 | 三处版本 |
+| `baa0349` | `docs/RETROSPECTIVE.md` | 文档 |
+| `aad7e3e` | `docs/SESSION-LOG.md` | 文档 |
+
+## 10. 术语（团队黑话）
+
+- **探针竞态**：`out\probe` 删不掉（E1），指整套「工作区 target 不可用」的问题。
+- **两条产物链**：`dist-web`（单文件）与 `dist-tauri`（多 chunk），改动要双验。
+- **三处版本**：`package.json` / `tauri.conf.json` / `Cargo.toml`；Android 另有 `tauri.properties`。
+- **加权命中量**：区分「相关」的绝对依据，不是归一分数。
+- **配方**：可直接抄的构建/验证步骤，见 §3。
+
+## 11. 自检（怀疑文档过期时跑一遍）
+
+- [ ] `package.json`、`tauri.conf.json`、`Cargo.toml` 三处版本一致
+- [ ] `tauri.properties` 与版本一致（或已知落后）
+- [ ] `bundle\nsis\` 与 `bundle\android\` 里没有多版本混放
+- [ ] `dist-release\<ver>\` 含两个包 + `SHA256SUMS`
+- [ ] §4 的错误串仍能在本机复现（至少 E1/E2 的路径假设仍成立）
