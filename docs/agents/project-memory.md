@@ -96,78 +96,24 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 - 含 `LNK1102` → 降 `CARGO_BUILD_JOBS`。
 - 其他错误 → 立刻停，读完整栈，不要盲试。
 
-## 4. 失败目录（错误原文 → 根因 → 正解）
+## 4. 失败目录（索引）
 
-### E1 · `out\probe` 清理竞态（最高频）
+每条错误独立成文件，含**错误原文、根因、正解命令、试过无效的做法、验证判据**。遇到报错先按关键词定位，再打开对应文件；不要凭印象改配置。
 
-```
-Failed to clean up ...\target\release\build\<crate>-<hash>\out\probe: 目录不是空的。 (os error 145)
-```
-- 触发 crate 轮换出现：`thiserror`、`anyhow`、`proc-macro2`。
-- 根因：rustc 的探针编译结束后删 `probe` 目录，瞬间被安全软件/系统句柄占用。
-- 正解：`CARGO_TARGET_DIR` 移出工作区（`%LOCALAPPDATA%\Temp\...`）。
-- 误区：原地 `Remove-Item` 后重试、`dangerouslyDisableSandbox` —— 都无效。
+| 编号 | 报错关键词 | 一句话处置 | 文件 |
+|---|---|---|---|
+| E1 | `out\probe`、`os error 145` | 工作区 `target` 不可用 → `CARGO_TARGET_DIR` 移出工作区 | [E01](errors/E01-probe-race.md) |
+| E2 | `.tauri`、`os error 5`、Android 构建 | `CARGO_HOME` 只读 → 复制可写副本 + 离线 | [E02](errors/E02-cargo-home-readonly.md) |
+| E3 | `string is missing the terminator`、中文 `.ps1` | PowerShell 5.1 编码 → 脚本纯 ASCII | [E03](errors/E03-powershell-encoding.md) |
+| E4 | APK `versionName` 不变 | Gradle 不写 `tauri.properties` → 走 CLI | [E04](errors/E04-apk-version-label.md) |
+| E5 | 长对话片段被丢弃、检索召回差 | 绝对阈值卡归一分数 → 改卡加权命中量 | [E05](errors/E05-retrieval-threshold.md) |
+| E6 | `INEFFECTIVE_DYNAMIC_IMPORT` | 同模块仍有静态引用 → 逐条清零 | [E06](errors/E06-ineffective-dynamic-import.md) |
+| E7 | 「最新产物不见了」 | 删构建目录前先列产物、先确认 | [E07](errors/E07-deleted-newer-artifact.md) |
+| E8 | 删了但空间没涨 | 进了回收站 → 真删并核对 `Get-PSDrive` | [E08](errors/E08-recycle-bin-space.md) |
+| E9 | 删除 `访问被拒绝` | 完整性级别/占用 → 提权或 `robocopy /MIR` | [E09](errors/E09-access-denied-delete.md) |
+| E10 | `未能找到路径…的一部分` | 超长路径 → `robocopy` 清空再删 | [E10](errors/E10-long-path-delete.md) |
 
-### E2 · `tauri-plugin` 建不出 `.tauri`（Android 专属）
-
-```
-tauri-plugin: failed to create .tauri directory: 拒绝访问。 (os error 5)
-```
-- 根因：插件要在 registry 源码目录（`CARGO_HOME` 下）创建 `.tauri`，而 `D:\Program Files\.cargo` 对当前账户只读（`mkdir` 直接 Access Denied）。
-- 正解：`CARGO_HOME=<repo>/.tmp/cargo-home` + `CARGO_NET_OFFLINE=true`。
-- 注意：只有移动端构建需要，桌面端不建这个目录。
-
-### E3 · PowerShell 5.1 把中文脚本按 GBK 解码
-
-```
-Unexpected token ... The string is missing the terminator: ".
-```
-- 根因：无 BOM 的 UTF-8 `.ps1` 被按 ANSI 解码，中文三字节拆错导致引号失配。
-- 正解：**自动化脚本一律纯 ASCII**；要中文输出就写进文件（`Out-File -Encoding utf8`），不放进脚本字面量。
-
-### E4 · APK 版本号停在旧值
-
-- 现象：`tauri.conf.json` 已是 4.1.6，APK 里 `versionName=4.1.5`。
-- 根因：直接用 Gradle（`assembleRelease` / Android Studio）只会读 `tauri.properties`，不会重写它。
-- 正解：走 `npx tauri android build`，或先手改 properties 再 Gradle。
-- 判据：见 §3.3，**不要靠文件名判断版本**。
-
-### E5 · 检索绝对阈值卡错对象
-
-- 现象：长对话相关片段被整批丢弃。
-- 根因：把绝对阈值加在长度归一后的分数上；篇幅越长归一分数越低。
-- 正解：绝对阈值卡 `weight`（加权命中量 ≥ 2），相对阈值才用归一分数（≥ 0.3），见 §6.2。
-- 契约：`tests/web-memory.test.ts` 守着「最多 4 篇引用」与阈值行为，改阈值必跑该测试。
-
-### E6 · 动态 import 被静默架空
-
-```
-INEFFECTIVE_DYNAMIC_IMPORT: jszip is dynamically imported by export.ts
-but also statically imported by dataset.ts
-```
-- 正解：拆包时**逐个读这条告警**；同一模块只要还有一处静态引用，拆出去就不生效。当前 `jszip` 仍属此列。
-
-### E7 · 清理时删掉了更新的产物
-
-- 事故：删除临时 `target` 目录后，用户手打的、时间更晚的安装包随之消失。
-- 规则：**删除任何构建目录前，先列一遍产物（`Get-ChildItem -Recurse -Filter *.exe/*.apk`）并确认用户手上是否有更晚副本**；有疑问就先问。
-
-### E8 · 删除不等于释放空间
-
-- 现象：删 `target`（9.94GB），磁盘只涨 1.3GB。
-- 根因：删除被路由进回收站（`E:\$Recycle.Bin` 曾占 9.43GB）。
-- 规则：报「已释放」前必须看 `Get-PSDrive` 实际余量；回收站需用户手动清空，agent 不代为操作。
-
-### E9 · `D:\t` 等目录删不动
-
-- 现象：ACL 显示 `Authenticated Users: Modify`，写入/删除仍 Access Denied；非沙箱同样失败。
-- 根因：完整性级别或安全软件拦截，普通 token 无效。
-- 正解：让用户在管理员终端执行；或先 `robocopy <empty> <dir> /MIR` 再删（对超长路径也有效）。
-
-### E10 · 超长路径删不掉
-
-- 现象：`未能找到路径“ChannelDeserializer$deserialize$1.dex”的一部分`。
-- 正解：`robocopy <emptyDir> <target> /MIR /R:0 /W:0` 清空，再删目录。
+新增错误时：按同一模板创建 `errors/E<NN>-<slug>.md`，并在此表补一行（编号只增不复用）。
 
 ## 5. 产物与校验
 
