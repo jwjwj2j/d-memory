@@ -1,0 +1,273 @@
+/* ==================================================================
+   移动端对话草案（≤768px，仅会话视图）
+   ------------------------------------------------------------------
+   两个方向，挂在 #app 上切换：
+     data-mobile-chat="plain"  直读版：AI 回答去卡片，正文直接落在页面
+     data-mobile-chat="card"   卡片版：保留 AI 卡片，但修掉双重收窄
+
+   全部只依赖现有变量，无 hex、无 !important、无渐变。
+   粘贴位置：styles.css 末尾（5313 行之后）。
+
+   要点：
+   1. 现有 88%（.message-body）+ 85%（.message-content）两层 max-width
+      叠加，正文只占卡片内宽 85%，右侧空出一条 15% 死白；这里统一到 100%。
+   2. 输入框 119px 高、记忆开关只有裸开关没有文字；这里压到 105px 并补回标签。
+   3. 代码块右侧 64px 是给复制按钮预留的，但按钮在页眉里，正文不需要这段留白。
+   ================================================================== */
+@media (max-width: 768px) {
+  /* ---------- 共用的尺寸与密度修正 ---------- */
+  #app[data-mobile-chat] .messages {
+    padding-left: 16px;
+    padding-right: 16px;
+    gap: 20px;
+  }
+  #app[data-mobile-chat] .message { margin: 0; }
+  #app[data-mobile-chat] .message-avatar { display: none; }
+
+  /* AI 正文：撑满卡片内容区，不再被 85% 二次收窄 */
+  #app[data-mobile-chat] .message.is-assistant .message-content {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 16px;
+    line-height: 1.75;
+  }
+  /* 卡片页眉：模型 / token / 时间贴在一起，和正文用一条细线分开 */
+  #app[data-mobile-chat] .message.is-assistant .message-meta {
+    width: 100%;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-soft);
+    opacity: 1;
+    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  /* 用户提问：右上圆角小气泡，宽度上限 86%，不再整行铺满 */
+  #app[data-mobile-chat] .message.is-user { justify-content: flex-end; }
+  #app[data-mobile-chat] .message.is-user .message-body {
+    max-width: 86%;
+    margin-left: auto;
+    align-items: flex-end;
+  }
+  #app[data-mobile-chat] .message.is-user .message-content {
+    max-width: 100%;
+    margin-left: auto;
+    border-radius: 16px 16px 4px 16px;
+    padding: 10px 14px;
+  }
+
+  /* 代码块：页眉留给「语言 + 复制」，正文右侧不再留 64px */
+  #app[data-mobile-chat] .message-content pre.code-block {
+    padding: 30px 12px 12px;
+    border-radius: 10px;
+  }
+  #app[data-mobile-chat] .message-content pre.code-block::before { top: 9px; left: 12px; }
+  #app[data-mobile-chat] .message-content pre.code-block .code-copy {
+    top: 6px;
+    right: 8px;
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  #app[data-mobile-chat] .message-content pre.code-block code {
+    font-size: 12.5px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* 输入框：豆包式 24px 圆角、无 focus 光圈，记忆胶囊带文字 */
+  #app[data-mobile-chat] .composer {
+    padding: 10px 12px 8px;
+    border-radius: 24px;
+    box-shadow: none;
+  }
+  #app[data-mobile-chat] .composer:focus-within {
+    border-color: var(--border-soft);
+    box-shadow: none;
+  }
+  #app[data-mobile-chat] .composer-input { min-height: 40px; padding: 6px 2px; }
+  #app[data-mobile-chat] .composer-toolbar { padding: 0; gap: 8px; }
+  #app[data-mobile-chat] .composer-toolbar .memory-toggle {
+    height: 28px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  #app[data-mobile-chat] .composer-toolbar .memory-label {
+    display: inline;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-dim);
+  }
+  #app[data-mobile-chat] .composer-toolbar .memory-toggle.is-on .memory-label {
+    color: var(--text);
+  }
+  #app[data-mobile-chat] .composer-toolbar .memory-switch { width: 28px; height: 16px; }
+  #app[data-mobile-chat] .composer-toolbar .memory-thumb { width: 12px; height: 12px; }
+  #app[data-mobile-chat] .send-button,
+  #app[data-mobile-chat] .composer-toolbar .send-button {
+    width: 34px;
+    height: 34px;
+    min-width: 34px;
+    border-radius: 9px;
+  }
+
+  /* 长文提示：从独立黄条压成输入框上方的一条说明 */
+  #app[data-mobile-chat] .composer-wrap .context-hint {
+    margin: 0 0 6px;
+    padding: 5px 9px;
+    border-radius: 8px;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+
+  /* ---------- 方向 A：直读版 ---------- */
+  #app[data-mobile-chat="plain"] .message.is-assistant .message-body {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #app[data-mobile-chat="plain"] .message.is-assistant .message-meta {
+    border-bottom: 0;
+    padding-bottom: 0;
+    margin-bottom: 8px;
+  }
+
+  /* ---------- 方向 C：豆包式（参考 1080×2400 / 360×800dp 截图） ---------- */
+  /* 顶栏只留三块：☰ / 标题 / ＋；副标题与 meta 全部隐藏 */
+  #app[data-mobile-chat="doubao"] .conversation-head {
+    align-items: center;
+    padding: 8px 14px;
+  }
+  #app[data-mobile-chat="doubao"] .conversation-title-wrap { flex: 1 1 auto; min-width: 0; }
+  #app[data-mobile-chat="doubao"] .conversation-title-wrap .eyebrow,
+  #app[data-mobile-chat="doubao"] .conversation-meta,
+  #app[data-mobile-chat="doubao"] [data-context-badge],
+  #app[data-mobile-chat="doubao"] .export-menu-wrap { display: none; }
+  #app[data-mobile-chat="doubao"] .conversation-head h1 {
+    max-width: 100%;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app[data-mobile-chat="doubao"] .conversation-head-actions { gap: 2px; }
+  #app[data-mobile-chat="doubao"] .mobile-header-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    border: 0;
+    background: transparent;
+  }
+  /* 对话态不显示阅读态的返回/目录键 */
+  #app[data-mobile-chat="doubao"] .mobile-read-back,
+  #app[data-mobile-chat="doubao"] .mobile-read-toc { display: none; }
+
+  /* AI 回答：正文直接落在页面，不要模型页眉（豆包不在消息顶部报 token） */
+  #app[data-mobile-chat="doubao"] .message.is-assistant .message-body {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"] .message.is-assistant .message-meta { display: none; }
+  #app[data-mobile-chat="doubao"] .message.is-user .message-meta { display: none; }
+  #app[data-mobile-chat="doubao"] .message.is-assistant .message-content { font-size: 16px; line-height: 1.7; }
+
+  /* 代码块：中性深灰、14px 圆角，语言与复制同一行页眉 */
+  #app[data-mobile-chat="doubao"] .message-content pre.code-block {
+    padding: 34px 12px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  #app[data-mobile-chat="doubao"] .message-content pre.code-block::before { top: 11px; left: 12px; }
+  #app[data-mobile-chat="doubao"] .message-content pre.code-block .code-copy {
+    top: 7px;
+    right: 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+  }
+
+  /* 操作带：常驻是豆包的做法；这里仍沿用长按展开，只把展开后的排布对齐：
+     左侧复制 / 分支 / 多选，重新生成推到最右，图标 20、热区 40、无外框 */
+  #app[data-mobile-chat="doubao"] .message.is-actions-open .message-actions {
+    display: flex;
+    width: 100%;
+    margin-top: 6px;
+    padding: 0;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"] .msg-action {
+    width: 40px;
+    height: 40px;
+    color: var(--text-dim);
+    opacity: 1;
+  }
+  #app[data-mobile-chat="doubao"] .msg-action svg { width: 19px; height: 19px; }
+  /* DOM 顺序是 复制/重生成/分支/多选/删除；把重生成排到最右，其余留在左侧 */
+  #app[data-mobile-chat="doubao"] .msg-action[data-action="regenerate-message"] { order: 2; margin-left: auto; }
+  #app[data-mobile-chat="doubao"] .msg-action[data-action="delete-message"] { color: var(--text-muted); }
+  #app[data-mobile-chat="doubao"] .messages.is-selecting .message-actions { display: none; }
+
+  /* 输入框：左侧胶囊、右侧圆形发送；与参考图同一套两行结构 */
+  #app[data-mobile-chat="doubao"] .composer { padding: 10px 14px 10px; border-color: var(--border-soft); }
+  #app[data-mobile-chat="doubao"] .composer-input { min-height: 42px; font-size: 16px; padding: 2px 2px 8px; }
+  #app[data-mobile-chat="doubao"] .composer-toolbar { margin-top: 2px; }
+  #app[data-mobile-chat="doubao"] .composer-toolbar .memory-toggle {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border-soft);
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"] .composer-toolbar .memory-toggle.is-on {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft));
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"] .send-button,
+  #app[data-mobile-chat="doubao"] .composer-toolbar .send-button {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    border-radius: 999px;
+  }
+
+  /* 长文提示：参考图是输入框上方一条中性提示条，不是黄色告警 */
+  #app[data-mobile-chat="doubao"] .composer-wrap .context-hint {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--panel);
+    color: var(--text-dim);
+    font-size: 12px;
+  }
+  /* ---------- 方向 B：卡片版 ---------- */
+  #app[data-mobile-chat="card"] .message.is-assistant .message-body {
+    width: 100%;
+    max-width: 100%;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--panel);
+  }
+}

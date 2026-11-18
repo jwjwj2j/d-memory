@@ -1,0 +1,196 @@
+/* ==================================================================
+   聊天区风格包（素材，非默认样式）
+   ------------------------------------------------------------------
+   四套可直接切换的对话样式，全部只依赖现有 CSS 变量，不含 hex、不含
+   !important、不含渐变，符合 stylelint.config.mjs 的三条硬规则。
+
+   挂载方式：在 #app 上加 data-chat-style，值取 editorial / quiet /
+   trace / compact 之一；不挂则该文件完全不起作用。
+
+     document.getElementById("app")?.setAttribute("data-chat-style", "editorial");
+
+   粘贴位置：styles.css 第 5313 行（文件末尾）之后。必须放在 4891 行的
+   「强制生效层」、4962 行的「桌面阅读态」与 5245 行的「移动端体验升级」
+   之后，否则压不过它们。
+
+   为什么选择器里要带 .conversation-panel：桌面阅读态
+   （styles.css:4964-5018）把 AI 卡片写在 .message-body、把用户气泡写成
+   #app .conversation-panel .message.is-user .message-content（1 个 id +
+   4 个类）。本文件用「id + 属性 + 4 个类」压过它，否则规则全部失效。
+
+   用户气泡的规则统一包在 @media (min-width: 769px) 内，避免覆盖
+   5264-5277 行已经调好的移动端浅底大圆角气泡。
+   ================================================================== */
+
+/* ------------------------------------------------------------------
+   1. editorial —— 信纸式：AI 回答去掉容器，像文档一样落在页面上
+   适合：长回答、阅读为主的会话；信息密度高但减少色块噪音
+   ------------------------------------------------------------------ */
+#app[data-chat-style="editorial"] .messages {
+  width: min(100%, 720px);
+  margin-inline: auto;
+  gap: 34px;
+}
+#app[data-chat-style="editorial"] .conversation-panel .message.is-assistant .message-body {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+#app[data-chat-style="editorial"] .conversation-panel .message.is-assistant .message-content {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+#app[data-chat-style="editorial"] .conversation-panel .message.is-assistant .message-meta {
+  border-bottom: 0;
+  padding-bottom: 0;
+  opacity: 0.55;
+  margin-bottom: 6px;
+}
+#app[data-chat-style="editorial"] .message-content {
+  font-size: 15px;
+  line-height: 1.9;
+}
+@media (min-width: 769px) {
+  #app[data-chat-style="editorial"] .conversation-panel .message.is-user .message-content {
+    max-width: 78%;
+    padding: 9px 13px;
+    border: 0;
+    border-right: 2px solid var(--accent);
+    border-radius: 8px 0 0 8px;
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+    color: var(--text);
+    font-weight: 500;
+    text-align: right;
+  }
+}
+
+/* ------------------------------------------------------------------
+   2. quiet —— 低对比：AI 用极浅底、用户改用描边，压缩主色块面积
+   适合：整天挂在旁边的终端；蓝色只留给操作与状态
+   ------------------------------------------------------------------ */
+#app[data-chat-style="quiet"] .conversation-panel .message.is-assistant .message-body {
+  background: color-mix(in srgb, var(--panel) 84%, var(--bg));
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 10px;
+  padding: 12px 15px;
+}
+#app[data-chat-style="quiet"] .conversation-panel .message.is-assistant .message-content {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+#app[data-chat-style="quiet"] .conversation-panel .message.is-assistant .message-meta {
+  border-bottom-color: color-mix(in srgb, var(--border) 60%, transparent);
+}
+#app[data-chat-style="quiet"] .message-content {
+  font-size: 14.5px;
+  line-height: 1.82;
+}
+@media (min-width: 769px) {
+  #app[data-chat-style="quiet"] .conversation-panel .message.is-user .message-content {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+    border-right: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+    border-radius: 10px;
+    padding: 9px 13px;
+    font-weight: 500;
+    text-align: left;
+  }
+  #app[data-chat-style="quiet"] .message.is-user .message-role {
+    color: var(--accent-strong);
+  }
+}
+
+/* ------------------------------------------------------------------
+   3. trace —— 细线分层：两侧都透明底 + 1px 边框，没有任何填充块
+   适合：极度克制的工程审阅视角；边框承担全部层级
+   ------------------------------------------------------------------ */
+#app[data-chat-style="trace"] .conversation-panel .message.is-assistant .message-body {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+#app[data-chat-style="trace"] .conversation-panel .message.is-assistant .message-content {
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 16px;
+}
+#app[data-chat-style="trace"] .conversation-panel .message.is-assistant .message-meta {
+  border-bottom: 1px solid var(--border-soft);
+  padding-bottom: 8px;
+  opacity: 0.6;
+}
+#app[data-chat-style="trace"] .message-meta {
+  opacity: 0.6;
+}
+@media (min-width: 769px) {
+  #app[data-chat-style="trace"] .conversation-panel .message.is-user .message-content {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border-soft);
+    border-right: 1px solid var(--border-soft);
+    border-radius: 12px;
+    padding: 10px 14px;
+    font-weight: 500;
+    text-align: left;
+  }
+  #app[data-chat-style="trace"] .message.is-user .message-role {
+    color: var(--accent-strong);
+  }
+}
+
+/* ------------------------------------------------------------------
+   4. compact —— 紧凑：缩小行距与消息间距，一屏装下更多轮次
+   适合：多轮排障、连续追问；代价是长回答的可读性下降
+   ------------------------------------------------------------------ */
+#app[data-chat-style="compact"] .messages {
+  gap: 18px;
+}
+#app[data-chat-style="compact"] .message-meta {
+  margin-bottom: 5px;
+  font-size: 9px;
+}
+#app[data-chat-style="compact"] .message-content {
+  font-size: 14px;
+  line-height: 1.7;
+}
+#app[data-chat-style="compact"] .conversation-panel .message.is-assistant .message-body {
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+#app[data-chat-style="compact"] .conversation-panel .message.is-assistant .message-content {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+@media (min-width: 769px) {
+  #app[data-chat-style="compact"] .conversation-panel .message.is-user .message-content {
+    padding: 8px 12px;
+    border-right-width: 2px;
+    border-radius: 8px 0 0 8px;
+    font-weight: 500;
+  }
+}
+#app[data-chat-style="compact"] .composer-shell {
+  border-radius: 16px;
+}
+
+/* ------------------------------------------------------------------
+   输入框密度（与风格包正交，可单独用）
+   当前输入框是 24px 圆角壳 + 上下两段；这里只改圆角与内边距。
+   ------------------------------------------------------------------ */
+#app[data-composer-density="tight"] .composer-shell {
+  border-radius: 12px;
+}
+#app[data-composer-density="tight"] .composer-input {
+  font-size: 14px;
+  min-height: 88px;
+}

@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="verdigris">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>INDEX · 组件墙</title>
+<style>
+  :root{
+    --bg:#e7e5df; --panel:#f2f0e9; --panel-2:#fbfaf6; --ink:#191b1b; --ink-2:#444a48;
+    --muted:#6c7270; --rule:#cfccc2; --rule-strong:#b4b1a7; --accent:#1e6b5a;
+    --accent-ink:#124a3e; --accent-soft:#d8e7e1; --mark:#a8553a; --mark-soft:#f0ded6;
+    --font-ui:"Inter","Helvetica Neue",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    --font-display:"Arial Narrow","Helvetica Neue Condensed",var(--font-ui);
+    --font-mono:ui-monospace,"SFMono-Regular","Cascadia Mono",monospace;
+  }
+  html[data-theme="dark"]{
+    --bg:#0f1213; --panel:#15191a; --panel-2:#1b2021; --ink:#e7e5de; --ink-2:#bec3bf;
+    --muted:#8b928e; --rule:#262c2d; --rule-strong:#394142; --accent:#74c2ab;
+    --accent-ink:#a9dccb; --accent-soft:#17322c; --mark:#d08a6e; --mark-soft:#33231d;
+  }
+  html[data-accent="rust"]{ --accent:#9c4a2f; --accent-ink:#6f3320; --accent-soft:#efded5; }
+  html[data-accent="rust"][data-theme="dark"]{ --accent:#d98b6c; --accent-ink:#efbda7; --accent-soft:#35231c; }
+  html[data-accent="indigo"]{ --accent:#33518c; --accent-ink:#22355c; --accent-soft:#dde5f2; }
+  html[data-accent="indigo"][data-theme="dark"]{ --accent:#8fa8dd; --accent-ink:#bccbee; --accent-soft:#1b2434; }
+  html[data-accent="ochre"]{ --accent:#8a6a1f; --accent-ink:#5f4913; --accent-soft:#ece2c8; }
+  html[data-accent="ochre"][data-theme="dark"]{ --accent:#d2b36a; --accent-ink:#e6d2a4; --accent-soft:#302917; }
+
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:var(--font-ui);font-size:13.5px;line-height:1.65;padding:38px 40px 80px}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.45;background-image:radial-gradient(color-mix(in srgb,var(--ink) 7%,transparent) .5px,transparent .6px);background-size:3px 3px}
+  .wrap{max-width:1280px;margin:0 auto;position:relative}
+
+  .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;border-bottom:1px solid var(--rule-strong);padding-bottom:14px}
+  .page-head h1{font-family:var(--font-display);font-size:42px;line-height:1;letter-spacing:-.02em;font-weight:800}
+  .page-head .sub{font-family:var(--font-mono);font-size:10px;color:var(--muted);letter-spacing:.1em}
+  .page-head p{max-width:520px;font-size:12px;color:var(--ink-2);line-height:1.8}
+
+  .sec{margin-top:38px}
+  .sec-h{display:flex;align-items:baseline;gap:12px;border-bottom:1px solid var(--rule);padding-bottom:7px;margin-bottom:16px}
+  .sec-h .no{font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+  .sec-h h2{font-family:var(--font-display);font-size:22px;letter-spacing:-.01em;font-weight:800}
+  .sec-h .hint{margin-left:auto;font-family:var(--font-mono);font-size:9.5px;color:var(--muted)}
+
+  .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+  .cols.two{grid-template-columns:1.2fr 1fr}
+  .spec{border:1px solid var(--rule);background:var(--panel-2);padding:16px;position:relative;min-width:0}
+  .spec .tagline{position:absolute;top:-1px;right:-1px;font-family:var(--font-mono);font-size:8.5px;color:var(--muted);border:1px solid var(--rule);border-top:0;border-right:0;padding:2px 6px;background:var(--panel)}
+  .spec .cap{font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-top:12px;line-height:1.6}
+
+  /* 色板 */
+  .swatches{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .sw{height:64px;border:1px solid var(--rule);position:relative;display:flex;align-items:flex-end;padding:6px;font-family:var(--font-mono);font-size:8.5px}
+  .sw span{background:var(--panel-2);padding:1px 4px;border:1px solid var(--rule)}
+  .sw.bg{background:var(--bg)} .sw.panel{background:var(--panel)} .sw.ink{background:var(--ink);color:var(--panel-2)}
+  .sw.acc{background:var(--accent)} .sw.accsoft{background:var(--accent-soft)} .sw.mark{background:var(--mark)}
+
+  /* 字体 */
+  .type-row{display:flex;align-items:baseline;gap:14px;border-bottom:1px dotted var(--rule);padding:9px 0}
+  .type-row:last-child{border-bottom:0}
+  .type-row .id{font-family:var(--font-mono);font-size:9px;color:var(--muted);width:52px;flex:0 0 auto}
+  .type-row .demo{flex:1}
+  .type-row .note{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);width:110px;text-align:right}
+  .d-display{font-family:var(--font-display);font-size:34px;line-height:1;font-weight:800;letter-spacing:-.02em}
+  .d-title{font-family:var(--font-display);font-size:22px;line-height:1.2;font-weight:800}
+  .d-body{font-size:14px;line-height:1.9}
+  .d-meta{font-family:var(--font-mono);font-size:10px;letter-spacing:.06em;color:var(--muted)}
+
+  /* 索引行 */
+  .idx-list .row{display:grid;grid-template-columns:44px 1fr 54px;gap:10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--rule)}
+  .idx-list .row .no{font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+  .idx-list .row .t{font-size:12.5px}
+  .idx-list .row .d{font-family:var(--font-mono);font-size:9px;color:var(--muted);text-align:right}
+  .idx-list .row.on{background:var(--accent-soft)}
+  .punchbar{display:flex;gap:4px;padding:6px 0;border-top:1px solid var(--rule-strong);border-bottom:1px solid var(--rule);margin-top:10px}
+  .punchbar i{width:9px;height:9px;border:1px solid var(--rule-strong);border-radius:50%}
+  .punchbar i.on{background:color-mix(in srgb,var(--ink) 65%,transparent);border-color:transparent}
+  .punchbar i.a{background:var(--accent);border-color:var(--accent)}
+
+  /* 消息 */
+  .msg-demo{display:grid;grid-template-columns:32px 1fr;gap:10px;padding:10px 0}
+  .msg-demo .g{font-family:var(--font-mono);font-size:9px;color:var(--muted)}
+  .msg-demo .who{font-family:var(--font-mono);font-size:9px;color:var(--muted);display:flex;gap:6px;margin-bottom:4px}
+  .msg-demo .who b{color:var(--accent-ink);border:1px solid var(--accent);padding:0 3px;font-weight:400}
+  .msg-demo p{font-size:13px;line-height:1.85}
+  .cite{font-family:var(--font-mono);font-size:8.5px;vertical-align:super;color:var(--accent-ink);border:1px solid var(--accent);padding:0 2px}
+
+  /* 来源卡 */
+  .source{border:1px solid var(--rule-strong);padding:10px 11px;background:var(--panel-2)}
+  .source .top{display:flex;align-items:center;gap:6px;font-family:var(--font-mono);font-size:8.5px;color:var(--muted)}
+  .source .ico{width:13px;height:13px;border:1px solid var(--rule-strong);display:grid;place-items:center;color:var(--accent-ink);font-size:8px}
+  .source .no{margin-left:auto;color:var(--accent-ink)}
+  .source .title{font-size:12px;font-weight:600;line-height:1.45;margin:5px 0 4px}
+  .source .snip{font-size:10.5px;color:var(--ink-2);line-height:1.6}
+  .source .foot{display:flex;justify-content:space-between;margin-top:7px;font-family:var(--font-mono);font-size:8.5px;color:var(--muted)}
+  .source .foot b{color:var(--accent-ink);font-weight:400}
+
+  /* 工具时间线 */
+  .trace{border-left:1px solid var(--rule-strong);padding-left:10px;margin-left:4px}
+  .trace .th{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:9px;color:var(--muted);padding-bottom:5px;border-bottom:1px dashed var(--rule)}
+  .trace .th b{color:var(--accent-ink);font-weight:400}
+  .trace .st{display:grid;grid-template-columns:28px 1fr;gap:8px;font-family:var(--font-mono);font-size:9px;color:var(--ink-2);padding-top:5px}
+  .trace .st span:first-child{color:var(--muted)}
+  .trace .st .u{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+  /* 附件 */
+  .plate{border:1px solid var(--rule-strong);background:var(--panel);padding:8px}
+  .plate .img{height:120px;background:
+      linear-gradient(0deg,transparent 0 0),
+      repeating-linear-gradient(90deg,color-mix(in srgb,var(--ink) 8%,transparent) 0 1px,transparent 1px 14px);
+      border:1px solid var(--rule);position:relative;display:grid;place-items:center}
+  .plate .img .box{width:64%;height:60%;border:1px dashed var(--rule-strong);display:grid;place-items:center;font-family:var(--font-mono);font-size:8.5px;color:var(--muted)}
+  .plate .badge{position:absolute;left:6px;bottom:6px;font-family:var(--font-mono);font-size:8px;color:var(--accent-ink);border:1px solid var(--accent);background:var(--accent-soft);padding:1px 4px}
+  .plate .cap{display:flex;justify-content:space-between;margin-top:7px;font-family:var(--font-mono);font-size:8.5px;color:var(--muted)}
+  .docrow{display:flex;align-items:center;gap:8px;border:1px solid var(--rule);padding:8px;margin-top:8px;background:var(--panel-2)}
+  .docrow .ext{font-family:var(--font-mono);font-size:8.5px;border:1px solid var(--rule-strong);padding:3px 4px;color:var(--ink-2)}
+  .docrow .nm{font-size:11px;line-height:1.3}
+  .docrow .sz{font-family:var(--font-mono);font-size:8px;color:var(--muted)}
+  .docrow .pct{margin-left:auto;font-family:var(--font-mono);font-size:9px;color:var(--accent-ink)}
+
+  /* 语音 */
+  .tts{display:flex;align-items:center;gap:10px;border-top:1px solid var(--rule-strong);border-bottom:1px solid var(--rule);padding:9px 0}
+  .tts .play{width:28px;height:28px;border:1px solid var(--accent);display:grid;place-items:center;color:var(--accent-ink);font-size:10px}
+  .tts .mid{flex:1}
+  .tts .line{height:2px;background:var(--rule-strong);position:relative}
+  .tts .line i{position:absolute;top:0;left:0;height:2px;width:42%;background:var(--accent)}
+  .tts .lbl{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:8.5px;color:var(--muted);margin-top:4px}
+  .tts .chip{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);border:1px solid var(--rule);padding:2px 5px}
+  .wave{display:flex;align-items:center;gap:2px;height:34px;margin:10px 0}
+  .wave i{flex:1;background:var(--accent);opacity:.55}
+  .rec{display:flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:9px;color:var(--muted)}
+  .rec .dot{width:6px;height:6px;background:var(--mark);border-radius:50%}
+  .rec .tm{color:var(--ink);font-variant-numeric:tabular-nums}
+  .rec .hint{margin-left:auto;color:var(--muted)}
+  .transcript{border:1px solid var(--rule);background:var(--panel-2);padding:9px 10px;font-size:11.5px;line-height:1.7;color:var(--ink-2);margin-top:8px}
+  .acts{display:flex;gap:5px;margin-top:7px}
+  .acts button{font-family:var(--font-mono);font-size:8.5px;border:1px solid var(--rule);background:transparent;color:var(--ink-2);padding:3px 6px;cursor:pointer}
+  .acts button.p{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft)}
+
+  /* 能力入口 */
+  .toolbar{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+  .tool{font-family:var(--font-mono);font-size:9.5px;color:var(--ink-2);border:1px solid var(--rule);padding:4px 6px;display:flex;gap:4px;align-items:center;cursor:default}
+  .tool.on{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft)}
+  .tool.dis{opacity:.42;text-decoration:line-through;text-decoration-thickness:1px}
+  .menu{border:1px solid var(--rule-strong);background:var(--panel-2);padding:4px;margin-top:8px;max-width:250px}
+  .menu .it{display:flex;align-items:center;gap:8px;padding:6px 7px;font-size:11px;color:var(--ink-2)}
+  .menu .it .k{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);margin-left:auto}
+  .menu .it.on{background:var(--accent-soft);color:var(--ink)}
+  .menu .it.dis{opacity:.45}
+  .menu .sep{height:1px;background:var(--rule);margin:3px 0}
+
+  /* 空态 */
+  .empty{border:1px dashed var(--rule-strong);padding:26px 18px;text-align:center}
+  .empty .no{font-family:var(--font-mono);font-size:9px;color:var(--muted);letter-spacing:.12em}
+  .empty h4{font-family:var(--font-display);font-size:20px;margin:8px 0 4px;font-weight:800}
+  .empty p{font-size:11.5px;color:var(--muted);max-width:34ch;margin:0 auto}
+  .empty .btn{display:inline-block;margin-top:10px;border:1px solid var(--accent);color:var(--accent-ink);font-family:var(--font-mono);font-size:9px;padding:4px 8px}
+
+  .skeleton .l{height:8px;background:color-mix(in srgb,var(--ink) 9%,transparent);margin-bottom:7px}
+  .skeleton .l.w1{width:62%} .skeleton .l.w2{width:88%} .skeleton .l.w3{width:44%}
+  .skeleton .ph{height:34px;border:1px solid var(--rule);margin-top:10px}
+
+  /* 控件 */
+  .btn{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:11.5px;padding:6px 11px;border:1px solid var(--rule-strong);background:transparent;color:var(--ink);cursor:default}
+  .btn.p{background:var(--accent);border-color:var(--accent);color:var(--panel-2)}
+  html[data-theme="dark"] .btn.p{color:#0f1213}
+  .btn.d{border-color:var(--mark);color:var(--mark)}
+  .sw2{width:32px;height:17px;border:1px solid var(--rule-strong);position:relative;background:var(--panel-2);display:inline-block;vertical-align:middle}
+  .sw2.on{border-color:var(--accent);background:var(--accent-soft)}
+  .sw2 i{position:absolute;top:2px;left:2px;width:11px;height:11px;background:var(--muted)}
+  .sw2.on i{left:17px;background:var(--accent)}
+  .field{border:0;border-bottom:1px solid var(--rule-strong);background:transparent;color:var(--ink);font:inherit;font-size:12px;padding:5px 0;width:100%;outline:none}
+  .toast{border:1px solid var(--rule-strong);background:var(--panel-2);padding:7px 9px;font-family:var(--font-mono);font-size:9px;color:var(--ink-2);display:flex;gap:8px;align-items:center}
+  .toast .x{margin-left:auto;color:var(--muted)}
+  .err{border-left:2px solid var(--mark);padding:6px 0 6px 9px;font-size:11px;color:var(--ink-2);background:var(--mark-soft)}
+
+  .proto{position:static;max-width:1280px;margin:0 auto 16px;display:flex;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--rule-strong);padding:7px 9px;font-family:var(--font-mono);font-size:9.5px;color:var(--muted)}
+  .proto button{border:1px solid var(--rule);background:transparent;color:var(--ink-2);font:inherit;padding:3px 6px;cursor:pointer}
+  .proto .sep{width:1px;height:14px;background:var(--rule)}
+
+  @media (max-width:1100px){ .cols{grid-template-columns:1fr 1fr} .cols.two{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="proto">
+  <span>原型控制</span>
+  <button type="button" id="theme">暗色</button>
+  <span class="sep"></span>
+  <button type="button" data-acc="rust">铁锈</button>
+  <button type="button" data-acc="indigo">靛蓝</button>
+  <button type="button" data-acc="ochre">赭石</button>
+  <span class="sep"></span>
+  <span>点按钮切换主题与强调色，仅用于评审</span>
+</div>
+
+  <header class="page-head">
+    <div>
+      <h1>INDEX · 组件墙</h1>
+      <div class="sub">ARCHIVE 视觉体系 / v4.2.0 / 2026-11-18</div>
+    </div>
+    <p>索引语言只做三件事：编号、细线、打孔。颜色只负责状态，形状只负责分区；所有组件都在同一套网格里。</p>
+  </header>
+
+  <!-- 01 色彩 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">01</span><h2>色彩与材质</h2><span class="hint">6 个基础面 + 1 个强调</span></div>
+    <div class="cols">
+      <div class="spec"><span class="tagline">BASE</span>
+        <div class="swatches">
+          <div class="sw bg"><span>--bg</span></div>
+          <div class="sw panel"><span>--panel</span></div>
+          <div class="sw ink"><span>--ink</span></div>
+          <div class="sw acc"><span>--accent</span></div>
+          <div class="sw accsoft"><span>--accent-soft</span></div>
+          <div class="sw mark"><span>--mark</span></div>
+        </div>
+        <div class="cap">底色是灰纸不是米纸；强调色用铜绿，避开“奶油 + 陶土”的模板感。</div>
+      </div>
+      <div class="spec"><span class="tagline">TEXTURE</span>
+        <div style="height:96px;border:1px solid var(--rule);background-image:radial-gradient(color-mix(in srgb,var(--ink) 12%,transparent) .5px,transparent .6px);background-size:3px 3px"></div>
+        <div class="cap">纸纹 = 3px 点阵，透明度 ≤12%，只在大面积底上出现，不铺在文字区。</div>
+      </div>
+      <div class="spec"><span class="tagline">RULE</span>
+        <div style="padding:6px 0">
+          <div style="height:1px;background:var(--rule)"></div>
+          <div style="height:1px;background:var(--rule-strong);margin-top:12px"></div>
+          <div style="height:2px;background:var(--ink);margin-top:12px"></div>
+        </div>
+        <div class="cap">1px 分区、1px 结构、2px 用户批注。没有阴影，浮层另议。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02 字体 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">02</span><h2>字体排印</h2><span class="hint">窄体标题 + 等宽元数据</span></div>
+    <div class="spec">
+      <div class="type-row"><span class="id">DISPLAY</span><div class="demo d-display">能力边界</div><span class="note">34/1.0 · -0.02em</span></div>
+      <div class="type-row"><span class="id">TITLE</span><div class="demo d-title">V4.1 Flash 能读图吗</div><span class="note">22/1.2 · 800</span></div>
+      <div class="type-row"><span class="id">BODY</span><div class="demo d-body">能读图，但「读图」和「识别文字」是两条不同的通道。</div><span class="note">14/1.9 · 400</span></div>
+      <div class="type-row"><span class="id">META</span><div class="demo d-meta">DS-2611-0417 · 14:22 · deepseek-flash</div><span class="note">10 · 0.06em</span></div>
+    </div>
+  </section>
+
+  <!-- 03 索引 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">03</span><h2>目录与索引</h2><span class="hint">编号只在真实序列里出现</span></div>
+    <div class="cols two">
+      <div class="spec"><span class="tagline">ENTRY</span>
+        <div class="idx-list">
+          <div class="row on"><span class="no">0417</span><span class="t">V4.1 Flash 的能力边界在哪里</span><span class="d">11-18</span></div>
+          <div class="row"><span class="no">0416</span><span class="t">把三份周报压成一页纸</span><span class="d">11-18</span></div>
+          <div class="row"><span class="no">0414</span><span class="t">移动端安全区为什么反复回归</span><span class="d">11-17</span></div>
+          <div class="row"><span class="no">0409</span><span class="t">长期记忆的分层与遗忘策略</span><span class="d">11-16</span></div>
+        </div>
+        <div class="cap">编号是条目编号，不是装饰序号；选中行用强调底色，左侧 2px 竖线表示「正在读」。</div>
+      </div>
+      <div class="spec"><span class="tagline">PUNCH STRIP</span>
+        <div class="punchbar" id="punch"></div>
+        <div class="cap">打孔条编码“哪天写了多少”：实心=有记录，强调色=有联网来源。它同时是洞察页热力图的语言。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04 消息与来源 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">04</span><h2>消息、引用与来源</h2><span class="hint">引用只挂在句子后，来源卡只在需要时出现</span></div>
+    <div class="cols two">
+      <div class="spec"><span class="tagline">MESSAGE</span>
+        <div class="msg-demo">
+          <span class="g">02</span>
+          <div>
+            <div class="who"><span>AI</span><b>flash</b><span>14:23</span></div>
+            <p>能读图，但「读图」和「识别文字」是两条通道：图片以 image_url 进入上下文，OCR 则把整页拆成可检索文本<span class="cite">1</span>。</p>
+          </div>
+        </div>
+        <div class="msg-demo" style="border-top:1px solid var(--rule)">
+          <span class="g">03</span>
+          <div>
+            <div class="who" style="justify-content:flex-end"><span>14:27</span><span>你</span></div>
+            <p style="border-left:2px solid var(--ink);padding-left:10px;color:var(--ink-2)">那语音呢？能把录音整理成待办吗？</p>
+          </div>
+        </div>
+        <div class="cap">用户消息是「批注」，不是气泡；靠左竖线和不缩进区分，不用底色。</div>
+      </div>
+      <div class="spec"><span class="tagline">SOURCE</span>
+        <div class="source">
+          <div class="top"><span class="ico">D</span><span>api-docs.deepseek.com</span><span>2026-11-13</span><span class="no">[1]</span></div>
+          <div class="title">全家桶应用 API：文件输入与图像理解</div>
+          <div class="snip">图片支持公开链接或 base64；deepseek-flash 原生支持视觉，v4-pro 不支持图像。</div>
+          <div class="foot"><span>权威度 <b>3/3</b></span><b>打开原文 ↗</b></div>
+        </div>
+        <div class="trace" style="margin-top:14px">
+          <div class="th"><span>工具记录</span><b>5 次搜索 · 3 页</b></div>
+          <div class="st"><span>S0</span><span class="u">搜索 “V4.1 Flash 图像理解”</span></div>
+          <div class="st"><span>S1</span><span class="u">打开 /guides/ocr/</span></div>
+          <div class="st"><span>S2</span><span class="u">搜索 “OCR 与视觉区别”</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 05 附件 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">05</span><h2>附件与识别</h2><span class="hint">图片是图版，文档是条目</span></div>
+    <div class="cols">
+      <div class="spec"><span class="tagline">IMAGE</span>
+        <div class="plate">
+          <div class="img"><div class="box">截图 · 1200 × 800</div><span class="badge">OCR 已识别</span></div>
+          <div class="cap"><span>mobile-390.png</span><span>184 KB</span></div>
+        </div>
+        <div class="cap">原图入本地附件库；识别结果附在消息里，可复制、可重跑。</div>
+      </div>
+      <div class="spec"><span class="tagline">DOCUMENT</span>
+        <div class="docrow"><span class="ext">PDF</span><span><span class="nm">产品需求文档 v4.2</span><br /><span class="sz">18 页 · 2.4 MB</span></span><span class="pct">58%</span></div>
+        <div class="docrow" style="opacity:.6"><span class="ext">DOCX</span><span><span class="nm">能力边界评审稿</span><br /><span class="sz">6 页 · 420 KB</span></span><span class="pct">排队</span></div>
+        <div class="cap">页级进度；完成前不把半页文本写进上下文。</div>
+      </div>
+      <div class="spec"><span class="tagline">LIMITS</span>
+        <div class="err">单条消息最多 4 张图，单张压缩后 ≤ 2 MB；超出部分不会静默丢弃。</div>
+        <div class="err" style="margin-top:8px;border-color:var(--accent);background:var(--accent-soft)">OCR：≤100 MiB / ≤1000 页；密码文件会明确提示。</div>
+        <div class="cap">上限写在入口旁边，不等失败才说。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 06 语音 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">06</span><h2>语音</h2><span class="hint">朗读是阅读的一部分，录音是输入的一种</span></div>
+    <div class="cols two">
+      <div class="spec"><span class="tagline">TTS</span>
+        <div class="tts">
+          <span class="play">▶</span>
+          <div class="mid"><div class="line"><i></i></div><div class="lbl"><span>02:14 / 05:38</span><span>stella</span></div></div>
+          <span class="chip">段 2/4</span>
+        </div>
+        <div class="cap">长文按段落排队；不提供倍速，因为接口不支持——不假装有。</div>
+      </div>
+      <div class="spec"><span class="tagline">ASR</span>
+        <div class="wave" id="wave"></div>
+        <div class="rec"><span class="dot"></span><span class="tm">00:47</span><span>/ 01:50</span><span class="hint">松手转写</span></div>
+        <div class="transcript">「把这次的结论整理成三条待办，明天早上发群里。」</div>
+        <div class="acts"><button class="p">整理成待办</button><button>重录</button><button>取消</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 07 能力入口 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">07</span><h2>能力入口</h2><span class="hint">同一组入口，按提供商能力开合</span></div>
+    <div class="cols">
+      <div class="spec"><span class="tagline">TOOLBAR</span>
+        <div class="toolbar">
+          <span class="tool on">◍ 联网</span>
+          <span class="tool">↗ 阅读链接</span>
+          <span class="tool">▣ 图片</span>
+          <span class="tool">◉ 语音</span>
+        </div>
+        <div class="cap">默认全部关闭；打开联网时才注入 tools，关闭后请求体干净。</div>
+      </div>
+      <div class="spec"><span class="tagline">MENU</span>
+        <div class="menu">
+          <div class="it on">◍ 联网搜索<span class="k">ON</span></div>
+          <div class="it">↗ 阅读链接<span class="k">OFF</span></div>
+          <div class="it">◒ 深度思考搜索<span class="k">需思考</span></div>
+          <div class="sep"></div>
+          <div class="it dis">▣ 图片<span class="k">仅 DS</span></div>
+          <div class="it dis">◉ 语音<span class="k">仅 DS</span></div>
+        </div>
+        <div class="cap">非 DeepSeek 提供商：入口保留但划掉，不隐藏、不假装可用。</div>
+      </div>
+      <div class="spec"><span class="tagline">STATE</span>
+        <div class="toast">已停止生成<span class="x">×</span></div>
+        <div class="err" style="margin-top:10px">余额不足：联网工具未执行，已保留已生成内容。</div>
+        <div class="cap">错误条只出现一次，不叠 toast；重试入口在消息尾部。</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 08 空态与控件 -->
+  <section class="sec">
+    <div class="sec-h"><span class="no">08</span><h2>空态与控件</h2><span class="hint">空页也属于档案</span></div>
+    <div class="cols">
+      <div class="spec"><span class="tagline">EMPTY</span>
+        <div class="empty">
+          <div class="no">NO. 0000</div>
+          <h4>这一页还空着</h4>
+          <p>导入第一份对话，或直接开一段新的；检索会随着条目增加变得更好用。</p>
+          <span class="btn">导入对话</span>
+        </div>
+      </div>
+      <div class="spec"><span class="tagline">LOADING</span>
+        <div class="skeleton">
+          <div class="l w1"></div><div class="l w2"></div><div class="l w3"></div>
+          <div class="ph"></div>
+        </div>
+        <div class="cap">骨架只占内容区，不盖授权门；启动失败也会被移除。</div>
+      </div>
+      <div class="spec"><span class="tagline">CONTROLS</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <span class="btn p">发送</span><span class="btn">停止</span><span class="btn d">删除</span>
+          <span class="sw2 on"><i></i></span><span class="sw2"><i></i></span>
+        </div>
+        <input class="field" value="检索标题、正文、来源…" style="margin-top:12px" />
+        <div class="cap">控件没有圆角堆叠；主操作只用一个实心强调。</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+  // 打孔条
+  const punch = document.getElementById('punch');
+  for (let i = 0; i < 62; i++) {
+    const b = document.createElement('i');
+    if (i % 3 === 0) b.className = 'on';
+    if (i === 19 || i === 33) b.className = 'a';
+    punch.appendChild(b);
+  }
+  // 波形
+  const wave = document.getElementById('wave');
+  for (let i = 0; i < 64; i++) {
+    const b = document.createElement('i');
+    const h = 18 + Math.round(Math.abs(Math.sin(i * 0.7)) * 72) + (i % 5) * 3;
+    b.style.height = Math.min(h, 100) + '%';
+    wave.appendChild(b);
+  }
+  // 主题 / 强调
+  const themeBtn = document.getElementById('theme');
+  themeBtn.addEventListener('click', () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme === 'dark';
+    root.dataset.theme = dark ? 'light' : 'dark';
+    themeBtn.textContent = dark ? '暗色' : '亮色';
+  });
+  document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => {
+    document.documentElement.dataset.accent = b.dataset.acc;
+  }));
+</script>
+</body>
+</html>

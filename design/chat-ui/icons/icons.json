@@ -1,0 +1,200 @@
+{
+  "source": "lucide-static@0.469.0",
+  "license": "ISC",
+  "viewBox": "0 0 24 24",
+  "count": 24,
+  "icons": [
+    {
+      "id": "i-alert-circle",
+      "name": "alert-circle",
+      "purpose": "错误 / 警告",
+      "viewBox": "0 0 24 24",
+      "paths": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\" /> <line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\" />",
+      "file": "svg/alert-circle.svg"
+    },
+    {
+      "id": "i-arrow-down",
+      "name": "arrow-down",
+      "purpose": "跳到底部",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M12 5v14\" /> <path d=\"m19 12-7 7-7-7\" />",
+      "file": "svg/arrow-down.svg"
+    },
+    {
+      "id": "i-arrow-up",
+      "name": "arrow-up",
+      "purpose": "发送 / 上移",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"m5 12 7-7 7 7\" /> <path d=\"M12 19V5\" />",
+      "file": "svg/arrow-up.svg"
+    },
+    {
+      "id": "i-bookmark",
+      "name": "bookmark",
+      "purpose": "收藏",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z\" />",
+      "file": "svg/bookmark.svg"
+    },
+    {
+      "id": "i-check-check",
+      "name": "check-check",
+      "purpose": "多选 / 已读",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M18 6 7 17l-5-5\" /> <path d=\"m22 10-7.5 7.5L13 16\" />",
+      "file": "svg/check-check.svg"
+    },
+    {
+      "id": "i-chevron-down",
+      "name": "chevron-down",
+      "purpose": "展开 / 滚动到底",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"m6 9 6 6 6-6\" />",
+      "file": "svg/chevron-down.svg"
+    },
+    {
+      "id": "i-clock",
+      "name": "clock",
+      "purpose": "耗时 / 历史",
+      "viewBox": "0 0 24 24",
+      "paths": "<circle cx=\"12\" cy=\"12\" r=\"10\" /> <polyline points=\"12 6 12 12 16 14\" />",
+      "file": "svg/clock.svg"
+    },
+    {
+      "id": "i-copy",
+      "name": "copy",
+      "purpose": "复制消息",
+      "viewBox": "0 0 24 24",
+      "paths": "<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\" /> <path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\" />",
+      "file": "svg/copy.svg"
+    },
+    {
+      "id": "i-corner-down-left",
+      "name": "corner-down-left",
+      "purpose": "回复 / 引用提问",
+      "viewBox": "0 0 24 24",
+      "paths": "<polyline points=\"9 10 4 15 9 20\" /> <path d=\"M20 4v7a4 4 0 0 1-4 4H4\" />",
+      "file": "svg/corner-down-left.svg"
+    },
+    {
+      "id": "i-link-2",
+      "name": "link-2",
+      "purpose": "引用链接",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M9 17H7A5 5 0 0 1 7 7h2\" /> <path d=\"M15 7h2a5 5 0 1 1 0 10h-2\" /> <line x1=\"8\" x2=\"16\" y1=\"12\" y2=\"12\" />",
+      "file": "svg/link-2.svg"
+    },
+    {
+      "id": "i-loader-circle",
+      "name": "loader-circle",
+      "purpose": "生成中",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M21 12a9 9 0 1 1-6.219-8.56\" />",
+      "file": "svg/loader-circle.svg"
+    },
+    {
+      "id": "i-message-square-plus",
+      "name": "message-square-plus",
+      "purpose": "新建对话",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\" /> <path d=\"M12 7v6\" /> <path d=\"M9 10h6\" />",
+      "file": "svg/message-square-plus.svg"
+    },
+    {
+      "id": "i-message-square",
+      "name": "message-square",
+      "purpose": "对话条目",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z\" />",
+      "file": "svg/message-square.svg"
+    },
+    {
+      "id": "i-more-horizontal",
+      "name": "more-horizontal",
+      "purpose": "更多操作",
+      "viewBox": "0 0 24 24",
+      "paths": "<circle cx=\"12\" cy=\"12\" r=\"1\" /> <circle cx=\"19\" cy=\"12\" r=\"1\" /> <circle cx=\"5\" cy=\"12\" r=\"1\" />",
+      "file": "svg/more-horizontal.svg"
+    },
+    {
+      "id": "i-panel-left",
+      "name": "panel-left",
+      "purpose": "侧栏开关",
+      "viewBox": "0 0 24 24",
+      "paths": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" /> <path d=\"M9 3v18\" />",
+      "file": "svg/panel-left.svg"
+    },
+    {
+      "id": "i-paperclip",
+      "name": "paperclip",
+      "purpose": "添加附件",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M13.234 20.252 21 12.3\" /> <path d=\"m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486\" />",
+      "file": "svg/paperclip.svg"
+    },
+    {
+      "id": "i-pencil",
+      "name": "pencil",
+      "purpose": "编辑 / 改写",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\" /> <path d=\"m15 5 4 4\" />",
+      "file": "svg/pencil.svg"
+    },
+    {
+      "id": "i-quote",
+      "name": "quote",
+      "purpose": "引用",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z\" /> <path d=\"M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z\" />",
+      "file": "svg/quote.svg"
+    },
+    {
+      "id": "i-refresh-cw",
+      "name": "refresh-cw",
+      "purpose": "重新生成",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\" /> <path d=\"M21 3v5h-5\" /> <path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\" /> <path d=\"M8 16H3v5\" />",
+      "file": "svg/refresh-cw.svg"
+    },
+    {
+      "id": "i-send",
+      "name": "send",
+      "purpose": "发送",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\" /> <path d=\"m21.854 2.147-10.94 10.939\" />",
+      "file": "svg/send.svg"
+    },
+    {
+      "id": "i-share-2",
+      "name": "share-2",
+      "purpose": "分享 / 导出",
+      "viewBox": "0 0 24 24",
+      "paths": "<circle cx=\"18\" cy=\"5\" r=\"3\" /> <circle cx=\"6\" cy=\"12\" r=\"3\" /> <circle cx=\"18\" cy=\"19\" r=\"3\" /> <line x1=\"8.59\" x2=\"15.42\" y1=\"13.51\" y2=\"17.49\" /> <line x1=\"15.41\" x2=\"8.59\" y1=\"6.51\" y2=\"10.49\" />",
+      "file": "svg/share-2.svg"
+    },
+    {
+      "id": "i-square",
+      "name": "square",
+      "purpose": "停止生成",
+      "viewBox": "0 0 24 24",
+      "paths": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" />",
+      "file": "svg/square.svg"
+    },
+    {
+      "id": "i-thumbs-down",
+      "name": "thumbs-down",
+      "purpose": "踩",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M17 14V2\" /> <path d=\"M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z\" />",
+      "file": "svg/thumbs-down.svg"
+    },
+    {
+      "id": "i-thumbs-up",
+      "name": "thumbs-up",
+      "purpose": "赞",
+      "viewBox": "0 0 24 24",
+      "paths": "<path d=\"M7 10v12\" /> <path d=\"M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z\" />",
+      "file": "svg/thumbs-up.svg"
+    }
+  ]
+}

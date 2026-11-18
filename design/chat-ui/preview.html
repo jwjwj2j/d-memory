@@ -1,0 +1,1215 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat UI 素材库 · 预览</title>
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="%230B0F19"/><rect x="6" y="6" width="20" height="9" rx="4" fill="%234D6BFE"/><rect x="6" y="18" width="14" height="7" rx="4" fill="%2330363D"/></svg>'>
+<style>
+/* ===== token（与 src/web/v4/styles.css:1-86 / 1613-1672 同值） ===== */
+:root {
+  color-scheme: dark;
+  --bg: #0B0F19;
+  --bg-elevated: #10151F;
+  --panel: #161B22;
+  --panel-soft: #1C212B;
+  --elevated: #1C212B;
+  --input-bg: #10151F;
+  --border: #30363D;
+  --border-soft: #3D444D;
+  --text: #E6EDF3;
+  --text-dim: #8B949E;
+  --text-muted: #6E7681;
+  --accent: #4D6BFE;
+  --accent-soft: rgba(77, 107, 254, 0.08);
+  --accent-strong: #3F5BE8;
+  --primary-soft: rgba(77, 107, 254, 0.08);
+  --bubble-user: #4D6BFE;
+  --bubble-user-text: #EEF2FF;
+  --bubble-ai: #161B22;
+  --bubble-ai-text: #E6EDF3;
+  --green: #3FB950;
+  --orange: #D29922;
+  --danger: #F85149;
+  --text-on-accent: #EEF2FF;
+  --code-bg: #0D1117;
+  --code-text: #E6EDF3;
+  --md-inline-bg: #1C212B;
+  --md-inline-border: #30363D;
+  --md-border: #30363D;
+  --md-quote-bg: #161B22;
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 24px;
+  --surface-hover: var(--panel-soft);
+  --muted: var(--text-muted);
+  --mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Microsoft YaHei", sans-serif;
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+}
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #F7F8FA;
+  --bg-elevated: #FFFFFF;
+  --panel: #FFFFFF;
+  --panel-soft: #F3F4F6;
+  --elevated: #FFFFFF;
+  --input-bg: #FFFFFF;
+  --border: #E5E7EB;
+  --border-soft: #F0F1F3;
+  --text: #111827;
+  --text-dim: #4B5563;
+  --text-muted: #6B7280;
+  --accent: #4D6BFE;
+  --accent-soft: rgba(77, 107, 254, 0.08);
+  --accent-strong: #3F5BE8;
+  --primary-soft: rgba(77, 107, 254, 0.08);
+  --bubble-user: #4D6BFE;
+  --bubble-user-text: #EEF2FF;
+  --bubble-ai: #FFFFFF;
+  --bubble-ai-text: #111827;
+  --green: #16A34A;
+  --orange: #B45309;
+  --danger: #DC2626;
+  --text-on-accent: #EEF2FF;
+  --code-bg: #161B22;
+  --code-text: #E6EDF3;
+  --md-inline-bg: #F3F4F6;
+  --md-inline-border: #E5E7EB;
+  --md-border: #E5E7EB;
+  --md-quote-bg: #F3F4F6;
+}
+
+/* ===== 页面基础 ===== */
+*, ::before, ::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.65;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.masthead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 18px 28px 16px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+.masthead-id { min-width: 0; }
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.masthead h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.masthead-controls { display: flex; flex-wrap: wrap; gap: 18px; }
+.control-group { display: flex; flex-direction: column; gap: 5px; }
+.control-label { color: var(--text-muted); font-family: var(--mono); font-size: 9px; letter-spacing: 0.08em; }
+.segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-elevated); }
+.segmented button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.segmented button[aria-pressed="true"] { background: var(--panel); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.segmented button:hover { color: var(--text); }
+
+.page { max-width: 1180px; margin: 0 auto; padding: 20px 28px 72px; }
+section { padding: 30px 0 6px; border-top: 1px solid var(--border); }
+section:first-of-type { border-top: 0; }
+.section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.section-no { color: var(--text-muted); font-family: var(--mono); font-size: 10px; letter-spacing: 0.1em; }
+.section-title { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: 0.01em; }
+.section-note { margin: 0 0 0 auto; max-width: 44ch; color: var(--text-dim); font-size: 12px; line-height: 1.6; text-align: right; }
+
+/* ===== 01 token ===== */
+.token-grid { display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr); gap: 34px; align-items: start; }
+.token-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 12px; }
+.token-table col.w-swatch { width: 52px; }
+.token-table col.w-var { width: 40%; }
+.token-table col.w-dark { width: 22%; }
+.token-table col.w-light { width: 22%; }
+.token-table th {
+  padding: 0 8px 7px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-align: left;
+}
+.token-table td { padding: 7px 8px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); vertical-align: middle; }
+.token-table td.var { font-family: var(--mono); font-size: 11px; color: var(--text); overflow: hidden; text-overflow: ellipsis; }
+.token-table td.val { font-family: var(--mono); font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+.swatch { display: block; width: 30px; height: 20px; border: 1px solid var(--border); border-radius: 4px; }
+.swatch.pair { display: flex; }
+.swatch.pair i { flex: 1 1 50%; }
+.swatch.pair i:first-child { border-radius: 4px 0 0 4px; }
+.swatch.pair i:last-child { border-radius: 0 4px 4px 0; }
+
+.specimen { display: flex; flex-direction: column; gap: 14px; }
+.specimen-row { display: flex; align-items: baseline; gap: 12px; padding-bottom: 10px; border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent); }
+.specimen-row .meta { flex: 0 0 88px; color: var(--text-muted); font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; }
+.specimen-row .sample { min-width: 0; color: var(--text); }
+.t-title { font-size: 20px; font-weight: 600; line-height: 1.35; letter-spacing: -0.01em; }
+.t-body { font-size: 15px; line-height: 1.7; }
+.t-compact { font-size: 14px; line-height: 1.55; color: var(--text-dim); }
+.t-meta { font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.06em; color: var(--text-muted); }
+.t-code { font-family: var(--mono); font-size: 13px; }
+.radius-demo { display: flex; gap: 10px; flex-wrap: wrap; }
+.radius-demo span {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 34px;
+  border: 1px solid var(--border);
+  background: var(--panel-soft);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+
+/* ===== 对话 mock（复刻 styles.css 的对话与输入框终态） ===== */
+.chat-frame {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  overflow: hidden;
+}
+.conversation-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 20px 22px 14px;
+  border-bottom: 0;
+}
+.conversation-head h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.4; }
+.conversation-meta { margin: 6px 0 0; color: var(--text-muted); font-family: var(--mono); font-size: 9px; letter-spacing: 0.05em; }
+.context-badge {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+}
+.conv-body { padding: 8px 22px 18px; }
+.messages { display: flex; flex-direction: column; gap: 22px; }
+.message { position: relative; display: flex; align-items: flex-start; gap: 10px; }
+.message.is-user { flex-direction: row-reverse; }
+.message-avatar {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin-top: 20px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+.message.is-user .message-avatar { order: 2; border-color: transparent; background: var(--primary-soft); color: var(--accent); }
+.message-body { display: flex; flex: 1 1 auto; flex-direction: column; align-items: flex-start; min-width: 0; max-width: 100%; position: relative; }
+.message.is-user .message-body { align-items: flex-end; }
+.message-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 9px;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  opacity: 0.78;
+}
+.message.is-user .message-meta { justify-content: flex-end; }
+.message-role { color: var(--accent-strong); font-weight: 600; letter-spacing: 0.1em; }
+.message.is-user .message-role { color: var(--text-muted); }
+.message-model, .message-tokens { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.message-body time { color: var(--text-muted); opacity: 0.85; }
+
+.message-content {
+  max-width: 85%;
+  color: var(--bubble-ai-text);
+  font-size: 15px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.message.is-assistant .message-content {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px 12px 12px 0;
+  background: var(--bubble-ai);
+  box-shadow: none;
+}
+.message.is-user .message-content {
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 12px 12px 0 12px;
+  background: var(--bubble-user);
+  color: var(--bubble-user-text);
+}
+.message.is-user .message-content { font-size: 15px; }
+
+/* D2 桌面终态（styles.css:4962-5018）：去头像；AI 卡片搬到 message-body；
+   用户气泡改成浅底 + 右侧 3px 主色线的引言块。这段压过上面的气泡规则。 */
+.chat-frame .message-avatar { display: none; }
+.chat-frame .message { gap: 0; }
+.chat-frame .messages { gap: 28px; }
+.chat-frame .message-body { width: 100%; max-width: 100%; align-items: flex-start; }
+.chat-frame .message.is-user { justify-content: flex-end; }
+.chat-frame .message.is-user .message-body { margin-left: auto; align-items: flex-end; }
+.chat-frame .message.is-assistant .message-body {
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.chat-frame .message.is-assistant .message-content {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.chat-frame .message.is-assistant .message-meta {
+  width: 100%;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
+  opacity: 1;
+}
+.chat-frame .message.is-user .message-content {
+  max-width: 85%;
+  margin-left: auto;
+  padding: 10px 14px;
+  border: 0;
+  border-right: 3px solid var(--accent);
+  border-radius: 10px 0 0 10px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.7;
+  text-align: right;
+}
+.message-content > :first-child { margin-top: 0; }
+.message-content > :last-child { margin-bottom: 0; }
+.message-content h3 { margin: 0.9em 0 0.4em; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.message-content p { margin: 0.55em 0; }
+.message-content ul { margin: 0.5em 0; padding-left: 1.3em; }
+.message-content li { margin: 0.2em 0; }
+.message-content code { padding: 1px 5px; border: 1px solid var(--md-inline-border); border-radius: 4px; background: var(--md-inline-bg); font-family: var(--mono); font-size: 0.86em; }
+.message-content pre {
+  position: relative;
+  margin: 0.8em 0;
+  padding: 11px 12px;
+  overflow-x: auto;
+  border: 1px solid var(--md-border);
+  border-radius: 7px;
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.message-content pre code { padding: 0; border: 0; background: none; color: var(--code-text); }
+.message-content blockquote {
+  margin: 0.8em 0;
+  padding: 8px 12px;
+  border-left: 2px solid var(--md-border);
+  border-radius: 0 6px 6px 0;
+  background: var(--md-quote-bg);
+  color: var(--text-dim);
+}
+.cite-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin: 0 1px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--primary-soft);
+  color: var(--accent);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  vertical-align: super;
+}
+
+.message-refs { display: flex; flex-wrap: nowrap; gap: 6px; width: 100%; margin-top: 10px; overflow-x: auto; padding-bottom: 2px; }
+.message-ref-pill {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  max-width: 62vw;
+  padding: 4px 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.message-ref-index { color: var(--accent); font-family: var(--mono); font-size: 9px; }
+
+.message-variants { display: inline-flex; align-items: center; gap: 4px; margin-top: 8px; color: var(--text-muted); font-family: var(--mono); font-size: 10px; }
+.variant-btn { width: 18px; height: 18px; border: 0; background: transparent; color: var(--text-muted); }
+.variant-btn:hover { color: var(--text); }
+.variant-count { font-variant-numeric: tabular-nums; }
+
+.message-actions { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.msg-action { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--text-muted); opacity: 0.85; }
+.msg-action svg { width: 16px; height: 16px; display: block; }
+.msg-action:hover { color: var(--text); opacity: 1; }
+.msg-action.is-danger:hover { color: var(--danger); }
+
+.typing-dots { display: inline-flex; gap: 4px; padding: 6px 0; }
+.typing-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--text-muted); animation: typing 1s infinite ease-in-out; }
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing { 0%, 60%, 100% { opacity: 0.25; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
+
+.composer-wrap { padding-top: 4px; }
+.context-hint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--warning, var(--orange)) 24%, var(--border));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orange) 8%, transparent);
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.text-button { padding: 2px 4px; border: 0; background: transparent; color: var(--accent-strong); font-family: var(--mono); font-size: 10px; }
+.text-button:hover { text-decoration: underline; }
+.composer {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--input-bg);
+  box-shadow: none;
+}
+.composer:focus-within { border-color: var(--accent); }
+.composer-input {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  max-height: 40vh;
+  padding: 14px 16px 4px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--sans);
+  font-size: 15px;
+  line-height: 1.65;
+  resize: none;
+}
+.composer-input::placeholder { color: var(--text-muted); }
+.composer-inline-hints { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 0 14px 4px; min-height: 0; }
+.context-status { display: inline-flex; align-items: center; gap: 4px; color: var(--green); font-family: var(--mono); font-size: 9px; }
+.context-status::before { content: "●"; font-size: 7px; }
+.inherit-warning {
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--orange) 14%, transparent);
+  color: var(--orange);
+  font-size: 9px;
+}
+.composer-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px 10px; }
+.composer-toolbar-left, .composer-toolbar-right { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.composer-toolbar-left { flex: 1 1 auto; }
+.composer-toolbar-right { flex: 0 0 auto; gap: 8px; }
+.provider-pill { display: inline-flex; align-items: center; gap: 3px; height: 26px; padding: 0 6px; color: var(--text-dim); font-family: var(--mono); font-size: 9px; }
+.provider-pill svg { width: 12px; height: 12px; }
+.memory-toggle, .template-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+}
+.memory-toggle.is-on { color: var(--green); }
+.memory-switch { position: relative; display: inline-block; width: 24px; height: 12px; border-radius: 999px; background: var(--accent); }
+.memory-thumb { position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-on-accent); transform: translateX(12px); }
+.template-button svg { width: 14px; height: 14px; }
+.composer-status { max-width: 132px; overflow: hidden; color: var(--text-muted); font-size: 9px; opacity: 0.55; text-overflow: ellipsis; white-space: nowrap; }
+.send-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+.send-button:hover { background: var(--accent-strong); }
+.send-button svg { width: 16px; height: 16px; }
+.stop-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--danger);
+  border-radius: 8px;
+  background: var(--danger);
+  color: var(--text-on-accent);
+  font-size: 10px;
+}
+.stop-button svg { width: 12px; height: 12px; margin-right: 5px; }
+
+/* ===== 风格包（与 variants/chat-styles.css 同源；选择器前缀换成 .style-scope，
+   层级仍要压过桌面 D2 的 .message-body / .message-content 规则） ===== */
+#chat-frame[data-chat-style="editorial"] .messages { gap: 34px; }
+.style-scope[data-chat-style="editorial"] .message.is-assistant .message-body { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.style-scope[data-chat-style="editorial"] .message.is-assistant .message-content { background: transparent; border: 0; padding: 0; border-radius: 0; }
+.style-scope[data-chat-style="editorial"] .message.is-assistant .message-meta { border-bottom: 0; padding-bottom: 0; }
+.style-scope[data-chat-style="editorial"] .message-content { font-size: 15px; line-height: 1.9; }
+.style-scope[data-chat-style="editorial"] .message.is-user .message-content {
+  max-width: 78%;
+  padding: 9px 13px;
+  border: 0;
+  border-right: 2px solid var(--accent);
+  border-radius: 8px 0 0 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  font-weight: 500;
+  text-align: right;
+}
+
+.style-scope[data-chat-style="quiet"] .message.is-assistant .message-body {
+  padding: 12px 15px;
+  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--panel) 84%, var(--bg));
+}
+.style-scope[data-chat-style="quiet"] .message.is-assistant .message-content { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.style-scope[data-chat-style="quiet"] .message.is-assistant .message-meta { border-bottom-color: color-mix(in srgb, var(--border) 60%, transparent); }
+.style-scope[data-chat-style="quiet"] .message.is-user .message-content {
+  padding: 9px 13px;
+  border: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--accent) 38%, transparent);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-weight: 500;
+  text-align: left;
+}
+.style-scope[data-chat-style="quiet"] .message.is-user .message-role { color: var(--accent-strong); }
+
+.style-scope[data-chat-style="trace"] .message.is-assistant .message-body { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.style-scope[data-chat-style="trace"] .message.is-assistant .message-content { background: transparent; border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
+.style-scope[data-chat-style="trace"] .message.is-assistant .message-meta { border-bottom: 0; padding-bottom: 0; }
+.style-scope[data-chat-style="trace"] .message.is-user .message-content { padding: 10px 14px; border: 1px solid var(--border-soft); border-right: 1px solid var(--border-soft); border-radius: 12px; background: transparent; color: var(--text); font-weight: 500; text-align: left; }
+.style-scope[data-chat-style="trace"] .message.is-user .message-role { color: var(--accent-strong); }
+
+#chat-frame[data-chat-style="compact"] .messages { gap: 18px; }
+.style-scope[data-chat-style="compact"] .message-content { font-size: 14px; line-height: 1.7; }
+.style-scope[data-chat-style="compact"] .message-meta { margin-bottom: 5px; font-size: 9px; }
+.style-scope[data-chat-style="compact"] .message.is-assistant .message-body { padding: 10px 12px; border-radius: 8px; }
+.style-scope[data-chat-style="compact"] .message.is-assistant .message-content { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.style-scope[data-chat-style="compact"] .message.is-user .message-content { padding: 8px 12px; border-right-width: 2px; border-radius: 8px 0 0 8px; font-weight: 500; }
+.style-scope[data-chat-style="compact"] .composer { border-radius: 16px; }
+
+/* ===== 03 候选对比 ===== */
+.variant-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.variant-card { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); overflow: hidden; }
+.variant-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.variant-name { font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--text); }
+.variant-tag { color: var(--text-muted); font-family: var(--mono); font-size: 9px; }
+.variant-card-body { padding: 14px; }
+.variant-card .messages { gap: 22px; }
+.variant-card .message { gap: 0; }
+.variant-card .message-avatar { display: none; }
+.variant-card .message-body { width: 100%; max-width: 100%; align-items: flex-start; }
+.variant-card .message.is-user .message-body { margin-left: auto; align-items: flex-end; }
+.variant-card .message .message-content { max-width: 88%; font-size: 13.5px; line-height: 1.7; }
+.variant-card .message.is-user .message-content {
+  max-width: 88%;
+  margin-left: auto;
+  padding: 8px 12px;
+  border: 0;
+  border-right: 2px solid var(--accent);
+  border-radius: 8px 0 0 8px;
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+.variant-card .message.is-assistant .message-content { background: transparent; border: 0; padding: 0; }
+.variant-card .message-meta { font-size: 9px; margin-bottom: 6px; }
+.variant-foot { padding: 0 14px 12px; color: var(--text-dim); font-size: 11px; line-height: 1.6; }
+.variant-foot strong { color: var(--text); font-weight: 600; }
+
+/* ===== 04 输入框三态 ===== */
+.state-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.state-card { min-width: 0; }
+.state-label { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 8px; color: var(--text-muted); font-family: var(--mono); font-size: 9px; letter-spacing: 0.06em; }
+.state-card .composer { border-radius: 24px; }
+.state-card .composer-input { min-height: 52px; font-size: 13px; padding: 12px 14px 2px; }
+.state-note { margin-top: 8px; color: var(--text-dim); font-size: 11px; line-height: 1.55; }
+
+/* ===== 05 配件 ===== */
+.parts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 30px; }
+.part { min-width: 0; }
+.part h3 { margin: 0 0 8px; color: var(--text-muted); font-family: var(--mono); font-size: 9px; font-weight: 500; letter-spacing: 0.08em; }
+.part-stage { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-elevated); }
+.part-note { margin: 8px 0 0; color: var(--text-dim); font-size: 11px; line-height: 1.55; }
+.part-stage .message { gap: 0; }
+.part-stage .message-content { max-width: 100%; }
+.attachment-card { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel-soft); }
+.attachment-icon { display: inline-flex; flex: 0 0 auto; color: var(--text-dim); }
+.attachment-body { display: flex; flex-direction: column; min-width: 0; }
+.attachment-name { color: var(--text); font-size: 12px; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachment-meta { color: var(--text-dim); font-size: 10px; }
+.thinking-summary { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: 12px; }
+.thinking-body { margin-top: 6px; padding: 6px 0 6px 10px; border-left: 2px solid var(--border); color: var(--text-dim); font-size: 12px; line-height: 1.7; }
+
+/* ===== 06 图标 ===== */
+.icon-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 1px; border: 1px solid var(--border); background: var(--border); }
+.icon-cell { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 12px; background: var(--bg-elevated); }
+.icon-cell svg { flex: 0 0 auto; width: 20px; height: 20px; color: var(--text-dim); }
+.icon-cell span { overflow: hidden; color: var(--text-muted); font-family: var(--mono); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ===== 07 规则 ===== */
+.rule-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 26px; }
+.rule-col h3 { margin: 0 0 10px; font-size: 13px; font-weight: 600; }
+.rule-col ul { margin: 0; padding-left: 1.15em; color: var(--text-dim); font-size: 12px; line-height: 1.75; }
+.rule-col li { margin: 0 0 6px; }
+.code-block {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--code-text);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.7;
+}
+footer { padding: 26px 0 0; border-top: 1px solid var(--border); color: var(--text-muted); font-family: var(--mono); font-size: 10px; letter-spacing: 0.04em; }
+
+@media (max-width: 860px) {
+  .token-grid, .rule-grid { grid-template-columns: minmax(0, 1fr); }
+  .variant-grid, .parts-grid { grid-template-columns: minmax(0, 1fr); }
+  .state-grid { grid-template-columns: minmax(0, 1fr); }
+  .icon-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .section-note { display: none; }
+  .masthead { align-items: flex-start; }
+}
+@media (max-width: 520px) {
+  .page { padding: 16px 16px 56px; }
+  .masthead { padding: 14px 16px; }
+  .icon-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .composer-status { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .typing-dots i { animation: none; opacity: 0.6; }
+}
+</style>
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-id">
+    <p class="eyebrow">design/chat-ui · preview</p>
+    <h1>Chat UI 素材库</h1>
+  </div>
+  <div class="masthead-controls">
+    <div class="control-group">
+      <span class="control-label">主题</span>
+      <div class="segmented" id="theme-switch">
+        <button type="button" data-theme-value="dark" aria-pressed="true">星辰 / 暗</button>
+        <button type="button" data-theme-value="light" aria-pressed="false">冬季 / 亮</button>
+      </div>
+    </div>
+    <div class="control-group">
+      <span class="control-label">风格包</span>
+      <div class="segmented" id="style-switch">
+        <button type="button" data-style-value="baseline" aria-pressed="true">基线</button>
+        <button type="button" data-style-value="editorial" aria-pressed="false">editorial</button>
+        <button type="button" data-style-value="quiet" aria-pressed="false">quiet</button>
+        <button type="button" data-style-value="trace" aria-pressed="false">trace</button>
+        <button type="button" data-style-value="compact" aria-pressed="false">compact</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="page">
+
+  <section id="overview">
+    <div class="section-head">
+      <span class="section-no">00</span>
+      <h2 class="section-title">这一页怎么用</h2>
+      <p class="section-note">先在这里选一套观感，再把对应的一行 CSS 挂到 <code>#app</code>；素材与行号细节在 chat-ui-anatomy.md。</p>
+    </div>
+    <div class="rule-grid">
+      <div class="rule-col">
+        <h3>选</h3>
+        <ul>
+          <li>颜色只在 token 层改：暗色 <code>styles.css:1-86</code>，亮色 <code>1613-1672</code>。</li>
+          <li>气泡先在强制生效层 <code>4898-4921</code>，桌面又被阅读态 <code>4962-5018</code> 改写；手机端另有 <code>5265-5277</code>。</li>
+        </ul>
+      </div>
+      <div class="rule-col">
+        <h3>挂</h3>
+        <ul>
+          <li>四套风格来自 <code>variants/chat-styles.css</code>，追加到 styles.css 末尾。</li>
+          <li>属性挂 <code>#app[data-chat-style]</code>，删属性即回基线。</li>
+        </ul>
+      </div>
+      <div class="rule-col">
+        <h3>验</h3>
+        <ul>
+          <li><code>npm run lint:css</code> 守 hex / !important / 渐变三条。</li>
+          <li><code>build:web</code> 与 <code>build:tauri-web</code> 两条产物链都要过。</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="tokens">
+    <div class="section-head">
+      <span class="section-no">01</span>
+      <h2 class="section-title">设计 token</h2>
+      <p class="section-note">左侧是双主题对照，右侧是字号、圆角与唯一允许的浮层阴影。所有颜色都取自 stitch 设计系统。</p>
+    </div>
+    <div class="token-grid">
+      <div>
+        <table class="token-table">
+          <colgroup>
+            <col class="w-swatch"><col class="w-var"><col class="w-dark"><col class="w-light">
+          </colgroup>
+          <thead>
+            <tr><th>色</th><th>变量</th><th>星辰</th><th>冬季</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><i class="swatch pair"><i style="background:#0B0F19"></i><i style="background:#F7F8FA"></i></i></td><td class="var">--bg</td><td class="val">#0B0F19</td><td class="val">#F7F8FA</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#161B22"></i><i style="background:#FFFFFF"></i></i></td><td class="var">--panel / --bubble-ai</td><td class="val">#161B22</td><td class="val">#FFFFFF</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#1C212B"></i><i style="background:#F3F4F6"></i></i></td><td class="var">--panel-soft</td><td class="val">#1C212B</td><td class="val">#F3F4F6</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#30363D"></i><i style="background:#E5E7EB"></i></i></td><td class="var">--border</td><td class="val">#30363D</td><td class="val">#E5E7EB</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#E6EDF3"></i><i style="background:#111827"></i></i></td><td class="var">--text</td><td class="val">#E6EDF3</td><td class="val">#111827</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#8B949E"></i><i style="background:#4B5563"></i></i></td><td class="var">--text-dim</td><td class="val">#8B949E</td><td class="val">#4B5563</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#6E7681"></i><i style="background:#6B7280"></i></i></td><td class="var">--text-muted</td><td class="val">#6E7681</td><td class="val">#6B7280</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#4D6BFE"></i><i style="background:#4D6BFE"></i></i></td><td class="var">--accent / --bubble-user</td><td class="val">#4D6BFE</td><td class="val">#4D6BFE</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#3F5BE8"></i><i style="background:#3F5BE8"></i></i></td><td class="var">--accent-strong</td><td class="val">#3F5BE8</td><td class="val">#3F5BE8</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#0D1117"></i><i style="background:#161B22"></i></i></td><td class="var">--code-bg</td><td class="val">#0D1117</td><td class="val">#161B22</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#3FB950"></i><i style="background:#16A34A"></i></i></td><td class="var">--green</td><td class="val">#3FB950</td><td class="val">#16A34A</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#D29922"></i><i style="background:#B45309"></i></i></td><td class="var">--orange</td><td class="val">#D29922</td><td class="val">#B45309</td></tr>
+            <tr><td><i class="swatch pair"><i style="background:#F85149"></i><i style="background:#DC2626"></i></i></td><td class="var">--danger</td><td class="val">#F85149</td><td class="val">#DC2626</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="specimen">
+        <div class="specimen-row"><span class="meta">标题 20/600</span><span class="sample t-title">记忆检索与来源核对</span></div>
+        <div class="specimen-row"><span class="meta">正文 15/1.7</span><span class="sample t-body">延迟主要落在向量检索阶段，缓存命中后中位数降到 180ms。</span></div>
+        <div class="specimen-row"><span class="meta">紧凑 14</span><span class="sample t-compact">用于列表第二行、附件说明与表格单元格。</span></div>
+        <div class="specimen-row"><span class="meta">元信息 10.5</span><span class="sample t-meta">MEMORY AI · 推理完成 · 1,284 tokens</span></div>
+        <div class="specimen-row"><span class="meta">等宽 13</span><span class="sample t-code">percentile_cont(0.5)</span></div>
+        <div class="specimen-row" style="border-bottom:0">
+          <span class="meta">圆角</span>
+          <span class="radius-demo"><span style="border-radius:8px">8</span><span style="border-radius:12px">12</span><span style="border-radius:24px">24</span><span style="border-radius:999px">full</span></span>
+        </div>
+        <div class="specimen-row" style="border-bottom:0">
+          <span class="meta">浮层阴影</span>
+          <span class="sample t-meta">0 4px 20px rgba(0,0,0,.25)　仅弹窗 / 抽屉 / Toast</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="chat">
+    <div class="section-head">
+      <span class="section-no">02</span>
+      <h2 class="section-title">对话：实时试穿</h2>
+      <p class="section-note" id="chat-mode-note">当前风格：基线（桌面阅读态终态 styles.css:4962-5018：头像隐藏，AI 卡片在 message-body，用户为右侧主色线引言块）。</p>
+    </div>
+    <div class="chat-frame style-scope" id="chat-frame">
+      <div class="conversation-head">
+        <div>
+          <h2>检索延迟：三条结论</h2>
+          <p class="conversation-meta">12 轮 · 8 条记忆 · 3 小时前</p>
+        </div>
+        <span class="context-badge">SUMMARY</span>
+      </div>
+      <div class="conv-body">
+        <div class="messages">
+          <article class="message is-user">
+            <div class="message-avatar">你</div>
+            <div class="message-body">
+              <header class="message-meta">
+                <span class="message-role">用户</span>
+                <time>18:37</time>
+              </header>
+              <div class="message-content">把这周关于「检索延迟」的结论整理一下，标出来源。</div>
+            </div>
+          </article>
+
+          <article class="message is-assistant">
+            <div class="message-avatar">AI</div>
+            <div class="message-body">
+              <header class="message-meta">
+                <span class="message-role">MEMORY AI</span>
+                <span class="message-model">DeepSeek · deepseek-chat</span>
+                <span class="message-tokens">推理完成 · 1,284 tokens</span>
+                <time>18:42</time>
+              </header>
+              <div class="message-content">
+                <h3>三条结论</h3>
+                <p>1. 延迟主要落在向量检索阶段，约占端到端耗时的 62%。<span class="cite-mark">1</span></p>
+                <p>2. 冷启动首次查询比热查询慢 2.3 倍；缓存命中后中位数降到 180&nbsp;ms。<span class="cite-mark">2</span></p>
+                <pre><code>select percentile_cont(0.5)
+  within group (order by latency_ms)
+from query_log
+where created_at &gt;= now() - interval '7 days';</code></pre>
+                <blockquote>样本：11 月 10–16 日，共 4,120 次查询；已剔除超时与手工重试。</blockquote>
+              </div>
+              <div class="message-refs">
+                <button type="button" class="message-ref-pill"><span class="message-ref-index">[1]</span>来自《检索延迟归因（11-14）》</button>
+                <button type="button" class="message-ref-pill"><span class="message-ref-index">[2]</span>来自《缓存命中率周报》</button>
+              </div>
+              <div class="message-variants">
+                <button type="button" class="variant-btn" aria-label="上一个版本">‹</button>
+                <span class="variant-count">1/2</span>
+                <button type="button" class="variant-btn" aria-label="下一个版本">›</button>
+              </div>
+              <div class="message-actions">
+                <button type="button" class="msg-action" title="复制文本"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-copy" xlink:href="#i-copy"></use></svg></button>
+                <button type="button" class="msg-action" title="重新生成"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-refresh-cw" xlink:href="#i-refresh-cw"></use></svg></button>
+                <button type="button" class="msg-action" title="创建分支"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-corner-down-left" xlink:href="#i-corner-down-left"></use></svg></button>
+                <button type="button" class="msg-action" title="多选"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-check-check" xlink:href="#i-check-check"></use></svg></button>
+                <button type="button" class="msg-action is-danger" title="删除"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-square" xlink:href="#i-square"></use></svg></button>
+              </div>
+            </div>
+          </article>
+
+          <article class="message is-assistant is-streaming">
+            <div class="message-avatar">AI</div>
+            <div class="message-body">
+              <header class="message-meta">
+                <span class="message-role">MEMORY AI</span>
+                <span class="message-model">正在生成</span>
+              </header>
+              <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
+            </div>
+          </article>
+        </div>
+
+        <div class="composer-wrap">
+          <div class="context-hint">
+            <span>内容较长，是否先提炼摘要以节省 API 费？</span>
+            <button type="button" class="text-button">提炼摘要</button>
+          </div>
+          <div class="composer">
+            <textarea class="composer-input" rows="2" aria-label="输入消息">再补一列每条结论的置信度。</textarea>
+            <div class="composer-inline-hints">
+              <span class="context-status">嵌套记忆 · 8 条</span>
+            </div>
+            <div class="composer-toolbar">
+              <div class="composer-toolbar-left">
+                <span class="provider-pill">DeepSeek · deepseek-chat <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down" xlink:href="#i-chevron-down"></use></svg></span>
+                <button type="button" class="memory-toggle is-on" aria-pressed="true"><span class="memory-switch"><span class="memory-thumb"></span></span><span>记忆</span></button>
+                <button type="button" class="template-button" title="提示词模板"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-panel-left" xlink:href="#i-panel-left"></use></svg></button>
+              </div>
+              <div class="composer-toolbar-right">
+                <span class="composer-status">Enter 发送 · Shift+Enter 换行</span>
+                <button type="button" class="send-button" title="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-send" xlink:href="#i-send"></use></svg></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="variants">
+    <div class="section-head">
+      <span class="section-no">03</span>
+      <h2 class="section-title">四套候选</h2>
+      <p class="section-note">同一段对话在四套风格包下的样子。每套的成本写在卡片底部，选中后再落代码。</p>
+    </div>
+    <div class="variant-grid">
+      <div class="variant-card">
+        <div class="variant-card-head"><span class="variant-name">editorial</span><span class="variant-tag">信纸</span></div>
+        <div class="variant-card-body style-scope" data-chat-style="editorial">
+          <div class="messages">
+            <article class="message is-user"><div class="message-avatar">你</div><div class="message-body"><div class="message-content">结论整理一下，标出来源。</div></div></article>
+            <article class="message is-assistant"><div class="message-avatar">AI</div><div class="message-body"><div class="message-content">延迟主要在向量检索阶段，占 62%。<span class="cite-mark">1</span></div></div></article>
+          </div>
+        </div>
+        <div class="variant-foot"><strong>适合</strong>长回答与阅读；正文 15px / 1.9，宽度收到 720px。<strong>代价</strong>消息边界变弱。</div>
+      </div>
+      <div class="variant-card">
+        <div class="variant-card-head"><span class="variant-name">quiet</span><span class="variant-tag">低对比</span></div>
+        <div class="variant-card-body style-scope" data-chat-style="quiet">
+          <div class="messages">
+            <article class="message is-user"><div class="message-avatar">你</div><div class="message-body"><div class="message-content">结论整理一下，标出来源。</div></div></article>
+            <article class="message is-assistant"><div class="message-avatar">AI</div><div class="message-body"><div class="message-content">延迟主要在向量检索阶段，占 62%。<span class="cite-mark">1</span></div></div></article>
+          </div>
+        </div>
+        <div class="variant-foot"><strong>适合</strong>常驻侧栏；主色只留给操作与状态。<strong>代价</strong>用户消息存在感下降。</div>
+      </div>
+      <div class="variant-card">
+        <div class="variant-card-head"><span class="variant-name">trace</span><span class="variant-tag">细线</span></div>
+        <div class="variant-card-body style-scope" data-chat-style="trace">
+          <div class="messages">
+            <article class="message is-user"><div class="message-avatar">你</div><div class="message-body"><div class="message-content">结论整理一下，标出来源。</div></div></article>
+            <article class="message is-assistant"><div class="message-avatar">AI</div><div class="message-body"><div class="message-content">延迟主要在向量检索阶段，占 62%。<span class="cite-mark">1</span></div></div></article>
+          </div>
+        </div>
+        <div class="variant-foot"><strong>适合</strong>工程审阅；零填充，全靠 1px 边框分层。<strong>代价</strong>弱对比屏上偏平。</div>
+      </div>
+      <div class="variant-card">
+        <div class="variant-card-head"><span class="variant-name">compact</span><span class="variant-tag">紧凑</span></div>
+        <div class="variant-card-body style-scope" data-chat-style="compact">
+          <div class="messages">
+            <article class="message is-user"><div class="message-avatar">你</div><div class="message-body"><div class="message-content">结论整理一下，标出来源。</div></div></article>
+            <article class="message is-assistant"><div class="message-avatar">AI</div><div class="message-body"><div class="message-content">延迟主要在向量检索阶段，占 62%。<span class="cite-mark">1</span></div></div></article>
+          </div>
+        </div>
+        <div class="variant-foot"><strong>适合</strong>多轮排障；间距 22→18、行高 1.7。<strong>代价</strong>长文可读性下降。</div>
+      </div>
+    </div>
+  </section>
+
+  <section id="composer-states">
+    <div class="section-head">
+      <span class="section-no">04</span>
+      <h2 class="section-title">输入框三态</h2>
+      <p class="section-note">外壳 24px 圆角 + 1px 边框，发送键 32×32 图标按钮；生成中换成红色停止键。</p>
+    </div>
+    <div class="state-grid">
+      <div class="state-card">
+        <div class="state-label"><span>IDLE</span><span>send</span></div>
+        <div class="composer">
+          <textarea class="composer-input" rows="2" placeholder="继续这段记忆，或直接问一个问题…" aria-label="空闲态输入"></textarea>
+          <div class="composer-toolbar">
+            <div class="composer-toolbar-left"><span class="provider-pill">DeepSeek · deepseek-chat</span></div>
+            <div class="composer-toolbar-right"><button type="button" class="send-button" title="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-send" xlink:href="#i-send"></use></svg></button></div>
+          </div>
+        </div>
+        <p class="state-note">空输入时发送键仍保持主色，不做灰化。</p>
+      </div>
+      <div class="state-card">
+        <div class="state-label"><span>STREAMING</span><span>stop</span></div>
+        <div class="composer">
+          <textarea class="composer-input" rows="2" aria-label="生成中输入" disabled>正在生成，输入框锁定…</textarea>
+          <div class="composer-toolbar">
+            <div class="composer-toolbar-left"><span class="composer-status" style="opacity:1">正在生成…</span></div>
+            <div class="composer-toolbar-right">
+              <button type="button" class="stop-button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-square" xlink:href="#i-square"></use></svg>停止</button>
+            </div>
+          </div>
+        </div>
+        <p class="state-note">生成中输入框 disabled，发送键隐藏、停止键出现（composer.ts:169-180）。</p>
+      </div>
+      <div class="state-card">
+        <div class="state-label"><span>LONG CONTEXT</span><span>hint</span></div>
+        <div class="composer">
+          <textarea class="composer-input" rows="2" aria-label="长上下文输入">把 11 月 10–16 日的查询日志导进来，按小时聚合。</textarea>
+          <div class="composer-inline-hints"><span class="inherit-warning">完整分支会发送全部历史，Token 成本可能显著增加</span></div>
+          <div class="composer-toolbar">
+            <div class="composer-toolbar-left"><span class="provider-pill">DeepSeek · deepseek-chat</span></div>
+            <div class="composer-toolbar-right"><button type="button" class="send-button" title="发送"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-send" xlink:href="#i-send"></use></svg></button></div>
+          </div>
+        </div>
+        <p class="state-note">分支继承历史时的黄色警示；上方还有可关闭的“提炼摘要”提示。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="parts">
+    <div class="section-head">
+      <span class="section-no">05</span>
+      <h2 class="section-title">消息配件</h2>
+      <p class="section-note">操作栏、来源胶囊、版本切换、引用角标、附件与思考过程——改气泡时最容易被忽略的六件东西。</p>
+    </div>
+    <div class="parts-grid">
+      <div class="part">
+        <h3>操作栏 / 桌面悬停显示</h3>
+        <div class="part-stage">
+          <div class="message-actions" style="margin-top:0">
+            <button type="button" class="msg-action" title="复制"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy" xlink:href="#i-copy"></use></svg></button>
+            <button type="button" class="msg-action" title="重新生成"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh-cw" xlink:href="#i-refresh-cw"></use></svg></button>
+            <button type="button" class="msg-action" title="分支"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-corner-down-left" xlink:href="#i-corner-down-left"></use></svg></button>
+            <button type="button" class="msg-action" title="多选"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check-check" xlink:href="#i-check-check"></use></svg></button>
+            <button type="button" class="msg-action is-danger" title="删除"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-square" xlink:href="#i-square"></use></svg></button>
+          </div>
+        </div>
+        <p class="part-note">18×18 命中区补到 28px；绝对定位在气泡下沿，不占 28px 死白（styles.css:2738-2757）。</p>
+      </div>
+      <div class="part">
+        <h3>来源胶囊 + 引用角标</h3>
+        <div class="part-stage">
+          <p style="margin:0 0 8px;font-size:13px">延迟主要在向量检索阶段<span class="cite-mark">1</span>，缓存命中后中位数 180ms<span class="cite-mark">2</span>。</p>
+          <div class="message-refs" style="margin-top:0">
+            <button type="button" class="message-ref-pill"><span class="message-ref-index">[1]</span>检索延迟归因</button>
+            <button type="button" class="message-ref-pill"><span class="message-ref-index">[2]</span>缓存命中率周报</button>
+          </div>
+        </div>
+        <p class="part-note">角标有 `.citation`（1003）与 `.cite-mark`（5209）两套；改一处会漏另一处。</p>
+      </div>
+      <div class="part">
+        <h3>版本切换</h3>
+        <div class="part-stage">
+          <div class="message-variants" style="margin-top:0">
+            <button type="button" class="variant-btn" aria-label="上一个版本">‹</button>
+            <span class="variant-count">2/3</span>
+            <button type="button" class="variant-btn" aria-label="下一个版本">›</button>
+            <span style="margin-left:8px;color:var(--text-muted)">重新生成产生的候选</span>
+          </div>
+        </div>
+        <p class="part-note">候选 > 1 才渲染；改气泡圆角时留意它贴在气泡底部。</p>
+      </div>
+      <div class="part">
+        <h3>附件卡片</h3>
+        <div class="part-stage">
+          <div class="attachment-card">
+            <span class="attachment-icon"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-paperclip" xlink:href="#i-paperclip"></use></svg></span>
+            <span class="attachment-body">
+              <span class="attachment-name">query_log_2026-11-10.csv</span>
+              <span class="attachment-meta">2.4 MB · 原文件未随导出包导入</span>
+            </span>
+          </div>
+        </div>
+        <p class="part-note">图片有 key 时渲染懒加载缩略图；无 key 时只留元数据卡片。</p>
+      </div>
+      <div class="part">
+        <h3>思考过程</h3>
+        <div class="part-stage">
+          <span class="thinking-summary"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><use href="#i-chevron-down" xlink:href="#i-chevron-down"></use></svg>思考过程</span>
+          <div class="thinking-body">先按阶段拆分耗时，再核对缓存命中率与冷启动样本量，最后剔除超时重试。</div>
+        </div>
+        <p class="part-note">`details` 折叠；摘要箭头用 CSS `::before` 旋转，不换图标。</p>
+      </div>
+      <div class="part">
+        <h3>流式光标</h3>
+        <div class="part-stage">
+          <div class="typing-dots" style="margin:0"><i></i><i></i><i></i></div>
+        </div>
+        <p class="part-note">流式消息是独立模板（chat-area.ts:403-418），没有头像与操作栏。</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="icons">
+    <div class="section-head">
+      <span class="section-no">06</span>
+      <h2 class="section-title">图标集（24 枚，Lucide ISC）</h2>
+      <p class="section-note">与现有 <code>src/web/icons.ts</code> 同一套线性语言：24 viewBox、stroke 2、16–20px。TS 片段在 icons/chat-icons.ts.fragment。</p>
+    </div>
+    <div class="icon-grid" id="icon-grid">
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-copy" xlink:href="#i-copy"></use></svg><span>copy</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-refresh-cw" xlink:href="#i-refresh-cw"></use></svg><span>refresh-cw</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-pencil" xlink:href="#i-pencil"></use></svg><span>pencil</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-thumbs-up" xlink:href="#i-thumbs-up"></use></svg><span>thumbs-up</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-thumbs-down" xlink:href="#i-thumbs-down"></use></svg><span>thumbs-down</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-share-2" xlink:href="#i-share-2"></use></svg><span>share-2</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-more-horizontal" xlink:href="#i-more-horizontal"></use></svg><span>more-horizontal</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-quote" xlink:href="#i-quote"></use></svg><span>quote</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-paperclip" xlink:href="#i-paperclip"></use></svg><span>paperclip</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-send" xlink:href="#i-send"></use></svg><span>send</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-square" xlink:href="#i-square"></use></svg><span>square</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron-down" xlink:href="#i-chevron-down"></use></svg><span>chevron-down</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-down" xlink:href="#i-arrow-down"></use></svg><span>arrow-down</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-loader-circle" xlink:href="#i-loader-circle"></use></svg><span>loader-circle</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-alert-circle" xlink:href="#i-alert-circle"></use></svg><span>alert-circle</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-clock" xlink:href="#i-clock"></use></svg><span>clock</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-link-2" xlink:href="#i-link-2"></use></svg><span>link-2</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-bookmark" xlink:href="#i-bookmark"></use></svg><span>bookmark</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-corner-down-left" xlink:href="#i-corner-down-left"></use></svg><span>corner-down-left</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-message-square-plus" xlink:href="#i-message-square-plus"></use></svg><span>message-square-plus</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-panel-left" xlink:href="#i-panel-left"></use></svg><span>panel-left</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check-check" xlink:href="#i-check-check"></use></svg><span>check-check</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-arrow-up" xlink:href="#i-arrow-up"></use></svg><span>arrow-up</span></div>
+      <div class="icon-cell"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-message-square" xlink:href="#i-message-square"></use></svg><span>message-square</span></div>
+    </div>
+  </section>
+
+  <section id="rules">
+    <div class="section-head">
+      <span class="section-no">07</span>
+      <h2 class="section-title">硬规则与已知冲突</h2>
+      <p class="section-note">这些是改前端时真正会拦住你的东西，不是风格建议。</p>
+    </div>
+    <div class="rule-grid">
+      <div class="rule-col">
+        <h3>lint:css 三条</h3>
+        <ul>
+          <li>token 块外禁止 hex</li>
+          <li>禁止 !important</li>
+          <li>禁止 linear-gradient</li>
+          <li>没有阴影的卡片 / 侧栏 / 输入框</li>
+          <li>图标只走内联 SVG</li>
+        </ul>
+      </div>
+      <div class="rule-col">
+        <h3>层叠顺序</h3>
+        <ul>
+          <li>815-1010 历史规则已被压掉</li>
+          <li>4891-4934 强制生效层：蓝气泡 / 圆头像</li>
+          <li>4962-5018 桌面阅读态：去头像、AI 卡片、用户改引言块（真正落地的样子）</li>
+          <li>5245-5312 移动端再覆盖一次</li>
+          <li>新规则只能写在 5313 之后</li>
+        </ul>
+      </div>
+      <div class="rule-col">
+        <h3>已知口径冲突</h3>
+        <ul>
+          <li>默认主题 dark 与 R10 的 system 不一致</li>
+          <li>system 不监听 matchMedia（main.ts:256-260）</li>
+          <li>移动端 `.composer-send` 选择器不存在</li>
+          <li>引用角标有 `.citation` / `.cite-mark` 两套</li>
+        </ul>
+      </div>
+    </div>
+    <pre class="code-block" style="margin-top:18px"><code>npm run lint:css
+npm run typecheck
+npm run build:web
+npm run build:tauri-web</code></pre>
+  </section>
+
+  <footer>
+    design/chat-ui · 预览页无外部依赖 · 图标 Lucide ISC（icons/LICENSE-lucide.txt）· 视觉口径见 stitch/design-systems
+  </footer>
+</main>
+
+<!-- Lucide 图标子集（ISC License，见 LICENSE-lucide.txt）。由 build-icons.py 生成，勿手改。 -->
+<!-- Lucide 图标子集（ISC License，见 LICENSE-lucide.txt）。由 build-icons.py 生成，勿手改。 -->
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:none">
+  <symbol id="i-alert-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <line x1="12" x2="12" y1="8" y2="12" /> <line x1="12" x2="12.01" y1="16" y2="16" /></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14" /> <path d="m19 12-7 7-7-7" /></symbol>
+  <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7" /> <path d="M12 19V5" /></symbol>
+  <symbol id="i-bookmark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z" /></symbol>
+  <symbol id="i-check-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 7 17l-5-5" /> <path d="m22 10-7.5 7.5L13 16" /></symbol>
+  <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10" /> <polyline points="12 6 12 12 16 14" /></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2" ry="2" /> <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" /></symbol>
+  <symbol id="i-corner-down-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20" /> <path d="M20 4v7a4 4 0 0 1-4 4H4" /></symbol>
+  <symbol id="i-link-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 17H7A5 5 0 0 1 7 7h2" /> <path d="M15 7h2a5 5 0 1 1 0 10h-2" /> <line x1="8" x2="16" y1="12" y2="12" /></symbol>
+  <symbol id="i-loader-circle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-6.219-8.56" /></symbol>
+  <symbol id="i-message-square-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /> <path d="M12 7v6" /> <path d="M9 10h6" /></symbol>
+  <symbol id="i-message-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></symbol>
+  <symbol id="i-more-horizontal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1" /> <circle cx="19" cy="12" r="1" /> <circle cx="5" cy="12" r="1" /></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /> <path d="M9 3v18" /></symbol>
+  <symbol id="i-paperclip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13.234 20.252 21 12.3" /> <path d="m16 6-8.414 8.586a2 2 0 0 0 0 2.828 2 2 0 0 0 2.828 0l8.414-8.586a4 4 0 0 0 0-5.656 4 4 0 0 0-5.656 0l-8.415 8.585a6 6 0 1 0 8.486 8.486" /></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" /> <path d="m15 5 4 4" /></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" /> <path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z" /></symbol>
+  <symbol id="i-refresh-cw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /> <path d="M21 3v5h-5" /> <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /> <path d="M8 16H3v5" /></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /> <path d="m21.854 2.147-10.94 10.939" /></symbol>
+  <symbol id="i-share-2" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3" /> <circle cx="6" cy="12" r="3" /> <circle cx="18" cy="19" r="3" /> <line x1="8.59" x2="15.42" y1="13.51" y2="17.49" /> <line x1="15.41" x2="8.59" y1="6.51" y2="10.49" /></symbol>
+  <symbol id="i-square" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" /></symbol>
+  <symbol id="i-thumbs-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 14V2" /> <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" /></symbol>
+  <symbol id="i-thumbs-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 10v12" /> <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" /></symbol>
+</svg>
+
+<script>
+(function () {
+  var themeSwitch = document.getElementById("theme-switch");
+  var styleSwitch = document.getElementById("style-switch");
+  var frame = document.getElementById("chat-frame");
+  var note = document.getElementById("chat-mode-note");
+  var baselineNote = "当前风格：基线（桌面阅读态终态 styles.css:4962-5018：头像隐藏，AI 卡片在 message-body，用户为右侧主色线引言块）。";
+  var notes = {
+    baseline: baselineNote,
+    editorial: "当前风格：editorial —— AI 回答无容器、正文 15px/1.9、宽度 720px。",
+    quiet: "当前风格：quiet —— 用户气泡改描边，AI 极浅底，主色只留给操作。",
+    trace: "当前风格：trace —— 两侧透明底 + 1px 边框，零填充。",
+    compact: "当前风格：compact —— 间距 18px、行高 1.7、字号 14px。"
+  };
+
+  function pressGroup(group, attr, value) {
+    Array.prototype.forEach.call(group.querySelectorAll("button"), function (btn) {
+      btn.setAttribute("aria-pressed", String(btn.getAttribute(attr) === value));
+    });
+  }
+
+  themeSwitch.addEventListener("click", function (event) {
+    var btn = event.target.closest("button[data-theme-value]");
+    if (!btn) return;
+    var value = btn.getAttribute("data-theme-value");
+    document.documentElement.setAttribute("data-theme", value);
+    pressGroup(themeSwitch, "data-theme-value", value);
+  });
+
+  styleSwitch.addEventListener("click", function (event) {
+    var btn = event.target.closest("button[data-style-value]");
+    if (!btn) return;
+    var value = btn.getAttribute("data-style-value");
+    if (value === "baseline") {
+      frame.removeAttribute("data-chat-style");
+    } else {
+      frame.setAttribute("data-chat-style", value);
+    }
+    note.textContent = notes[value] || baselineNote;
+    pressGroup(styleSwitch, "data-style-value", value);
+  });
+})();
+</script>
+</body>
+</html>

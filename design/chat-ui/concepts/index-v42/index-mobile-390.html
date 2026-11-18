@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="verdigris">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>INDEX · 移动 390 概念板</title>
+<style>
+  :root{
+    --bg:#e7e5df; --panel:#f2f0e9; --panel-2:#fbfaf6; --ink:#191b1b; --ink-2:#444a48;
+    --muted:#6c7270; --rule:#cfccc2; --rule-strong:#b4b1a7; --accent:#1e6b5a;
+    --accent-ink:#124a3e; --accent-soft:#d8e7e1; --mark:#a8553a;
+    --font-ui:"Inter","Helvetica Neue",system-ui,"PingFang SC","Microsoft YaHei",sans-serif;
+    --font-display:"Arial Narrow","Helvetica Neue Condensed",var(--font-ui);
+    --font-mono:ui-monospace,"SFMono-Regular","Cascadia Mono",monospace;
+  }
+  html[data-theme="dark"]{
+    --bg:#0f1213; --panel:#15191a; --panel-2:#1b2021; --ink:#e7e5de; --ink-2:#bec3bf;
+    --muted:#8b928e; --rule:#262c2d; --rule-strong:#394142; --accent:#74c2ab;
+    --accent-ink:#a9dccb; --accent-soft:#17322c; --mark:#d08a6e;
+  }
+  html[data-accent="rust"]{ --accent:#9c4a2f; --accent-ink:#6f3320; --accent-soft:#efded5; }
+  html[data-accent="rust"][data-theme="dark"]{ --accent:#d98b6c; --accent-ink:#efbda7; --accent-soft:#35231c; }
+  html[data-accent="indigo"]{ --accent:#33518c; --accent-ink:#22355c; --accent-soft:#dde5f2; }
+  html[data-accent="indigo"][data-theme="dark"]{ --accent:#8fa8dd; --accent-ink:#bccbee; --accent-soft:#1b2434; }
+  html[data-accent="ochre"]{ --accent:#8a6a1f; --accent-ink:#5f4913; --accent-soft:#ece2c8; }
+  html[data-accent="ochre"][data-theme="dark"]{ --accent:#d2b36a; --accent-ink:#e6d2a4; --accent-soft:#302917; }
+
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:var(--font-ui);font-size:14px;line-height:1.6;padding:40px 34px 90px}
+  body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.45;background-image:radial-gradient(color-mix(in srgb,var(--ink) 7%,transparent) .5px,transparent .6px);background-size:3px 3px}
+  .head{max-width:1300px;margin:0 auto 26px;display:flex;align-items:flex-end;justify-content:space-between;gap:20px}
+  .head h1{font-family:var(--font-display);font-size:38px;line-height:1;letter-spacing:-.02em;font-weight:800}
+  .head p{font-family:var(--font-mono);font-size:10.5px;color:var(--muted);max-width:560px;line-height:1.7}
+  .stage{max-width:1300px;margin:0 auto;display:flex;gap:34px;align-items:flex-start;justify-content:center;flex-wrap:wrap}
+  .col{display:flex;flex-direction:column;gap:12px;align-items:center}
+  .col .cap{font-family:var(--font-mono);font-size:9.5px;color:var(--muted);letter-spacing:.08em;text-align:left;width:390px;display:flex;justify-content:space-between}
+
+  /* 手机外框 */
+  .phone{width:390px;height:844px;background:var(--panel);border:1px solid var(--rule-strong);position:relative;overflow:hidden;display:flex;flex-direction:column}
+  .notch{position:absolute;top:9px;left:50%;transform:translateX(-50%);width:64px;height:5px;background:color-mix(in srgb,var(--ink) 30%,transparent);border-radius:6px;z-index:3}
+  .status{display:flex;justify-content:space-between;padding:10px 18px 2px;font-family:var(--font-mono);font-size:9.5px;color:var(--muted)}
+  .status b{color:var(--ink);font-weight:500}
+
+  /* 顶栏 */
+  .top{display:flex;align-items:center;gap:10px;padding:10px 16px 12px;border-bottom:1px solid var(--rule)}
+  .top .menu{width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--rule);color:var(--ink-2)}
+  .top .menu i{display:block;width:12px;height:1px;background:currentColor;box-shadow:0 4px 0 currentColor,0 -4px 0 currentColor}
+  .top .name{font-family:var(--font-display);font-size:17px;letter-spacing:-.01em;font-weight:800}
+  .top .cn{font-family:var(--font-mono);font-size:9px;color:var(--muted);letter-spacing:.2em}
+  .top .act{margin-left:auto;display:flex;gap:6px}
+  .top .act span{width:26px;height:26px;display:grid;place-items:center;border:1px solid var(--rule);font-family:var(--font-mono);font-size:10px;color:var(--muted)}
+
+  /* 记录头 */
+  .rec{padding:16px 16px 0}
+  .rec .k{font-family:var(--font-mono);font-size:9px;letter-spacing:.12em;color:var(--accent-ink);display:flex;gap:7px;align-items:center}
+  .rec .k .bar{width:14px;height:1px;background:var(--accent)}
+  .rec h2{font-family:var(--font-display);font-size:26px;line-height:1.14;letter-spacing:-.01em;font-weight:800;margin:7px 0 8px}
+  .rec .m{display:flex;flex-wrap:wrap;gap:8px;font-family:var(--font-mono);font-size:9px;color:var(--muted)}
+  .rec .m b{color:var(--ink-2);font-weight:500}
+  .punch{display:flex;gap:3px;padding:9px 0;margin-top:12px;border-top:1px solid var(--rule-strong);border-bottom:1px solid var(--rule);overflow:hidden}
+  .punch i{width:7px;height:7px;border:1px solid var(--rule-strong);border-radius:50%;flex:0 0 auto}
+  .punch i.on{background:color-mix(in srgb,var(--ink) 65%,transparent);border-color:transparent}
+  .punch i.a{background:var(--accent);border-color:var(--accent)}
+
+  /* 消息 */
+  .thread{flex:1;overflow:auto;padding:0 16px 16px}
+  .msg{padding:16px 0;border-bottom:1px solid var(--rule);display:grid;grid-template-columns:28px 1fr;gap:8px}
+  .msg .g{font-family:var(--font-mono);font-size:9px;color:var(--muted);padding-top:2px}
+  .msg .who{display:flex;gap:6px;align-items:center;font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-bottom:5px}
+  .msg .who .b{border:1px solid var(--accent);color:var(--accent-ink);padding:0 3px;font-size:8.5px}
+  .msg .tx{font-size:13.5px;line-height:1.8;max-width:31em}
+  .me{margin-left:auto;max-width:300px;border-left:2px solid var(--ink);padding-left:10px;font-size:13px;color:var(--ink-2)}
+  .me .who{justify-content:flex-end}
+  .src{border:1px solid var(--rule-strong);background:var(--panel-2);padding:9px 10px;margin-top:10px}
+  .src .s{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);display:flex;justify-content:space-between}
+  .src .t{font-size:11.5px;font-weight:600;margin-top:4px;line-height:1.4}
+  .src .u{font-family:var(--font-mono);font-size:8.5px;color:var(--accent-ink);margin-top:3px}
+
+  /* Composer */
+  .composer{padding:9px 12px 10px;border-top:1px solid var(--rule-strong);background:var(--panel)}
+  .box{border:1px solid var(--rule);background:var(--panel-2);padding:8px 9px}
+  .box .ph{font-size:12.5px;color:var(--muted);min-height:32px}
+  .box .bar{display:flex;align-items:center;gap:5px;border-top:1px solid var(--rule);padding-top:7px;margin-top:4px}
+  .box .bar .cap{width:auto;font-family:var(--font-mono);font-size:8.5px;border:1px solid var(--accent);color:var(--accent-ink);background:var(--accent-soft);padding:3px 6px;line-height:1;flex:0 0 auto;display:inline-flex;align-items:center}
+  .box .bar .mic{width:26px;height:26px;border:1px solid var(--rule-strong);display:grid;place-items:center;font-size:11px;color:var(--ink-2)}
+  .box .bar .send{margin-left:auto;background:var(--accent);color:var(--panel-2);font-family:var(--font-mono);font-size:9.5px;padding:6px 9px;white-space:nowrap}
+  html[data-theme="dark"] .box .bar .send{color:#0f1213}
+
+  /* 底部导航 */
+  .tabbar{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--rule);background:var(--panel)}
+  .tab{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 10px;font-size:10.5px;color:var(--muted);position:relative}
+  .tab b{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);font-weight:400;letter-spacing:.1em}
+  .tab.on{color:var(--ink)}
+  .tab.on::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);width:14px;height:2px;background:var(--accent)}
+  .tab.on b{color:var(--accent-ink)}
+
+  /* 阅读视图：整页 */
+  .read{flex:1;display:flex;flex-direction:column;background:var(--panel-2)}
+  .read .rh{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--rule);font-family:var(--font-mono);font-size:9px;color:var(--muted)}
+  .read .rh .back{font-size:12px;color:var(--ink-2)}
+  .read .rh .mid{margin:0 auto;letter-spacing:.1em;color:var(--ink-2)}
+  .read .body{flex:1;overflow:auto;padding:18px 20px 0}
+  .read h3{font-family:var(--font-display);font-size:26px;line-height:1.18;font-weight:800;letter-spacing:-.01em;margin-bottom:8px}
+  .read .meta{font-family:var(--font-mono);font-size:9px;color:var(--muted);display:flex;gap:8px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--rule)}
+  .read .txt{font-size:15.5px;line-height:1.95;padding-top:14px}
+  .read .txt p+p{margin-top:11px}
+  .read .txt .cite{font-family:var(--font-mono);font-size:8.5px;vertical-align:super;color:var(--accent-ink);border:1px solid var(--accent);padding:0 2px}
+  .tts{display:flex;align-items:center;gap:9px;border-top:1px solid var(--rule-strong);padding:10px 16px 12px;background:var(--panel)}
+  .tts .play{width:30px;height:30px;border:1px solid var(--accent);display:grid;place-items:center;color:var(--accent-ink);font-size:11px}
+  .tts .mid{flex:1}
+  .tts .mid .line{height:2px;background:var(--rule-strong);position:relative}
+  .tts .mid .line i{position:absolute;left:0;top:0;height:2px;width:38%;background:var(--accent)}
+  .tts .mid .lbl{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:8.5px;color:var(--muted);margin-top:5px}
+  .tts .voice{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);border:1px solid var(--rule);padding:2px 5px}
+
+  /* 设置 */
+  .set{flex:1;overflow:auto;padding-bottom:8px}
+  .set .head2{padding:11px 16px 9px;border-bottom:1px solid var(--rule)}
+  .set .head2 h3{font-family:var(--font-display);font-size:22px;font-weight:800;letter-spacing:-.01em}
+  .set .head2 p{font-family:var(--font-mono);font-size:9px;color:var(--muted);margin-top:2px}
+  .group{padding:14px 16px 4px}
+  .group .gt{display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:8.5px;letter-spacing:.1em;color:var(--muted);border-bottom:1px solid var(--rule);padding-bottom:5px}
+  .row{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--rule)}
+  .row .lab{font-size:12.5px}
+  .row .sub{font-family:var(--font-mono);font-size:8.5px;color:var(--muted);margin-top:1px}
+  .row .right{margin-left:auto;display:flex;align-items:center;gap:6px}
+  .sw2{width:30px;height:16px;border:1px solid var(--rule-strong);position:relative;background:var(--panel-2)}
+  .sw2.on{border-color:var(--accent);background:var(--accent-soft)}
+  .sw2 i{position:absolute;top:2px;left:2px;width:10px;height:10px;background:var(--muted)}
+  .sw2.on i{left:16px;background:var(--accent)}
+  .chips{display:flex;gap:4px}
+  .chips span{width:12px;height:12px;border:1px solid var(--rule-strong)}
+  .chips .a1{background:var(--accent)}
+  .chips .a2{background:#9c4a2f}
+  .chips .a3{background:#33518c}
+  .chips .a4{background:#8a6a1f}
+  .val{font-family:var(--font-mono);font-size:9px;color:var(--muted)}
+  .note{margin:10px 16px 16px;border:1px solid var(--rule);padding:9px 10px;font-family:var(--font-mono);font-size:8.5px;color:var(--muted);line-height:1.7}
+
+  /* 控制条 */
+  .proto{position:static;max-width:1300px;margin:0 auto 16px;display:flex;align-items:center;gap:8px;background:var(--panel-2);border:1px solid var(--rule-strong);padding:7px 9px;font-family:var(--font-mono);font-size:9.5px;color:var(--muted)}
+  .proto button{border:1px solid var(--rule);background:transparent;color:var(--ink-2);font:inherit;padding:3px 6px;cursor:pointer}
+  .proto .sep{width:1px;height:14px;background:var(--rule)}
+</style>
+</head>
+<body>
+<div class="proto">
+  <span>原型控制</span>
+  <button type="button" id="theme">暗色</button>
+  <span class="sep"></span>
+  <button type="button" data-acc="rust">铁锈</button>
+  <button type="button" data-acc="indigo">靛蓝</button>
+  <button type="button" data-acc="ochre">赭石</button>
+  <span class="sep"></span>
+  <span>点按钮切换主题与强调色，仅用于评审</span>
+</div>
+
+<div class="head">
+  <div>
+    <h1>INDEX · 移动端 390 × 844</h1>
+    <p>同一套索引语言压到单栏：记录头保留编号与打孔条，正文按「页」排版，能力入口收进 Composer 与设置。</p>
+  </div>
+  <p>A 对话 ／ B 阅读 ／ C 设置</p>
+</div>
+
+<div class="stage">
+  <!-- ========== A 对话 ========== -->
+  <div class="col">
+    <div class="cap"><span>A · 对话（单栏 + 抽屉）</span><span>0417</span></div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="status"><b>14:31</b><span>5G · 87%</span></div>
+      <div class="top">
+        <div class="menu"><i></i></div>
+        <div><div class="name">INDEX</div><div class="cn">索引馆</div></div>
+        <div class="act"><span>⌕</span><span>＋</span></div>
+      </div>
+
+      <div class="rec">
+        <div class="k"><span class="bar"></span>DS · 11-18 · 直连</div>
+        <h2>V4.1 Flash 的能力边界在哪里</h2>
+        <div class="m"><span>编号 <b>DS-2611-0417</b></span><span>12 条</span><span>6 来源</span></div>
+        <div class="punch" aria-hidden="true">
+          <i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i class="on"></i><i class="a"></i><i class="on"></i><i></i><i class="on"></i><i></i><i class="on"></i><i></i><i></i><i class="on"></i><i class="on"></i><i></i><i class="on"></i>
+        </div>
+      </div>
+
+      <div class="thread">
+        <div class="msg">
+          <div class="g">01</div>
+          <div>
+            <div class="who" style="justify-content:flex-end"><span>14:22</span><span>你</span></div>
+            <div class="me">V4.1 Flash 现在到底能不能直接读图？OCR 和视觉理解是同一件事吗？</div>
+          </div>
+        </div>
+
+        <div class="msg">
+          <div class="g">02</div>
+          <div>
+            <div class="who"><span>AI</span><span class="b">flash</span><span>14:23</span></div>
+            <div class="tx">能读图，但「读图」和「识别文字」是两条通道：图片以 image_url 进入上下文，OCR 会把整页版式拆成可检索文本。</div>
+            <div class="src">
+              <div class="s"><span>api-docs.deepseek.com</span><span>[1]</span></div>
+              <div class="t">全家桶应用 API：文件输入与图像理解</div>
+              <div class="u">打开原文 ↗</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="msg" style="border-bottom:0">
+          <div class="g">03</div>
+          <div>
+            <div class="who"><span>AI</span><span class="b">flash</span><span>14:24</span></div>
+            <div class="tx">所以截图问布局问题用视觉理解；整份 PDF 变档案用 OCR，再把文本回填进对话。</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="composer">
+        <div class="box">
+          <div class="ph">追问，或拖入一张截图…</div>
+          <div class="bar">
+            <span class="cap">联网</span>
+            <span class="mic">◉</span>
+            <span class="send">发送</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab on"><span>对话</span><b>01</b></div>
+        <div class="tab"><span>检索</span><b>02</b></div>
+        <div class="tab"><span>洞察</span><b>03</b></div>
+        <div class="tab"><span>设置</span><b>04</b></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== B 阅读 ========== -->
+  <div class="col">
+    <div class="cap"><span>B · 阅读（连续朗读）</span><span>04 / 05</span></div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="status"><b>14:35</b><span>5G · 86%</span></div>
+      <div class="read">
+        <div class="rh"><span class="back">←</span><span class="mid">阅读 · 04</span><span>⋯</span></div>
+        <div class="body">
+          <div style="font-family:var(--font-mono);font-size:8.5px;letter-spacing:.12em;color:var(--accent-ink);margin-bottom:7px">DS · 2026-11-18</div>
+          <h3>能力边界：读图、识字、听与说</h3>
+          <div class="meta"><span>deepseek-flash</span><span>14:22</span><span>6 来源</span></div>
+          <div class="txt">
+            <p>能读图，但「读图」和「识别文字」是两条不同的通道。</p>
+            <p>视觉理解走对话接口本身：图片以 image_url 形式进入上下文，模型直接描述画面、比较截图、读图表；文字识别则更适合走独立的 OCR 接口，它会把整页版式拆成可检索的文本，还会给出页码<span class="cite">1</span>。</p>
+            <p>所以截图里问「这个按钮为什么叠住了」，用视觉理解；整份 PDF 要变成可检索档案，用 OCR，再回填到对话。</p>
+            <p>语音分三步：录音转写 → 文本进对话 → 整理成待办。ASR 单段上限 120 秒，长录音会被切段，转写结果按段拼接<span class="cite">2</span>。</p>
+          </div>
+        </div>
+        <div class="tts">
+          <div class="play">▶</div>
+          <div class="mid">
+            <div class="line"><i></i></div>
+            <div class="lbl"><span>02:14 / 05:38</span><span>stella</span></div>
+          </div>
+          <span class="voice">1.0×</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========== C 设置 ========== -->
+  <div class="col">
+    <div class="cap"><span>C · 设置（外观与能力）</span><span>04</span></div>
+    <div class="phone">
+      <div class="notch"></div>
+      <div class="status"><b>14:38</b><span>5G · 85%</span></div>
+      <div class="top">
+        <div class="menu"><i></i></div>
+        <div><div class="name">设置</div><div class="cn">本机 · v4.2.0</div></div>
+        <div class="act"><span>×</span></div>
+      </div>
+
+      <div class="set">
+        <div class="head2"><h3>外观与能力</h3><p>改动即时生效，不写「保存」按钮</p></div>
+
+        <div class="group">
+          <div class="gt"><span>01 外观</span><span>ARCHIVE</span></div>
+          <div class="row"><div><div class="lab">视觉体系</div><div class="sub">archive · 索引语言</div></div><div class="right"><span class="val">v4.2</span></div></div>
+          <div class="row"><div><div class="lab">强调色</div><div class="sub">铜绿 / 铁锈 / 靛蓝 / 赭石</div></div><div class="right"><div class="chips"><span class="a1"></span><span class="a2"></span><span class="a3"></span><span class="a4"></span></div></div></div>
+          <div class="row"><div><div class="lab">纸纹</div><div class="sub">颗粒感 / 纯色</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+          <div class="row" style="border-bottom:0"><div><div class="lab">密度</div><div class="sub">舒展 / 紧凑</div></div><div class="right"><div class="sw2"><i></i></div></div></div>
+        </div>
+
+        <div class="group">
+          <div class="gt"><span>02 模型</span><span>DEEPSEEK</span></div>
+          <div class="row"><div><div class="lab">直连模型</div><div class="sub">deepseek-flash</div></div><div class="right"><span class="val">已连接</span></div></div>
+          <div class="row" style="border-bottom:0"><div><div class="lab">思考模式</div><div class="sub">深度搜索需要</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+        </div>
+
+        <div class="group">
+          <div class="gt"><span>03 能力</span><span>仅 DEEPSEEK</span></div>
+          <div class="row"><div><div class="lab">联网搜索</div><div class="sub">含来源卡与角标</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+          <div class="row"><div><div class="lab">阅读链接</div><div class="sub">打开原文并总结</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+          <div class="row"><div><div class="lab">图片与 OCR</div><div class="sub">≤4 张 · 原图入库</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+          <div class="row" style="border-bottom:0"><div><div class="lab">语音</div><div class="sub">朗读 stella · 录音 ≤110 秒</div></div><div class="right"><div class="sw2 on"><i></i></div></div></div>
+        </div>
+
+        <div class="note">能力调用会计费，这里只记录次数，不显示金额。语音与图片只在本机留档。</div>
+      </div>
+
+      <div class="tabbar">
+        <div class="tab"><span>对话</span><b>01</b></div>
+        <div class="tab"><span>检索</span><b>02</b></div>
+        <div class="tab"><span>洞察</span><b>03</b></div>
+        <div class="tab on"><span>设置</span><b>04</b></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const themeBtn = document.getElementById('theme');
+  themeBtn.addEventListener('click', () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme === 'dark';
+    root.dataset.theme = dark ? 'light' : 'dark';
+    themeBtn.textContent = dark ? '暗色' : '亮色';
+  });
+  document.querySelectorAll('[data-acc]').forEach(b => b.addEventListener('click', () => {
+    document.documentElement.dataset.accent = b.dataset.acc;
+  }));
+</script>
+</body>
+</html>
