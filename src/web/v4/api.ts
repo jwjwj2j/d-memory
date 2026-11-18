@@ -197,7 +197,7 @@ export async function streamCompletion(
         authorization: `Bearer ${config.apiKey.trim()}`,
       },
       body: JSON.stringify({
-        model: config.model.trim() || "deepseek-chat",
+        model: config.model.trim() || "deepseek-flash",
         messages,
         stream: true,
         stream_options: { include_usage: true },
@@ -276,7 +276,7 @@ export async function completeOnce(
         authorization: `Bearer ${config.apiKey.trim()}`,
       },
       body: JSON.stringify({
-        model: config.model.trim() || "deepseek-chat",
+        model: config.model.trim() || "deepseek-flash",
         messages,
         stream: false,
         temperature: 0.2,

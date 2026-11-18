@@ -52,13 +52,13 @@ function conversation(
           id: "demo-alt-1",
           content: "重点是「可解释的记忆」：不要把所有历史一次性塞给模型，而是让每次回答都能说明参考了哪两篇本地记录，并允许用户回看原文。",
           createdAt: created + 3 * 90_000 + 30_000,
-          model: "deepseek-chat",
+          model: "deepseek-flash",
         },
         {
           id: "demo-alt-2",
           content: "重点有三条：本地优先、按需检索、引用可回溯。做到这三点，用户才会信任这个记忆库。",
           createdAt: created + 3 * 90_000 + 40_000,
-          model: "deepseek-chat",
+          model: "deepseek-flash",
         },
       ];
       assistants[3].activeVariant = 0;
@@ -77,7 +77,7 @@ function conversation(
     title,
     platform: platformById[id] ?? ("deepseek" as ChatPlatform),
     source: "import",
-    model: "deepseek-chat",
+    model: "deepseek-flash",
     messages,
     createdAt: created,
     updatedAt: messages[messages.length - 1]?.createdAt ?? created,

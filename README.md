@@ -76,7 +76,7 @@ npm run build:web
       "alias": "DeepSeek 主力",
       "baseUrl": "https://api.deepseek.com",
       "apiKey": "sk-...",
-      "model": "deepseek-chat",
+      "model": "deepseek-flash",
       "status": "ok",
       "lastTestedAt": 1730000000000
     }

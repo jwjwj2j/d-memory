@@ -77,6 +77,9 @@ interface ChartPalette {
   emptyCell: string;
   cellBorder: string;
   emptyText: string;
+  accent: string;
+  accentStrong: string;
+  accentSoft: string;
 }
 
 export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
@@ -85,16 +88,33 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
 
   function palette(): ChartPalette {
     const light = host.theme() === "light";
+    const style = getComputedStyle(document.documentElement);
+    const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     return {
       light,
-      chartText: light ? "#6B7280" : "#8B949E",
-      tooltipBg: light ? "#FFFFFF" : "#1C212B",
-      tooltipBorder: light ? "#E5E7EB" : "#30363D",
-      tooltipText: light ? "#111827" : "#E6EDF3",
-      emptyCell: light ? "#F3F4F6" : "rgba(139,148,158,.10)",
-      cellBorder: light ? "#E5E7EB" : "rgba(48,54,61,.6)",
-      emptyText: light ? "#9CA3AF" : "#6E7681",
+      chartText: token("--text-muted", light ? "#565c59" : "#9aa19d"),
+      tooltipBg: token("--panel-soft", light ? "#fbfaf6" : "#1b2021"),
+      tooltipBorder: token("--border", light ? "#cfccc2" : "#262c2d"),
+      tooltipText: token("--text", light ? "#191b1b" : "#e7e5de"),
+      emptyCell: token("--panel", light ? "#f2f0e9" : "#15191a"),
+      cellBorder: token("--border", light ? "#cfccc2" : "#262c2d"),
+      emptyText: token("--text-muted", light ? "#565c59" : "#9aa19d"),
+      accent: token("--accent", light ? "#1e6b5a" : "#74c2ab"),
+      accentStrong: token("--accent-strong", light ? "#124a3e" : "#a9dccb"),
+      accentSoft: token("--accent-soft", light ? "#d8e7e1" : "#17322c"),
     };
+  }
+
+  /** ECharts 的 canvas 只吃具体颜色：把 token 的十六进制换成带透明度的 rgba。 */
+  function alphaColor(color: string, alpha: number): string {
+    const hex = color.replace("#", "");
+    if (/^[0-9a-f]{6}$/i.test(hex)) {
+      const r = Number.parseInt(hex.slice(0, 2), 16);
+      const g = Number.parseInt(hex.slice(2, 4), 16);
+      const b = Number.parseInt(hex.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+    return color;
   }
 
   function filteredConversations(): UniversalConversation[] {
@@ -176,10 +196,10 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
         min: 0,
         max: maxCount,
         pieces: [
-          { min: 1, max: at(0.2), color: "rgba(77,107,254,.15)" },
-          { min: at(0.2) + 1, max: at(0.4), color: "rgba(77,107,254,.30)" },
-          { min: at(0.4) + 1, max: at(0.6), color: "rgba(77,107,254,.50)" },
-          { min: at(0.6) + 1, color: "rgba(77,107,254,.80)" },
+          { min: 1, max: at(0.2), color: alphaColor(p.accent, 0.14) },
+          { min: at(0.2) + 1, max: at(0.4), color: alphaColor(p.accent, 0.3) },
+          { min: at(0.4) + 1, max: at(0.6), color: alphaColor(p.accent, 0.52) },
+          { min: at(0.6) + 1, color: alphaColor(p.accent, 0.82) },
         ],
       },
       calendar: {
@@ -209,10 +229,10 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
 
   function buildWordCloudOption(): echarts.EChartsOption {
     const p = palette();
-    // 单色阶：次文字 → 主色，禁止彩虹。
+    // 单色阶：次文字 → 主色，禁止彩虹；跟随当前强调色。
     const scaleColors = p.light
-      ? ["#9CA3AF", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"]
-      : ["#6E7681", "#A9B8FF", "#7D92FE", "#4D6BFE", "#3F5BE8"];
+      ? [p.emptyText, alphaColor(p.accent, 0.3), alphaColor(p.accent, 0.52), alphaColor(p.accent, 0.76), p.accentStrong]
+      : [p.emptyText, alphaColor(p.accent, 0.32), alphaColor(p.accent, 0.54), alphaColor(p.accent, 0.78), p.accentStrong];
     const words = keywordWords();
     if (words.length === 0) {
       return {
@@ -297,7 +317,7 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
       xAxis: {
         type: "value",
         axisLabel: { color: textColor, fontSize: 10 },
-        splitLine: { lineStyle: { color: p.light ? "#F3F4F6" : "rgba(48,54,61,.45)" } },
+        splitLine: { lineStyle: { color: alphaColor(p.cellBorder, p.light ? 0.4 : 0.45) } },
       },
       yAxis: {
         type: "category",
@@ -313,7 +333,7 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
           data: words.map((word) => Number(word.score.toFixed(1))),
           barWidth: 10,
           label: { show: true, position: "right", color: textColor, fontSize: 10 },
-          itemStyle: { color: "rgba(77,107,254,.55)", borderRadius: [0, 4, 4, 0] },
+          itemStyle: { color: alphaColor(p.accent, 0.55), borderRadius: [0, 4, 4, 0] },
         },
       ],
     };

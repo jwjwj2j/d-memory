@@ -1,5 +1,5 @@
 /**
- * 内联 Lucide 图标（16px / stroke 2）。不引入外部字体或图标包，
+ * 内联 Lucide 图标（16px / stroke 1.7）。不引入外部字体或图标包，
  * 保证单文件网页版与 Tauri 离线环境下都能正常渲染。
  */
 export type IconName =
@@ -91,7 +91,7 @@ const ICONS: Record<IconName, string> = {
 
 export function icon(name: IconName, className = ""): string {
   const cls = ["icon", className].filter(Boolean).join(" ");
-  return `<svg class="${cls}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
+  return `<svg class="${cls}" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${ICONS[name]}</svg>`;
 }
 
 const CATEGORY_ICONS: Record<string, IconName> = {

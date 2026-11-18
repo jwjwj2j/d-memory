@@ -1,14 +1,15 @@
 <!doctype html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="dark" data-visual="index" data-accent="verdigris" data-paper="grain" data-density="comfortable" data-corners="sharp" data-motion="full">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <title>AI 记忆中枢 · Memory Terminal</title>
     <link rel="stylesheet" href="./v4/styles.css" />
   </head>
   <body>
-    <div id="boot-skeleton" class="boot-skeleton hidden" aria-hidden="true">
+    <!-- 启动骨架：默认可见，首屏数据就绪（或初始化失败）后由 main.ts 加 hidden 移除 -->
+    <div id="boot-skeleton" class="boot-skeleton" aria-hidden="true">
       <div class="boot-skeleton-side"></div>
       <div class="boot-skeleton-main">
         <span class="skeleton-line w-40"></span>
@@ -42,7 +43,16 @@
       </div>
     </div>
 
-    <div id="app">
+    <!-- 壁纸层：纯装饰、不接收事件；垫在 #app 之下，换壳时不重建。 -->
+    <div id="wallpaper-layer" aria-hidden="true">
+      <div class="wallpaper-frame" data-wallpaper-frame="a"></div>
+      <div class="wallpaper-frame" data-wallpaper-frame="b"></div>
+      <div class="wallpaper-veil"></div>
+    </div>
+
+    <!-- data-shell 由 platform.ts 启动时判定并写入；data-mobile-chat 只在移动壳设置，
+         仅作为豆包式样式的迁移开关，不再参与结构判定。 -->
+    <div id="app" data-shell="desktop">
       <!-- 侧边栏：纯色平面 + 1px 右边框，外观全部由 styles.css 的 token 决定 -->
       <aside class="sidebar flex min-h-0 min-w-0 flex-col overflow-hidden" id="sidebar">
         <header class="sidebar-top relative flex h-16 shrink-0 items-center justify-between gap-3 px-4">
@@ -91,6 +101,33 @@
             <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>
           </button>
         </div>
+
+        <nav class="side-nav" aria-label="视图导航">
+          <button type="button" class="side-nav-item is-active" data-view-kind="conversation" title="对话">
+            <span class="side-nav-index">01</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span class="side-nav-label">对话</span>
+            <span class="side-nav-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="side-nav-item" data-view-kind="search" title="检索">
+            <span class="side-nav-index">02</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="side-nav-label">检索</span>
+            <span class="side-nav-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="side-nav-item" data-view-kind="dashboard" title="洞察">
+            <span class="side-nav-index">03</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17v-4"/><path d="M13 17V8"/><path d="M18 17v-7"/></svg>
+            <span class="side-nav-label">洞察</span>
+            <span class="side-nav-dot" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="side-nav-item" data-view-kind="settings" title="设置">
+            <span class="side-nav-index">04</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+            <span class="side-nav-label">设置</span>
+            <span class="side-nav-dot" aria-hidden="true"></span>
+          </button>
+        </nav>
 
         <div id="select-mode-slot" hidden>
           <button id="select-mode-button" class="history-tool-button" type="button" aria-pressed="false" title="选择模式" aria-label="选择模式">
@@ -153,15 +190,11 @@
           <button type="button" data-window-action="close" aria-label="关闭">×</button>
         </div>
         <div class="panels" id="panels"></div>
-
-        <!-- 阅读页右侧悬浮胶囊：对话模式 ↔ 阅读模式 -->
-        <button id="mobile-mode-toggle" class="mode-capsule" type="button" aria-label="切换阅读模式" title="切换阅读模式" hidden>
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-        </button>
       </main>
     </div>
 
     <input id="file-input" type="file" accept=".json,.zip,application/json,application/zip" hidden />
+    <input id="wallpaper-file-input" type="file" accept="image/*" hidden />
 
     <div class="modal hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <section class="modal-card settings-card">
@@ -273,6 +306,58 @@
                   <button type="button" data-theme-mode="system">跟随系统</button>
                 </div>
               </article>
+              <article class="settings-card-block appearance-card" data-appearance-card>
+                <h3>视觉体系</h3>
+                <p class="settings-card-desc">INDEX 是暖纸索引馆；旧视觉保留一个版本可回退。切换即时生效，桌面与手机共用。</p>
+                <div class="appearance-group">
+                  <span class="appearance-label">视觉</span>
+                  <div class="appearance-segment" role="radiogroup" aria-label="视觉体系">
+                    <button type="button" data-visual-system="index">INDEX</button>
+                    <button type="button" data-visual-system="legacy">旧视觉</button>
+                  </div>
+                </div>
+                <div class="appearance-group">
+                  <span class="appearance-label">强调色</span>
+                  <div class="appearance-chips" role="radiogroup" aria-label="强调色">
+                    <button type="button" class="appearance-chip is-verdigris" data-appearance="accent" data-value="verdigris" aria-label="铜绿"></button>
+                    <button type="button" class="appearance-chip is-rust" data-appearance="accent" data-value="rust" aria-label="赭红"></button>
+                    <button type="button" class="appearance-chip is-indigo" data-appearance="accent" data-value="indigo" aria-label="靛蓝"></button>
+                    <button type="button" class="appearance-chip is-ochre" data-appearance="accent" data-value="ochre" aria-label="赭黄"></button>
+                  </div>
+                </div>
+                <div class="appearance-group">
+                  <span class="appearance-label">纸纹</span>
+                  <button type="button" class="appearance-switch" data-appearance="paper" data-value="grain" role="switch" aria-checked="true">
+                    <span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span>
+                    <span class="appearance-switch-copy">颗粒纸面</span>
+                  </button>
+                </div>
+                <div class="appearance-group">
+                  <span class="appearance-label">密度</span>
+                  <div class="appearance-segment" role="radiogroup" aria-label="密度">
+                    <button type="button" data-appearance="density" data-value="comfortable">舒展</button>
+                    <button type="button" data-appearance="density" data-value="compact">紧凑</button>
+                  </div>
+                </div>
+                <div class="appearance-group">
+                  <span class="appearance-label">圆角</span>
+                  <div class="appearance-segment" role="radiogroup" aria-label="圆角">
+                    <button type="button" data-appearance="corners" data-value="sharp">纸方</button>
+                    <button type="button" data-appearance="corners" data-value="soft">柔角</button>
+                  </div>
+                </div>
+                <div class="appearance-group">
+                  <span class="appearance-label">动效</span>
+                  <button type="button" class="appearance-switch" data-appearance="motion" data-value="full" role="switch" aria-checked="true">
+                    <span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span>
+                    <span class="appearance-switch-copy">保留过渡</span>
+                  </button>
+                </div>
+              </article>
+              <article class="settings-card-block">
+                <p class="settings-card-desc">静态图片 only；内置纹理或上传一张自定义图，可随时关闭。壁纸只在本机保存，不随备份或手机同步迁移。</p>
+                <div class="wallpaper-settings" data-wallpaper-settings="desktop"></div>
+              </article>
               <article class="settings-card-block">
                 <h3>Token 用量</h3>
                 <p class="settings-card-desc">仅在本机展示，不上报。</p>
@@ -360,7 +445,7 @@
           </div>
           <div class="field-group">
             <label class="field-label" for="provider-model">默认模型名</label>
-            <input id="provider-model" class="field-input" type="text" spellcheck="false" placeholder="deepseek-chat" />
+            <input id="provider-model" class="field-input" type="text" spellcheck="false" placeholder="deepseek-flash" />
           </div>
           <div class="settings-row">
             <button id="provider-test" class="button secondary" type="button">测试连接</button>
@@ -490,10 +575,48 @@
             <span class="mobile-card-meta">THEME</span>
           </header>
           <div class="mobile-theme-row">
-            <button class="mobile-theme-btn" data-theme-set="dark" type="button"><span>星辰</span><em>STARRY</em></button>
-            <button class="mobile-theme-btn" data-theme-set="light" type="button"><span>冬季</span><em>WINTER</em></button>
+            <button class="mobile-theme-btn" data-theme-set="dark" type="button"><span>暗色</span><em>DARK</em></button>
+            <button class="mobile-theme-btn" data-theme-set="light" type="button"><span>亮色</span><em>LIGHT</em></button>
             <button class="mobile-theme-btn" data-theme-set="system" type="button"><span>跟随系统</span><em>AUTO</em></button>
           </div>
+        </section>
+        <section class="mobile-settings-card appearance-card" data-appearance-card>
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
+            <h3>视觉体系</h3>
+            <span class="mobile-card-meta">INDEX</span>
+          </header>
+          <div class="appearance-group">
+            <span class="appearance-label">视觉</span>
+            <div class="appearance-segment" role="radiogroup" aria-label="视觉体系">
+              <button type="button" data-visual-system="index">INDEX</button>
+              <button type="button" data-visual-system="legacy">旧视觉</button>
+            </div>
+          </div>
+          <div class="appearance-group">
+            <span class="appearance-label">强调色</span>
+            <div class="appearance-chips" role="radiogroup" aria-label="强调色">
+              <button type="button" class="appearance-chip is-verdigris" data-appearance="accent" data-value="verdigris" aria-label="铜绿"></button>
+              <button type="button" class="appearance-chip is-rust" data-appearance="accent" data-value="rust" aria-label="赭红"></button>
+              <button type="button" class="appearance-chip is-indigo" data-appearance="accent" data-value="indigo" aria-label="靛蓝"></button>
+              <button type="button" class="appearance-chip is-ochre" data-appearance="accent" data-value="ochre" aria-label="赭黄"></button>
+            </div>
+          </div>
+          <div class="appearance-group">
+            <span class="appearance-label">纸纹 / 动效</span>
+            <div class="appearance-inline-switches">
+              <button type="button" class="appearance-switch" data-appearance="paper" data-value="grain" role="switch" aria-checked="true"><span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span><span class="appearance-switch-copy">纸纹</span></button>
+              <button type="button" class="appearance-switch" data-appearance="motion" data-value="full" role="switch" aria-checked="true"><span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span><span class="appearance-switch-copy">动效</span></button>
+            </div>
+          </div>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg></span>
+            <h3>壁纸</h3>
+            <span class="mobile-card-meta">WALLPAPER</span>
+          </header>
+          <div class="wallpaper-settings is-mobile" data-wallpaper-settings="mobile"></div>
         </section>
         <section class="mobile-settings-card mobile-provider-card">
           <header class="mobile-card-head">
@@ -518,7 +641,7 @@
               </label>
               <label class="mobile-field"><span>API Key</span><input id="mobile-provider-key" type="password" autocomplete="off" placeholder="sk-..." /></label>
               <label class="mobile-field"><span>Base URL</span><input id="mobile-provider-base" type="url" placeholder="https://api.deepseek.com" /></label>
-              <label class="mobile-field"><span>模型名称</span><input id="mobile-provider-model" type="text" placeholder="deepseek-chat" /></label>
+              <label class="mobile-field"><span>模型名称</span><input id="mobile-provider-model" type="text" placeholder="deepseek-flash" /></label>
               <div class="mobile-provider-modal-actions">
                 <button class="button secondary" id="mobile-provider-cancel" type="button">取消</button>
                 <button class="button primary" id="mobile-provider-save" type="button">保存并测试</button>

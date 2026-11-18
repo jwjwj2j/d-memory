@@ -8,6 +8,7 @@ interface AndroidBackupApi {
   pickFile(): string;
   setStatusBarLight?(light: boolean): void;
   getStatusBarHeight?(): number;
+  getNavigationBarHeight?(): number;
 }
 
 export interface BridgeResult {
@@ -74,6 +75,23 @@ export function statusBarHeightCss(): number {
   if (!hasAndroidBackupBridge()) return 0;
   try {
     const px = window.AndroidBackup?.getStatusBarHeight?.() ?? 0;
+    if (!px) return 0;
+    const dpr = window.devicePixelRatio || 1;
+    return Math.round((px / dpr) * 100) / 100;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * 导航栏占用的高度（CSS px）。壳层的 inset 回调可能在页面加载完成前触发，
+ * 那次写入会随文档替换丢失，冷启动时 --safe-bottom 会停在 0（底部导航压到手势条）。
+ * 启动时主动拉一次，桥不可用时返回 0。
+ */
+export function navigationBarHeightCss(): number {
+  if (!hasAndroidBackupBridge()) return 0;
+  try {
+    const px = window.AndroidBackup?.getNavigationBarHeight?.() ?? 0;
     if (!px) return 0;
     const dpr = window.devicePixelRatio || 1;
     return Math.round((px / dpr) * 100) / 100;

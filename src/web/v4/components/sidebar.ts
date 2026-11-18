@@ -26,6 +26,8 @@ export interface SidebarOptions {
   onOpenSheet(conversationId: string): void;
   /** 批量导出。 */
   onExportSelected(format: string): void;
+  /** 抽屉开合后的副作用（composer 遮罩与 inert 由外部同步）。 */
+  onDrawerChange?(open: boolean): void;
 }
 
 export interface SidebarApi {
@@ -35,6 +37,8 @@ export interface SidebarApi {
   closeDrawer(): void;
   toggleDrawer(): void;
   isOpen(): boolean;
+  /** 按当前断点/开合状态同步抽屉的 inert 与 aria-hidden。 */
+  syncDrawerA11y(): void;
   isSelecting(): boolean;
   selectedIds(): Set<string>;
   toggleSelect(conversationId: string): void;
@@ -213,8 +217,10 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
             <span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
           </button>
           ${hasChildren ? `<span class="history-branch-count">${children.length} 分支</span>` : ""}
-          <button class="history-delete" type="button" data-delete-id="${escapeHtml(conversation.id)}" aria-label="移到回收站" title="移到回收站">${icon("trash")}</button>
-          <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${icon("pin")}</button>
+          <span class="history-actions">
+            <button class="history-delete" type="button" data-delete-id="${escapeHtml(conversation.id)}" aria-label="移到回收站" title="移到回收站">${icon("trash")}</button>
+            <button class="history-pin ${conversation.pinned ? "is-pinned" : ""}" type="button" data-pin-id="${escapeHtml(conversation.id)}" aria-label="${conversation.pinned ? "取消置顶" : "置顶对话"}" title="${conversation.pinned ? "取消置顶" : "置顶对话"}">${icon("pin")}</button>
+          </span>
         </div>
         <div class="history-card-meta">
           <span class="history-source ${source === "API" ? "is-api" : "is-import"}">${source}</span>
@@ -413,20 +419,75 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     return document.getElementById("app")?.dataset.drawer === "open";
   }
 
+  /** 抽屉本体：桌面三栏时它是常驻侧栏，不能 inert。 */
+  function drawerElement(): HTMLElement | null {
+    return document.getElementById("sidebar");
+  }
+
+  function firstFocusable(root: HTMLElement): HTMLElement | null {
+    // 只挑按钮 / 链接：抽屉打开时不应把焦点丢进搜索框，否则手机上会立刻弹出键盘。
+    const candidates = root.querySelectorAll<HTMLElement>(
+      'button, [href], [tabindex]:not([tabindex="-1"])',
+    );
+    return (
+      [...candidates].find(
+        (element) => !element.hasAttribute("disabled") && element.offsetParent !== null,
+      ) ?? null
+    );
+  }
+
+  /** 关闭后把焦点还给 ☰（对话页与移动端首页各有一个入口）。 */
+  function focusDrawerTrigger(): void {
+    const triggers = [
+      document.querySelector<HTMLElement>('[data-action="open-drawer"]'),
+      document.getElementById("mobile-home-menu"),
+    ];
+    triggers.find((element): element is HTMLElement => Boolean(element && element.offsetParent !== null))?.focus();
+  }
+
+  /**
+   * 抽屉焦点所有权：关闭时 inert + aria-hidden（aria-hidden 不阻止聚焦，必须同时 inert），
+   * 打开时解除并让焦点进入抽屉。桌面窄屏不是抽屉，直接清掉这两个属性。
+   */
+  function syncDrawerA11y(): void {
+    const root = drawerElement();
+    if (!root) return;
+    if (!host.isMobileLayout()) {
+      root.removeAttribute("inert");
+      root.removeAttribute("aria-hidden");
+      return;
+    }
+    if (isOpen()) {
+      root.removeAttribute("inert");
+      root.removeAttribute("aria-hidden");
+      return;
+    }
+    root.setAttribute("inert", "");
+    root.setAttribute("aria-hidden", "true");
+  }
+
   function openDrawer(): void {
     const app = document.getElementById("app");
     const backdrop = document.getElementById("drawer-backdrop");
     if (!app) return;
     app.dataset.drawer = "open";
     if (backdrop) backdrop.hidden = false;
+    syncDrawerA11y();
+    const root = drawerElement();
+    if (root && host.isMobileLayout()) firstFocusable(root)?.focus();
+    options.onDrawerChange?.(true);
   }
 
   function closeDrawer(): void {
     const app = document.getElementById("app");
     const backdrop = document.getElementById("drawer-backdrop");
     if (!app) return;
+    const wasOpen = isOpen();
     delete app.dataset.drawer;
     if (backdrop) backdrop.hidden = true;
+    syncDrawerA11y();
+    if (wasOpen && host.isMobileLayout()) focusDrawerTrigger();
+    if (wasOpen) options.onDrawerChange?.(false);
   }
 
   function toggleDrawer(): void {
@@ -673,6 +734,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     closeDrawer,
     toggleDrawer,
     isOpen,
+    syncDrawerA11y,
     isSelecting: () => selectionMode,
     selectedIds: () => selectedConversationIds,
     toggleSelect,

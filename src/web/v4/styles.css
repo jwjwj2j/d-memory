@@ -4,6 +4,11 @@
   --bg: #0B0F19;
   --bg-elevated: #10151F;
   --sidebar: #0B0F19;
+  /* 壁纸底色单独留一份，避免 --bg 被半透明覆盖后自引用 */
+  --wallpaper-base: #0B0F19;
+  --wallpaper-sidebar: #0B0F19;
+  --wallpaper-dot: rgba(230, 237, 243, 0.1);
+  --wallpaper-veil: #000000;
   --panel: #161B22;
   --panel-soft: #1C212B;
   --elevated: #1C212B;
@@ -14,6 +19,11 @@
   --text: #E6EDF3;
   --text-dim: #8B949E;
   --text-muted: #6E7681;
+  /* 次要文字专用色：不再靠 opacity 压暗。
+     #9AA4AE 对 --panel(#161B22) 实测 6.8:1、对 --bg(#0B0F19) 7.6:1，均 ≥ 4.5:1。 */
+  --text-meta: #9AA4AE;
+  /* 输入框状态行（composer-status）：对 --input-bg(#10151F) 实测 7.2:1 */
+  --text-status: #9AA4AE;
   /* Tailwind 语义色通道（供 bg-muted/50、bg-primary/10 等使用） */
   --bg-rgb: 11 15 25;
   --fg-rgb: 230 237 243;
@@ -37,11 +47,18 @@
   --orange: #D29922;
   /* 危险色独立于主色，删除 / 错误 / 停止始终为红 */
   --danger: #F85149;
+  /* 错误条文字色：等于原 color-mix(#F85149 40%, white) 的暗色计算值，
+     对错误条底色（rgba(248,81,73,.08) 叠 --bg）实测约 10.9:1。
+     浅色主题在下方改成达标的深红。 */
+  --danger-text: #FCB9B6;
   --mono: "Cascadia Code", "JetBrains Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", "Microsoft YaHei", sans-serif;
   --radius-sm: 8px;
   --radius: 12px;
   --radius-lg: 24px;
+  /* 触控命中区下限：普通可点元素 44，主操作 48（仅移动端规则引用） */
+  --tap-min: 44px;
+  --tap-primary: 48px;
   --sidebar-width: 260px;
   --sidebar-width-collapsed: 64px;
   --text-on-accent: #EEF2FF;
@@ -858,6 +875,7 @@ h1, h2, h3 { line-height: 1.25; }
   overflow-y: auto;
   padding: 26px max(24px, calc((100vw - var(--sidebar-width) - 1080px) / 2)) 180px;
   scroll-behavior: smooth;
+  overflow-anchor: none; /* 换壳恢复 scrollTop 时避免滚动锚定二次校正（实测会每次漂移 26px） */
 }
 .messages { width: min(100%, 780px); margin: 0 auto; display: flex; flex-direction: column; gap: 30px; }
 .message { position: relative; scroll-margin-top: 18px; }
@@ -867,17 +885,15 @@ h1, h2, h3 { line-height: 1.25; }
   gap: 10px;
   width: 100%;
   margin-bottom: 9px;
-  color: var(--text-muted);
+  color: var(--text-meta);
   font-family: var(--mono);
   font-size: 9px;
   letter-spacing: .06em;
-  opacity: .72;
-  transition: opacity .2s var(--ease);
+  transition: color .2s var(--ease);
 }
-.message:hover .message-meta { opacity: 1; }
-.message-role { color: var(--accent-strong); font-weight: 600; letter-spacing: .1em; }
-.message.is-user .message-role { color: var(--text-muted); }
-.message time { color: var(--text-muted); opacity: .8; }
+.message-role { color: var(--text-meta); font-weight: 600; letter-spacing: .1em; }
+.message.is-user .message-role { color: var(--text-meta); }
+.message time { color: var(--text-meta); }
 .message-content { color: var(--bubble-ai-text); font-size: 14.5px; line-height: 1.85; overflow-wrap: anywhere; }
 
 /* 用户消息整行右置：头像 + 气泡一起靠右，AI 保持左侧 */
@@ -1220,8 +1236,8 @@ h1, h2, h3 { line-height: 1.25; }
   .conv-scroll { padding: 20px 18px 30px; }
   .composer-wrap { padding: 0 14px 12px; }
 }
-@media (max-width: 768px) {
-  #app { grid-template-columns: 1fr; }
+/* 移动壳布局：作用域由 html[data-shell] 决定（Tauri 窄窗不会命中）。 */
+:where(html[data-shell="mobile"]) {
   .sidebar {
     position: fixed;
     inset: 0 auto 0 0;
@@ -1237,7 +1253,9 @@ h1, h2, h3 { line-height: 1.25; }
   .stat-card { min-height: 96px; padding: 12px; }
   .stat-card strong { font-size: 27px; }
   .conversation-head h1 { font-size: 18px; max-width: 74vw; }
-  .conv-scroll { padding: 16px 14px 26px; }
+  /* 横向留白统一由 .conversation-body 给（对话态 / 阅读态都是 16px），
+     这里不再叠一层，否则阅读态会变成 14+16=30px、与对话态错位。 */
+  .conv-scroll { padding: 16px 0 26px; }
   .message-content { font-size: 13.5px; }
   .composer-wrap { padding: 0 10px 10px; }
   .send-key { display: none; }
@@ -1257,7 +1275,7 @@ h1, h2, h3 { line-height: 1.25; }
   background: var(--bg);
 }
 .workspace-actions .icon-button { width: 30px; height: 28px; font-size: 13px; }
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   .workspace-actions { height: 40px; }
 }
 
@@ -1305,11 +1323,11 @@ h1, h2, h3 { line-height: 1.25; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   margin-bottom: 8px; padding: 9px 11px;
   border: 1px solid rgba(248,81,73,.35); border-radius: var(--radius-sm);
-  background: rgba(248,81,73,.08); color: color-mix(in srgb, var(--danger) 40%, white); font-size: 12px;
+  background: rgba(248,81,73,.08); color: var(--danger-text); font-size: 12px;
 }
 .api-error[hidden] { display: none; }
 .api-error-actions { display: inline-flex; align-items: center; gap: 10px; flex: 0 0 auto; }
-.api-error-actions a { color: color-mix(in srgb, var(--danger) 18%, white); text-decoration: underline; }
+.api-error-actions a { color: var(--danger-text); text-decoration: underline; }
 
 .memory-refs { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; }
 .memory-refs summary { cursor: pointer; color: var(--text-dim); font-family: var(--mono); font-size: 10px; }
@@ -1337,7 +1355,9 @@ h1, h2, h3 { line-height: 1.25; }
 .template-empty { padding: 30px 10px; color: var(--text-dim); text-align: center; display: grid; gap: 4px; }
 
 .toast.is-undo { display: flex; align-items: center; gap: 14px; }
+/* 容器整体不接收事件；只有可见 Toast 里的「撤销」按钮可点，空白区域点击穿透 */
 .toast-undo { color: var(--accent-strong); font-weight: 650; text-decoration: underline; }
+#toast.is-visible .toast-undo { pointer-events: auto; }
 
 /* ------------------------------------------------------------------ */
 /* 多模型 Provider                                                     */
@@ -1459,7 +1479,7 @@ h1, h2, h3 { line-height: 1.25; }
   letter-spacing: .02em;
 }
 
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   .provider-card { flex-wrap: wrap; }
   .provider-actions { width: 100%; justify-content: flex-end; }
   .provider-select { max-width: 150px; }
@@ -1616,6 +1636,10 @@ h1, h2, h3 { line-height: 1.25; }
   --bg: #F7F8FA;
   --bg-elevated: #FFFFFF;
   --sidebar: #FFFFFF;
+  --wallpaper-base: #F7F8FA;
+  --wallpaper-sidebar: #FFFFFF;
+  --wallpaper-dot: rgba(17, 24, 39, 0.1);
+  --wallpaper-veil: #FFFFFF;
   --panel: #FFFFFF;
   --panel-soft: #F3F4F6;
   --elevated: #FFFFFF;
@@ -1628,6 +1652,12 @@ h1, h2, h3 { line-height: 1.25; }
      dim / muted 各降两档，保留层级且都过 4.5:1。 */
   --text-dim: #4B5563;
   --text-muted: #6B7280;
+  /* 浅色下 #6B7280 对白底 4.83:1，meta / 状态行直接复用即可达标 */
+  --text-meta: #6B7280;
+  --text-status: #6B7280;
+  /* 浅色错误条文字：原 #F1A8A8（danger 40% 混白）对底色只有约 1.7:1；
+     #B91C1C 对错误条底色 #F7EBEC（rgba(248,81,73,.08) 叠 #F7F8FA）实测 5.56:1。 */
+  --danger-text: #B91C1C;
   --bg-rgb: 247 248 250;
   --fg-rgb: 17 24 39;
   --muted-rgb: 243 244 246;
@@ -1805,51 +1835,6 @@ html[data-theme="light"] .composer-shell .composer {
 
 .history-entry { position: relative; }
 .history-entry .history-item { width: 100%; }
-.history-pin {
-  position: absolute;
-  top: 7px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  opacity: .45;
-  cursor: pointer;
-  font-size: 12px;
-  transition: opacity .16s ease, background .16s ease;
-}
-.history-entry:hover .history-pin,
-.history-pin.is-pinned { opacity: 1; }
-.history-pin:hover { background: var(--surface-hover); }
-
-.history-delete {
-  position: absolute;
-  top: 7px;
-  right: 34px;
-  width: 24px;
-  height: 24px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--muted);
-  opacity: .35;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: opacity .16s ease, background .16s ease, color .16s ease;
-}
-.history-entry:hover .history-delete,
-.history-delete:focus-visible { opacity: 1; }
-.history-delete:hover {
-  background: rgba(248, 81, 73, .12);
-  color: var(--danger);
-}
-@media (hover: none) {
-  .history-delete { opacity: .7; }
-}
 .pinned-group { border-bottom: 1px solid var(--line); padding-bottom: 6px; margin-bottom: 6px; }
 
 .inherit-select { max-width: 118px; }
@@ -1879,7 +1864,7 @@ html[data-theme="light"] .composer-shell .composer {
   pointer-events: auto;
   -webkit-app-region: no-drag;
 }
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   .workspace .tabs { padding-right: 8px; }
   .tauri-runtime .workspace .window-hint { display: none; }
 }
@@ -1963,11 +1948,21 @@ html[data-theme="light"] .composer-shell .composer {
   font-weight: 500;
   line-height: 1.45;
 }
-.history-pin {
+/* 行尾操作槽：固定宽度，删除 / 置顶各占一格。
+   hover 与常驻共用同一块空间，标题区按该宽度预留，不再绝对定位压住标题。 */
+.history-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  width: 48px;
+}
+.history-pin,
+.history-delete {
   flex: 0 0 auto;
   width: 22px;
   height: 22px;
-  margin-left: auto;
   border: 0;
   border-radius: 5px;
   padding: 0;
@@ -1975,15 +1970,26 @@ html[data-theme="light"] .composer-shell .composer {
   place-items: center;
   background: transparent;
   color: var(--text-muted);
-  opacity: 0;
   cursor: pointer;
   transition: opacity .14s ease, background .14s ease, color .14s ease;
 }
-.history-pin svg { width: 14px; height: 14px; }
+.history-pin { opacity: 0; }
+.history-delete { opacity: .35; }
+.history-pin svg,
+.history-delete svg { width: 14px; height: 14px; }
 .history-entry:hover .history-pin,
 .history-pin.is-pinned { opacity: 1; }
 .history-pin.is-pinned { color: var(--accent); }
 .history-pin:hover { background: var(--panel-soft); color: var(--text); }
+.history-entry:hover .history-delete,
+.history-delete:focus-visible { opacity: 1; }
+.history-delete:hover {
+  background: rgba(248, 81, 73, .12);
+  color: var(--danger);
+}
+@media (hover: none) {
+  .history-delete { opacity: .7; }
+}
 .history-card-meta {
   display: flex;
   justify-content: space-between;
@@ -2124,8 +2130,8 @@ html[data-theme="light"] .composer-shell .composer {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--text-status);
   font-size: 9px;
-  opacity: .55;
 }
 .context-hint {
   display: flex;
@@ -2735,7 +2741,7 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
    18px 高度 + 10px margin-top 会在每条消息底部留出约 28px 死白。
    改成贴在气泡下沿的悬浮层：不参与高度计算；因为仍是 .message 的后代，
    指针从气泡底边下移时 hover 不会中断，按钮依旧可点。 */
-@media (min-width: 769px) {
+:where(html[data-shell="desktop"]) {
   .message-body { position: relative; }
   .message-actions {
     position: absolute;
@@ -2921,9 +2927,11 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
 .message.is-user .message-content,
 .message.is-assistant .message-content { max-width: 85%; }
 
-.message-meta { font-size: 10.5px; opacity: .78; }
+/* 不再叠加透明度：暗色下 .78 会把 #6E7681 压到约 2.5:1，
+   统一用 --text-meta（暗色对 --panel 6.8:1、浅色对白底 4.83:1）。 */
+.message-meta { font-size: 10.5px; }
 .message-model,
-.message-tokens { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.message-tokens { color: var(--text-meta); font-variant-numeric: tabular-nums; }
 .message-stopped { color: var(--orange); }
 
 .message-thinking {
@@ -3088,7 +3096,7 @@ html[data-theme="light"] .composer-shell .composer {
 .mobile-tabbar { display: none; }
 .mobile-drawer-actions { display: none; }
 
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 全局：禁用 hover 态，改用 :active */
   * { -webkit-tap-highlight-color: transparent; }
   .history-entry:hover .history-card,
@@ -3097,12 +3105,7 @@ html[data-theme="light"] .composer-shell .composer {
   .search-ai:hover,
   .history-pin:hover { transform: none; box-shadow: none; }
 
-  /* 布局：单列，隐藏侧边栏和标签栏 */
-  #app {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-  }
+  /* 布局：单列，隐藏侧边栏和标签栏（#app 外框见文件末尾的 Shell 契约） */
   .sidebar { display: none; }
   .tabs { display: none; }
   .workspace { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
@@ -3246,7 +3249,7 @@ html[data-theme="light"] .composer-shell .composer {
 }
 
 /* ─── 移动端深度优化：安全区 / 触控 / 视图路由 / 键盘 / 小说流 ─── */
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 1. 安全区：顶部让开刘海/灵动岛，颜色跟随主题（沉浸式由 Kotlin 侧设置）。
      Android WebView 里 env(safe-area-inset-top) 通常是 0，所以由 Kotlin 传真实状态栏高度到 --safe-top。 */
   #app { position: relative; --keyboard-inset: 0px; padding-top: max(env(safe-area-inset-top), var(--safe-top, 0px)); box-sizing: border-box; }
@@ -3286,11 +3289,11 @@ html[data-theme="light"] .composer-shell .composer {
   .button:active, .history-card:active, .tab:active, .footer-button:active,
   .mobile-tab:active, .export-menu button:active, .selection-bar button:active,
   .icon-button:active, .history-pin:active { transform: scale(0.98); background-color: rgba(0, 0, 0, 0.07); }
-  html[data-theme="dark"] .button:active,
-  html[data-theme="dark"] .history-card:active,
-  html[data-theme="dark"] .footer-button:active,
-  html[data-theme="dark"] .icon-button:active,
-  html[data-theme="dark"] .history-pin:active { background-color: rgba(255, 255, 255, 0.1); }
+  &[data-theme="dark"] .button:active,
+  &[data-theme="dark"] .history-card:active,
+  &[data-theme="dark"] .footer-button:active,
+  &[data-theme="dark"] .icon-button:active,
+  &[data-theme="dark"] .history-pin:active { background-color: rgba(255, 255, 255, 0.1); }
 
   /* 3. 视图路由：列表页 / 阅读页 / 洞察页（配合 window.__handleAndroidBack） */
   #app[data-mobile-view="chats"] .sidebar {
@@ -3455,7 +3458,7 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-settings-title { flex: 1 1 auto; min-width: 0; }
   .mobile-settings-header h2 { font-size: 20px; font-weight: 600; margin: 0; letter-spacing: -.01em; }
   .mobile-settings-back {
-    width: 34px; height: 34px;
+    width: var(--tap-min); height: var(--tap-min);
     flex: 0 0 auto;
     border-radius: 50%;
     border: 1px solid var(--border);
@@ -3666,7 +3669,8 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-attachment-copy > em { color: var(--text-muted); font-size: 11px; font-style: normal; }
   .mobile-attachment-clean {
     flex: 0 0 auto;
-    height: 30px;
+    min-height: var(--tap-min);
+    min-width: var(--tap-min);
     padding: 0 10px;
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -3770,9 +3774,8 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-provider-modal-actions button { flex: 1; }
 
   /* ── 去气泡化对话流由强制底座统一处理（旧的 .message.user/.bubble 为废弃类名，已删除） ── */
-  @media (max-width: 768px) {
-    /* 右侧悬浮胶囊：对话/阅读模式切换 */
-    .mode-switcher {
+  /* 右侧悬浮胶囊：对话/阅读模式切换 */
+  .mode-switcher {
       position: fixed; right: 8px; top: 50%;
       transform: translateY(-50%);
       z-index: 350;
@@ -3790,11 +3793,9 @@ html[data-theme="light"] .composer-shell .composer {
     /* 阅读模式：隐藏输入框和操作按钮 */
     #app[data-reading-mode="true"] .composer-wrap,
     #app[data-reading-mode="true"] .message-actions { display: none; }
-  }
 
   /* ── 移动端输入框：留在文档流底部，只预留安全区与键盘 ── */
-  @media (max-width: 768px) {
-    .composer-wrap {
+  .composer-wrap {
       position: relative;
       padding: 0 12px max(12px, calc(env(safe-area-inset-bottom, 0px) + 8px), calc(var(--safe-bottom, 0px) + 8px), var(--keyboard-inset, 0px));
       background: transparent;
@@ -3843,24 +3844,21 @@ html[data-theme="light"] .composer-shell .composer {
       color: var(--accent);
       background: var(--accent-soft);
     }
-  }
 
   /* ── 防穿模与标题省略号 ── */
-  @media (max-width: 768px) {
-    /* 对话页标题省略号 */
-    .conversation-head h1, .conversation-title, .mobile-topbar-title {
-      text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
-    }
-    /* AI 回复区防竖排 */
-    .message.assistant .message-content {
-      word-break: break-word;
-      overflow-wrap: break-word;
-    }
-    /* ECharts 容器 */
-    .echarts-chart, .wordcloud-chart, .heatmap-chart {
-      width: 100%;
-      min-height: 200px;
-    }
+  /* 对话页标题省略号 */
+  .conversation-head h1, .conversation-title, .mobile-topbar-title {
+    text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+  }
+  /* AI 回复区防竖排 */
+  .message.assistant .message-content {
+    word-break: break-word;
+    overflow-wrap: break-word;
+  }
+  /* ECharts 容器 */
+  .echarts-chart, .wordcloud-chart, .heatmap-chart {
+    width: 100%;
+    min-height: 200px;
   }
 
   /* ---------- 2026-10-30 移动端界面大改 ---------- */
@@ -3983,7 +3981,7 @@ html[data-theme="light"] .composer-shell .composer {
 }
 
 /* 桌面端隐藏只为手机准备的删除菜单项；输入框工具栏保持极简 */
-@media (min-width: 769px) {
+:where(html[data-shell="desktop"]) {
   .export-menu-danger {
     display: none;
   }
@@ -3999,14 +3997,13 @@ html[data-theme="light"] .composer-shell .composer {
 .drawer-head,
 .drawer-actions,
 .drawer-backdrop,
-.mode-capsule,
 .action-sheet,
 .mobile-page,
 .mobile-header-btn {
   display: none;
 }
 
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* ── 1. 主区域常驻，历史变成左边缘抽屉 ── */
   #app[data-mobile-view="conversation"] .workspace,
   #app[data-mobile-view="insights"] .workspace {
@@ -4082,7 +4079,8 @@ html[data-theme="light"] .composer-shell .composer {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 42px;
+    /* 抽屉里的主操作：命中区按 48 起算，回退到 44 也不会低于下限 */
+    min-height: var(--tap-primary, var(--tap-min));
     border-radius: 12px;
     border: 0;
     background: var(--accent);
@@ -4098,7 +4096,7 @@ html[data-theme="light"] .composer-shell .composer {
   }
   .drawer-action {
     flex: 1 1 0;
-    height: 32px;
+    min-height: var(--tap-min);
     border-radius: 999px;
     border: 1px solid var(--border-soft);
     background: var(--panel);
@@ -4236,7 +4234,7 @@ html[data-theme="light"] .composer-shell .composer {
     font-size: 16px;
     line-height: 1.8;
   }
-  html[data-theme="dark"] #app[data-read-mode="chat"] .message.is-assistant .message-content {
+  &[data-theme="dark"] #app[data-read-mode="chat"] .message.is-assistant .message-content {
     background: transparent;
     color: var(--text);
   }
@@ -4310,7 +4308,8 @@ html[data-theme="light"] .composer-shell .composer {
     grid-template-columns: 40px 1fr 40px;
     align-items: center;
     gap: 8px;
-    padding: calc(max(env(safe-area-inset-top), var(--safe-top, 0px)) + 8px) 12px 8px;
+    /* 顶部安全区已由 #app 的 padding-top 让开，这里只留 8px 内边距，避免叠加两次 */
+    padding: 8px 12px;
     background: color-mix(in srgb, var(--panel) 60%, transparent);
     backdrop-filter: blur(12px) saturate(1.2);
     -webkit-backdrop-filter: blur(12px) saturate(1.2);
@@ -4341,7 +4340,7 @@ html[data-theme="light"] .composer-shell .composer {
     border-left: 1px solid var(--border);
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.18);
   }
-  #app[data-read-mode="read"] .conversation-body { padding: 14px 20px 32px; }
+  #app[data-read-mode="read"] .conversation-body { padding: 14px 16px 32px; }
   /* 阅读态：用户右侧极浅蓝气泡（不用竖线、不用实心蓝），AI 纯正文流 */
   #app[data-read-mode="read"] .message.is-user { justify-content: flex-end; }
   #app[data-read-mode="read"] .message.is-user .message-body {
@@ -4400,28 +4399,6 @@ html[data-theme="light"] .composer-shell .composer {
   }
   .message-content table { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 
-  /* 右侧悬浮胶囊：对话 ↔ 阅读 */
-  .mode-capsule {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    z-index: 70;
-    /* 30px：左侧贴住消息卡右边缘（390 宽下卡右沿 360），不再压住气泡边框 */
-    width: 30px;
-    height: 54px;
-    border-radius: 15px 0 0 15px;
-    border: 1px solid var(--border);
-    border-right: 0;
-    background: color-mix(in srgb, var(--panel) 92%, transparent);
-    color: var(--text);
-    font-size: 15px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
-  }
-
   /* ── 4. 底部输入框：留在文档流，底部预留 Tab 栏与安全区 ── */
   .composer-wrap {
     position: relative;
@@ -4440,7 +4417,7 @@ html[data-theme="light"] .composer-shell .composer {
     box-shadow: none;
     padding: 10px 12px 8px;
   }
-  html[data-theme="light"] .composer {
+  &[data-theme="light"] .composer {
     background: var(--input-bg);
     border-color: var(--border);
     box-shadow: none;
@@ -4823,7 +4800,7 @@ html[data-theme="light"] .composer-shell .composer {
 }
 
 
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 抽屉/列表页要躲开状态栏：老规则用 env() 覆盖了新块的 max()，这里补一条更高优先级的 */
   #app[data-mobile-view="conversation"] .sidebar,
   #app[data-mobile-view="insights"] .sidebar,
@@ -4934,15 +4911,16 @@ html[data-theme="light"] .message.is-user .message-content {
 .composer-input { resize: none; }
 
 /* 移动端布局纠偏（放在最后，压过上面的历史规则） */
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 对话大纲在手机上会把阅读区挤成一条窄缝，直接整块隐藏 */
   .conv-outline {
     display: none;
   }
 
-  /* 输入框抬到遮罩(510)之上、抽屉(520)之下，避免被抽屉蒙层盖住 */
+  /* 输入框留在遮罩(510)之下：抽屉打开时被压暗，且由 main.ts 同步 inert；
+     仅需高于同面板的消息流（z-index:2），层级数值不再和遮罩打架。 */
   .composer-wrap {
-    z-index: 515;
+    z-index: 2;
   }
   /* 黄色「是否提炼摘要」提示：高于消息流，低于遮罩与抽屉 */
   .composer-wrap .context-hint {
@@ -4961,9 +4939,16 @@ html[data-theme="light"] .message.is-user .message-content {
 /* ================================================================== */
 /* 桌面阅读（D2）：三栏 · 去气泡 · 右侧常驻大纲                        */
 /* ================================================================== */
-@media (min-width: 769px) {
+:where(html[data-shell="desktop"]) {
   #app .conversation-panel .message-avatar { display: none; }
   #app .conversation-panel .message { gap: 0; margin: 0; }
+  /* 宽表只在表格自身横向滚动，会话区不出现横向滚动条 */
+  #app .conversation-panel .message-content table {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
   #app .conversation-panel .message-body {
     width: 100%;
     max-width: 100%;
@@ -4977,7 +4962,7 @@ html[data-theme="light"] .message.is-user .message-content {
   #app .conversation-panel .message.is-user .message-meta { justify-content: flex-end; }
   /* 用户提问：浅灰引言块 + 右侧主色线，整块靠右 */
   #app .conversation-panel .message.is-user .message-content,
-  html[data-theme="light"] #app .conversation-panel .message.is-user .message-content {
+  &[data-theme="light"] #app .conversation-panel .message.is-user .message-content {
     max-width: 85%;
     margin-left: auto;
     background: rgba(0, 0, 0, 0.045);
@@ -4991,7 +4976,7 @@ html[data-theme="light"] .message.is-user .message-content {
     line-height: 1.7;
     text-align: right;
   }
-  html[data-theme="dark"] #app .conversation-panel .message.is-user .message-content {
+  &[data-theme="dark"] #app .conversation-panel .message.is-user .message-content {
     background: rgba(255, 255, 255, 0.07);
   }
   /* AI 回答：卡片承载「模型 / token / 时间」页眉与正文，元信息不再悬在卡片外 */
@@ -5089,7 +5074,7 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
 .source-share-empty { margin: 0; padding: 6px 18px 18px; color: var(--text-muted); font-size: 12px; }
 
 /* M3：杂志式阅读 —— 编号章节、章节分隔线、更舒展的段落节奏 */
-@media (min-width: 769px) {
+:where(html[data-shell="desktop"]) {
   #app .conversation-panel .messages { gap: 40px; counter-reset: chapter; }
   #app .conversation-panel .message.is-user { counter-increment: chapter; }
   #app .conversation-panel .message.is-user .message-body {
@@ -5114,7 +5099,7 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
   #app .conversation-panel .message.is-assistant .message-content h3 { margin: 1.3em 0 .5em; font-size: 16px; }
 }
 
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 手机「目录」浮层：列表项与桌面大纲共用结构，只补浮层内边距 */
   #app[data-read-mode="read"][data-read-toc="open"] .conv-outline .outline-list { padding-top: 4px; }
   #app[data-read-mode="read"][data-read-toc="open"] .outline-item { width: 100%; text-align: left; }
@@ -5242,7 +5227,7 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
 /* ================================================================== */
 /* 移动端体验升级（放在最后，压过上面的历史规则）                       */
 /* ================================================================== */
-@media (max-width: 768px) {
+:where(html[data-shell="mobile"]) {
   /* 阅读态 AI 正文：小说流，无灰块 */
   #app[data-read-mode="read"] .message.is-assistant .message-body,
   #app[data-read-mode="read"] .message.is-assistant .message-content {
@@ -5311,3 +5296,971 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
   }
 }
 
+/* ==================================================================
+   移动端对话：豆包式版式（≤768px）
+   顶栏三块 / AI 正文去卡片 / 输入框左胶囊右圆钮。
+   参考拆解见 design/chat-ui/reference/doubao-mobile.md。
+   ================================================================== */
+:where(html[data-shell="mobile"]) {
+
+  /* ---------- 共用的尺寸与密度修正 ---------- */
+  #app[data-mobile-chat][data-read-mode="chat"] .conv-scroll {
+    padding-left: 0;
+    padding-right: 0;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .messages {
+    padding-left: 0;
+    padding-right: 0;
+    gap: 20px;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .message { margin: 0; }
+  #app[data-mobile-chat][data-read-mode="chat"] .message-avatar { display: none; }
+
+  /* AI 正文：撑满卡片内容区，不再被 85% 二次收窄 */
+  #app[data-mobile-chat][data-read-mode="chat"] .message.is-assistant .message-content {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    font-size: 16px;
+    line-height: 1.75;
+  }
+  /* 卡片页眉：模型 / token / 时间贴在一起，和正文用一条细线分开 */
+  #app[data-mobile-chat][data-read-mode="chat"] .message.is-assistant .message-meta {
+    width: 100%;
+    margin-bottom: 10px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border-soft);
+    opacity: 1;
+    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+  }
+
+  /* 用户提问：右上圆角小气泡，宽度上限 86%，不再整行铺满 */
+  #app[data-mobile-chat][data-read-mode="chat"] .message.is-user { justify-content: flex-end; }
+  #app[data-mobile-chat][data-read-mode="chat"] .message.is-user .message-body {
+    max-width: 86%;
+    margin-left: auto;
+    align-items: flex-end;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .message.is-user .message-content {
+    max-width: 100%;
+    margin-left: auto;
+    border-radius: 16px 16px 4px 16px;
+    padding: 10px 14px;
+  }
+
+  /* 代码块页眉；内边距与圆角统一在文件末尾的 doubao 终态声明一次 */
+  #app[data-mobile-chat][data-read-mode="chat"] .message-content pre.code-block::before { top: 9px; left: 12px; }
+  #app[data-mobile-chat][data-read-mode="chat"] .message-content pre.code-block .code-copy {
+    top: 6px;
+    right: 8px;
+    padding: 2px 8px;
+    font-size: 11px;
+    line-height: 1.4;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .message-content pre.code-block code {
+    font-size: 12.5px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  /* 输入框：豆包式 24px 圆角、无 focus 光圈；padding 只在 doubao 终态声明 */
+  #app[data-mobile-chat][data-read-mode="chat"] .composer {
+    border-radius: 24px;
+    box-shadow: none;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer:focus-within {
+    border-color: var(--border-soft);
+    box-shadow: none;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-input { min-height: 40px; padding: 6px 2px; }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar { padding: 0; gap: 8px; }
+  /* 记忆胶囊：高度 / 内边距只在 doubao 终态声明，这里只补间距 */
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar .memory-toggle {
+    gap: 6px;
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar .memory-label {
+    display: inline;
+    font-size: 11px;
+    line-height: 1;
+    color: var(--text-dim);
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar .memory-toggle.is-on .memory-label {
+    color: var(--text);
+  }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar .memory-switch { width: 28px; height: 16px; }
+  #app[data-mobile-chat][data-read-mode="chat"] .composer-toolbar .memory-thumb { width: 12px; height: 12px; }
+
+/* 顶栏：☰ / 标题 / 阅读 / ＋；副标题与 meta 全部隐藏，阅读入口不再悬浮在正文右侧 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-head {
+    align-items: center;
+    padding: 8px 16px;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-title-wrap { flex: 1 1 auto; min-width: 0; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-title-wrap .eyebrow,
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-meta,
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] [data-context-badge],
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .export-menu-wrap { display: none; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-head h1 {
+    max-width: 100%;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .conversation-head-actions { gap: 2px; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .mobile-header-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    border: 0;
+    background: transparent;
+  }
+  /* 对话态不显示阅读态的返回/目录键 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .mobile-read-back,
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .mobile-read-toc { display: none; }
+
+  /* AI 回答：正文直接落在页面，不要模型页眉（豆包不在消息顶部报 token） */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message.is-assistant .message-body {
+    width: 100%;
+    max-width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message.is-assistant .message-meta { display: none; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message.is-user .message-meta { display: none; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message.is-assistant .message-content { font-size: 16px; line-height: 1.7; }
+
+  /* 代码块：中性深灰、14px 圆角，语言与复制同一行页眉 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message-content pre.code-block {
+    padding: 34px 12px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--panel);
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message-content pre.code-block::before { top: 11px; left: 12px; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message-content pre.code-block .code-copy {
+    top: 7px;
+    right: 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-dim);
+  }
+
+  /* 操作带：常驻是豆包的做法；这里仍沿用长按展开，只把展开后的排布对齐：
+     左侧复制 / 分支 / 多选，重新生成推到最右，图标 20、热区 40、无外框 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .message.is-actions-open .message-actions {
+    display: flex;
+    width: 100%;
+    margin-top: 6px;
+    padding: 0;
+    gap: 2px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .msg-action {
+    width: 40px;
+    height: 40px;
+    color: var(--text-dim);
+    opacity: 1;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .msg-action svg { width: 19px; height: 19px; }
+  /* DOM 顺序是 复制/重生成/分支/多选/删除；把重生成排到最右，其余留在左侧 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .msg-action[data-action="regenerate-message"] { order: 2; margin-left: auto; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .msg-action[data-action="delete-message"] { color: var(--text-muted); }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .messages.is-selecting .message-actions { display: none; }
+
+  /* 输入框：左侧胶囊、右侧圆形发送；与参考图同一套两行结构 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer { padding: 10px 14px 10px; border-color: var(--border-soft); }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-input { min-height: 42px; font-size: 16px; padding: 2px 2px 8px; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-toolbar { margin-top: 2px; }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-toolbar .memory-toggle {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border-soft);
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-toolbar .memory-toggle.is-on {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--border-soft));
+    background: transparent;
+  }
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .send-button,
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-toolbar .send-button {
+    width: 38px;
+    height: 38px;
+    min-width: 38px;
+    border-radius: 999px;
+  }
+
+  /* 长文提示：参考图是输入框上方一条中性提示条，不是黄色告警 */
+  #app[data-mobile-chat="doubao"][data-read-mode="chat"] .composer-wrap .context-hint {
+    margin: 0 0 8px;
+    padding: 10px 12px;
+    border: 0;
+    border-radius: 14px;
+    background: var(--panel);
+    color: var(--text-dim);
+    font-size: 12px;
+    line-height: 1.4;
+  }
+}
+
+/* ==================================================================
+   2026-11-18 修复批次：触控命中区 / Toast 位置
+   ================================================================== */
+:where(html[data-shell="mobile"]) {
+  /* 抽屉历史行：两个操作各占 44×44，槽宽随之固定，命中区不互相重叠 */
+  .history-actions {
+    width: calc(var(--tap-min) * 2 + 4px);
+  }
+  .history-pin,
+  .history-delete {
+    width: var(--tap-min);
+    height: var(--tap-min);
+    border-radius: 8px;
+  }
+  /* 大图预览关闭键：36 → 44 命中区 */
+  .attachment-lightbox-close {
+    width: var(--tap-min);
+    height: var(--tap-min);
+  }
+  /* Toast 抬到 Tab 栏（56px）之上，并计入底部安全区 */
+  #toast {
+    bottom: calc(56px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)) + 12px);
+  }
+}
+
+/* 顶栏按钮：36 / 豆包聊天态 40 → 44×44 命中区 */
+:where(html[data-shell="mobile"]) .mobile-header-btn { width: var(--tap-min); height: var(--tap-min); }
+:where(html[data-shell="mobile"]) #app[data-mobile-chat="doubao"][data-read-mode="chat"] .mobile-header-btn { width: var(--tap-min); height: var(--tap-min); }
+
+/* 发送键视觉 38（移动端统一），伪元素把命中区扩到 48+；28 高胶囊扩到 44 */
+:where(html[data-shell="mobile"]) .composer-toolbar .send-button { width: 38px; height: 38px; min-width: 38px; }
+:where(html[data-shell="mobile"]) .composer-toolbar .send-button,
+:where(html[data-shell="mobile"]) .memory-toggle,
+:where(html[data-shell="mobile"]) .template-button { position: relative; }
+:where(html[data-shell="mobile"]) .composer-toolbar .send-button::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+:where(html[data-shell="mobile"]) .memory-toggle::after,
+:where(html[data-shell="mobile"]) .template-button::after {
+  content: "";
+  position: absolute;
+  inset: -8px -4px;
+}
+
+/* ==================================================================
+   Shell 契约（平台 shell）
+   #app[data-shell] 由 platform.ts 启动时写入：Tauri 恒 desktop，
+   非 Tauri 在 768 断点切换。外框只在这里声明，移动/桌面规则分别
+   收在 :where(html[data-shell="mobile|desktop"]) 作用域内，
+   共享组件样式不被任一端覆盖。
+   ================================================================== */
+#app[data-shell="mobile"] {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+}
+
+/* 桌面紧凑态：Tauri 缩到任意宽度都不换壳，只隐藏大纲、收窄留白。 */
+#app[data-shell="desktop"][data-compact="true"] .conv-outline { display: none; }
+#app[data-shell="desktop"][data-compact="true"] .conv-scroll { padding-left: 14px; padding-right: 14px; }
+
+/* ==================================================================
+   静态壁纸（v4.2）
+   只做图片：三态 off / soft / native；层在 #app 之下，不接收事件。
+   颜色全部走 :root / [data-theme="light"] 的 token，规则里不写 hex。
+   ================================================================== */
+#wallpaper-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--wallpaper-base);
+}
+#wallpaper-layer[hidden] { display: none; }
+
+.wallpaper-frame {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  background-color: var(--wallpaper-base);
+  background-position: center;
+  background-repeat: repeat;
+  transition: opacity 420ms var(--ease);
+}
+.wallpaper-frame.is-active { opacity: 1; }
+.wallpaper-frame img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.wallpaper-frame.is-builtin-paper {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 0.6px, transparent 0.9px);
+  background-size: 18px 18px;
+}
+.wallpaper-frame.is-builtin-grid {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+.wallpaper-frame.is-builtin-grain {
+  background-image:
+    radial-gradient(circle at 30% 40%, var(--wallpaper-dot) 0.6px, transparent 0.9px),
+    radial-gradient(circle at 70% 65%, var(--wallpaper-dot) 0.5px, transparent 0.8px);
+  background-size: 3px 3px, 7px 7px;
+}
+
+.wallpaper-veil {
+  position: absolute;
+  inset: 0;
+  background: var(--wallpaper-veil);
+  opacity: var(--wallpaper-veil-opacity, 0);
+}
+#wallpaper-layer[data-wallpaper-mode="off"] .wallpaper-veil { opacity: 0; }
+
+/* 轻透：页底 94% 纸、侧栏 72%；输入框 / 弹窗 / 卡片继续用实色 --panel。 */
+html[data-wallpaper="soft"] {
+  --bg: color-mix(in srgb, var(--wallpaper-base) 94%, transparent);
+  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 72%, transparent);
+}
+/* 原生：页底 92% 纸；侧栏保留 72% 的纸底，避免图片亮部压掉文字对比度。 */
+html[data-wallpaper="native"] {
+  --bg: color-mix(in srgb, var(--wallpaper-base) 92%, transparent);
+  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 72%, transparent);
+}
+
+html[data-wallpaper="soft"] body,
+html[data-wallpaper="native"] body { background: transparent; }
+html[data-wallpaper="soft"] #app,
+html[data-wallpaper="native"] #app {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wallpaper-frame { transition: none; }
+}
+
+/* 壁纸设置控件：桌面与移动共用同一份 HTML，只按容器宽度微调。 */
+.wallpaper-settings {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.wallpaper-preview {
+  position: relative;
+  height: 132px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background-color: var(--wallpaper-base);
+  background-position: center;
+  background-repeat: repeat;
+}
+.wallpaper-preview.is-custom img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+.wallpaper-preview.is-builtin-paper {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 0.6px, transparent 0.9px);
+  background-size: 18px 18px;
+}
+.wallpaper-preview.is-builtin-grid {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+.wallpaper-preview.is-builtin-grain {
+  background-image:
+    radial-gradient(circle at 30% 40%, var(--wallpaper-dot) 0.6px, transparent 0.9px),
+    radial-gradient(circle at 70% 65%, var(--wallpaper-dot) 0.5px, transparent 0.8px);
+  background-size: 3px 3px, 7px 7px;
+}
+.wallpaper-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.wallpaper-current strong { color: var(--text); font-size: 13px; font-weight: 600; }
+.wallpaper-current span { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
+
+.wallpaper-mode {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.wallpaper-mode-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.wallpaper-mode-btn.is-active,
+.wallpaper-mode-btn[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--text);
+}
+.wallpaper-mode-btn:focus-visible,
+.wallpaper-texture:focus-visible,
+.wallpaper-upload:focus-visible,
+.wallpaper-delete:focus-visible,
+.wallpaper-veil-row input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.wallpaper-textures {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.wallpaper-texture {
+  flex: 0 0 auto;
+  width: 92px;
+  display: grid;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--border-soft);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.wallpaper-texture.is-active,
+.wallpaper-texture[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--border));
+  color: var(--text);
+}
+.wallpaper-texture-swatch {
+  height: 44px;
+  border-radius: 6px;
+  background-color: var(--wallpaper-base);
+  background-position: center;
+  background-repeat: repeat;
+}
+.wallpaper-texture-swatch.is-builtin-paper {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 0.6px, transparent 0.9px);
+  background-size: 18px 18px;
+}
+.wallpaper-texture-swatch.is-builtin-grid {
+  background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 1px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+.wallpaper-texture-swatch.is-builtin-grain {
+  background-image:
+    radial-gradient(circle at 30% 40%, var(--wallpaper-dot) 0.6px, transparent 0.9px),
+    radial-gradient(circle at 70% 65%, var(--wallpaper-dot) 0.5px, transparent 0.8px);
+  background-size: 3px 3px, 7px 7px;
+}
+.wallpaper-texture-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.wallpaper-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wallpaper-upload,
+.wallpaper-delete { min-height: 36px; font-size: 12px; }
+.wallpaper-veil-row { display: grid; gap: 6px; color: var(--text-dim); font-size: 12px; }
+.wallpaper-veil-row.is-disabled { opacity: 0.55; }
+.wallpaper-veil-row span { display: flex; justify-content: space-between; gap: 12px; }
+.wallpaper-veil-row em { color: var(--text); font-style: normal; font-variant-numeric: tabular-nums; }
+.wallpaper-veil-row input { width: 100%; accent-color: var(--accent); }
+.wallpaper-message { margin: 0; min-height: 1.4em; color: var(--text-muted); font-size: 12px; line-height: 1.4; }
+
+.wallpaper-settings.is-mobile .wallpaper-preview { height: 104px; }
+.wallpaper-settings.is-mobile .wallpaper-mode-btn,
+.wallpaper-settings.is-mobile .wallpaper-upload,
+.wallpaper-settings.is-mobile .wallpaper-delete { min-height: 44px; }
+.wallpaper-settings.is-mobile .wallpaper-texture { width: 84px; }
+
+/* ================================================================== */
+/* INDEX 视觉体系（C 路线）                                            */
+/* 只作用于 html[data-visual="index"]；legacy 继续使用上面的旧 token。 */
+/* ================================================================== */
+
+html[data-visual="index"][data-theme="light"] {
+  --font-ui: "Inter", "Helvetica Neue", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sans: var(--font-ui);
+  --font-display: "Arial Narrow", "Helvetica Neue Condensed", "Roboto Condensed", var(--font-ui);
+  --font-mono: var(--mono);
+  --bg: #e7e5df;
+  --bg-elevated: #f2f0e9;
+  --sidebar: #f2f0e9;
+  --wallpaper-base: #e7e5df;
+  --wallpaper-sidebar: #f2f0e9;
+  --wallpaper-dot: rgba(25, 27, 27, 0.12);
+  --wallpaper-veil: #fbfaf6;
+  --panel: #f2f0e9;
+  --panel-soft: #fbfaf6;
+  --elevated: #fbfaf6;
+  --input-bg: #fbfaf6;
+  --border: #cfccc2;
+  --border-soft: #a9a69c;
+  --text: #191b1b;
+  --text-dim: #404644;
+  --text-muted: #565c59;
+  --text-meta: #565c59;
+  --text-status: #565c59;
+  --bg-rgb: 231 229 223;
+  --fg-rgb: 25 27 27;
+  --muted-rgb: 242 240 233;
+  --muted-fg-rgb: 86 92 89;
+  --primary-rgb: 30 107 90;
+  --border-rgb: 207 204 194;
+  --accent: #1e6b5a;
+  --accent-soft: #d8e7e1;
+  --accent-strong: #124a3e;
+  --primary-soft: #d8e7e1;
+  --overlay: rgba(25, 27, 27, 0.42);
+  --code-bg: #e2e0d8;
+  --code-text: #191b1b;
+  --bubble-user: #1e6b5a;
+  --bubble-user-text: #fbfaf6;
+  --bubble-ai: #f2f0e9;
+  --bubble-ai-text: #191b1b;
+  --green: #3f6b48;
+  --orange: #8a6a1f;
+  --danger: #a83a2f;
+  --danger-text: #8a2b22;
+  --text-on-accent: #fbfaf6;
+  --toast-bg: #fbfaf6;
+  --toast-text: #191b1b;
+  --toast-border: #cfccc2;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent);
+  --md-code-bg: #e2e0d8;
+  --md-code-text: #191b1b;
+  --md-inline-bg: #fbfaf6;
+  --md-inline-border: #cfccc2;
+  --md-inline-text: #191b1b;
+  --md-table-head: transparent;
+  --md-border: #cfccc2;
+  --md-quote-bg: #f2f0e9;
+  --surface-input: #fbfaf6;
+  --qr-bg: #fbfaf6;
+  --sel: #e2e0d8;
+  --chip-verdigris: #1e6b5a;
+  --chip-rust: #9c4a2f;
+  --chip-indigo: #33518c;
+  --chip-ochre: #8a6a1f;
+  --r-ctl: 8px;
+  --r-card: 8px;
+  --r-pill: 999px;
+  --icon-stroke: 1.7;
+  --dur: 120ms;
+  --hit: 44px;
+}
+
+html[data-visual="index"][data-theme="dark"] {
+  --font-ui: "Inter", "Helvetica Neue", system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --sans: var(--font-ui);
+  --font-display: "Arial Narrow", "Helvetica Neue Condensed", "Roboto Condensed", var(--font-ui);
+  --font-mono: var(--mono);
+  --bg: #0f1213;
+  --bg-elevated: #15191a;
+  --sidebar: #15191a;
+  --wallpaper-base: #0f1213;
+  --wallpaper-sidebar: #15191a;
+  --wallpaper-dot: rgba(231, 229, 222, 0.12);
+  --wallpaper-veil: #0f1213;
+  --panel: #15191a;
+  --panel-soft: #1b2021;
+  --elevated: #1b2021;
+  --input-bg: #1b2021;
+  --border: #262c2d;
+  --border-soft: #3d4546;
+  --text: #e7e5de;
+  --text-dim: #c3c8c4;
+  --text-muted: #9aa19d;
+  --text-meta: #9aa19d;
+  --text-status: #9aa19d;
+  --bg-rgb: 15 18 19;
+  --fg-rgb: 231 229 222;
+  --muted-rgb: 27 32 33;
+  --muted-fg-rgb: 154 161 157;
+  --primary-rgb: 116 194 171;
+  --border-rgb: 38 44 45;
+  --accent: #74c2ab;
+  --accent-soft: #17322c;
+  --accent-strong: #a9dccb;
+  --primary-soft: #17322c;
+  --overlay: rgba(0, 0, 0, 0.62);
+  --code-bg: #101415;
+  --code-text: #e7e5de;
+  --bubble-user: #74c2ab;
+  --bubble-user-text: #0f1213;
+  --bubble-ai: #15191a;
+  --bubble-ai-text: #e7e5de;
+  --green: #79b88a;
+  --orange: #d2b36a;
+  --danger: #e06b60;
+  --danger-text: #ffb0a8;
+  --text-on-accent: #0f1213;
+  --toast-bg: #1b2021;
+  --toast-text: #e7e5de;
+  --toast-border: #3d4546;
+  --focus-ring: 0 0 0 2px color-mix(in srgb, var(--accent) 52%, transparent);
+  --md-code-bg: #101415;
+  --md-code-text: #e7e5de;
+  --md-inline-bg: #1b2021;
+  --md-inline-border: #3d4546;
+  --md-inline-text: #e7e5de;
+  --md-table-head: transparent;
+  --md-border: #3d4546;
+  --md-quote-bg: #15191a;
+  --surface-input: #1b2021;
+  --qr-bg: #fbfaf6;
+  --sel: #232a2b;
+  --chip-verdigris: #74c2ab;
+  --chip-rust: #d98b6c;
+  --chip-indigo: #8fa8dd;
+  --chip-ochre: #d2b36a;
+  --r-ctl: 8px;
+  --r-card: 8px;
+  --r-pill: 999px;
+  --icon-stroke: 1.7;
+  --dur: 120ms;
+  --hit: 44px;
+}
+
+html[data-visual="index"][data-theme="light"][data-accent="rust"] {
+  --accent: #9c4a2f;
+  --accent-strong: #6f3320;
+  --accent-soft: #efded5;
+  --bubble-user: #9c4a2f;
+  --bubble-user-text: #fbfaf6;
+  --primary-rgb: 156 74 47;
+}
+html[data-visual="index"][data-theme="dark"][data-accent="rust"] {
+  --accent: #d98b6c;
+  --accent-strong: #efbda7;
+  --accent-soft: #35231c;
+  --bubble-user: #d98b6c;
+  --bubble-user-text: #0f1213;
+  --primary-rgb: 217 139 108;
+}
+html[data-visual="index"][data-theme="light"][data-accent="indigo"] {
+  --accent: #33518c;
+  --accent-strong: #22355c;
+  --accent-soft: #dde5f2;
+  --bubble-user: #33518c;
+  --bubble-user-text: #fbfaf6;
+  --primary-rgb: 51 81 140;
+}
+html[data-visual="index"][data-theme="dark"][data-accent="indigo"] {
+  --accent: #8fa8dd;
+  --accent-strong: #bccbee;
+  --accent-soft: #1b2434;
+  --bubble-user: #8fa8dd;
+  --bubble-user-text: #0f1213;
+  --primary-rgb: 143 168 221;
+}
+html[data-visual="index"][data-theme="light"][data-accent="ochre"] {
+  --accent: #8a6a1f;
+  --accent-strong: #5f4913;
+  --accent-soft: #ece2c8;
+  --bubble-user: #8a6a1f;
+  --bubble-user-text: #fbfaf6;
+  --primary-rgb: 138 106 31;
+}
+html[data-visual="index"][data-theme="dark"][data-accent="ochre"] {
+  --accent: #d2b36a;
+  --accent-strong: #e6d2a4;
+  --accent-soft: #302917;
+  --bubble-user: #d2b36a;
+  --bubble-user-text: #0f1213;
+  --primary-rgb: 210 179 106;
+}
+
+html[data-visual="index"] #app {
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 7%, transparent) 0.5px, transparent 0.62px);
+  background-size: 3px 3px;
+  font-size: 14.5px;
+}
+html[data-visual="index"][data-theme="dark"] #app {
+  background-image: radial-gradient(color-mix(in srgb, var(--text) 13%, transparent) 0.5px, transparent 0.62px);
+}
+html[data-visual="index"][data-paper="plain"] #app { background-image: none; }
+html[data-visual="index"] body { font-family: var(--font-ui); }
+html[data-visual="index"] ::selection { background: var(--accent-soft); color: var(--text); }
+
+html[data-visual="index"] :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+html[data-visual="index"][data-motion="reduced"] *,
+html[data-visual="index"][data-motion="reduced"] *::before,
+html[data-visual="index"][data-motion="reduced"] *::after {
+  transition-duration: 0s;
+  animation-duration: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-visual="index"] *,
+  html[data-visual="index"] *::before,
+  html[data-visual="index"] *::after {
+    transition-duration: 0s;
+    animation-duration: 0s;
+  }
+}
+
+/* 侧栏：248px 目录栏 + 四视图导航 */
+html[data-visual="index"] #app:not(.is-sidebar-collapsed) { --sidebar-width: 248px; }
+html[data-visual="index"] .sidebar {
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+}
+html[data-visual="index"] .brand-label {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+html[data-visual="index"] .brand-mark { color: var(--accent); }
+html[data-visual="index"] .side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 12px 6px;
+  flex: 0 0 auto;
+}
+html[data-visual="index"] .side-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--hit);
+  padding: 7px 8px;
+  border-radius: var(--r-ctl);
+  color: var(--text-dim);
+  font-size: 13px;
+  text-align: left;
+}
+html[data-visual="index"] .side-nav-item:hover { background: var(--panel-soft); color: var(--text); }
+html[data-visual="index"] .side-nav-item.is-active { background: var(--sel); color: var(--text); }
+html[data-visual="index"] .side-nav-item svg { width: 18px; height: 18px; flex: 0 0 auto; }
+html[data-visual="index"] .side-nav-index {
+  width: 18px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+html[data-visual="index"] .side-nav-label { flex: 1; }
+html[data-visual="index"] .side-nav-dot {
+  width: 5px;
+  height: 5px;
+  border: 1px solid var(--border-soft);
+  border-radius: 50%;
+}
+html[data-visual="index"] .side-nav-item.is-active .side-nav-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+html[data-visual="index"] .sidebar-new .new-chat {
+  min-height: 40px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--border);
+  background: var(--panel-soft);
+  color: var(--text);
+}
+html[data-visual="index"] .sidebar-new .new-chat:hover { background: var(--sel); }
+html[data-visual="index"] .sidebar-new .new-chat-icon { color: var(--accent); }
+html[data-visual="index"] .search-wrap { border-bottom: 1px solid var(--border); }
+html[data-visual="index"] .search-input { background: transparent; }
+html[data-visual="index"] .history { padding-top: 4px; }
+
+/* 四视图：非对话视图收起会话标签条，避免两套导航打架 */
+html[data-visual="index"] #app[data-view-kind="search"] #tabs,
+html[data-visual="index"] #app[data-view-kind="dashboard"] #tabs,
+html[data-visual="index"] #app[data-view-kind="settings"] #tabs { display: none; }
+
+html[data-visual="index"] .tab-panel { background: var(--bg); }
+html[data-visual="index"] .conversation-head,
+html[data-visual="index"] .search-panel-head,
+html[data-visual="index"] .dashboard-head,
+html[data-visual="index"] .settings-head { border-bottom: 1px solid var(--border); }
+html[data-visual="index"] .settings-card-block {
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--panel);
+  box-shadow: none;
+}
+html[data-visual="index"] .settings-card-block h3,
+html[data-visual="index"] .search-block-head h3 { font-family: var(--font-display); letter-spacing: -0.01em; }
+html[data-visual="index"] .settings-menu-item { border-radius: var(--r-ctl); }
+html[data-visual="index"] .settings-menu-item.is-active { background: var(--sel); color: var(--text); }
+
+/* 控件圆角：按钮/菜单/标签/开关统一，不改内容卡 */
+html[data-visual="index"] .button,
+html[data-visual="index"] .tab,
+html[data-visual="index"] .search-hit,
+html[data-visual="index"] .provider-card,
+html[data-visual="index"] .theme-switch,
+html[data-visual="index"] .icon-button,
+html[data-visual="index"] .rail-button,
+html[data-visual="index"] .mobile-header-btn,
+html[data-visual="index"] .mobile-settings-row,
+html[data-visual="index"] .mobile-theme-btn,
+html[data-visual="index"] .export-toggle,
+html[data-visual="index"] .export-menu button { border-radius: var(--r-ctl); }
+html[data-visual="index"] .tab,
+html[data-visual="index"] .theme-switch,
+html[data-visual="index"] .appearance-segment { border-radius: var(--r-pill); background: var(--panel-soft); }
+html[data-visual="index"] .theme-switch button { border-radius: var(--r-pill); }
+html[data-visual="index"] .theme-switch button:hover { background: var(--sel); }
+html[data-visual="index"] .theme-switch button.is-active,
+html[data-visual="index"][data-theme="light"] .theme-switch button.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+  box-shadow: none;
+}
+html[data-visual="index"] .icon-button,
+html[data-visual="index"] .rail-button,
+html[data-visual="index"] .mobile-header-btn { border-radius: 50%; }
+html[data-visual="index"] .button.primary,
+html[data-visual="index"] .send-button,
+html[data-visual="index"] .new-chat,
+html[data-visual="index"] .mobile-home-new { border-radius: var(--r-pill); }
+
+/* 开关：44×24 胶囊槽 + 18px 圆滑块 */
+html[data-visual="index"] .memory-toggle,
+html[data-visual="index"] .appearance-switch { display: inline-flex; align-items: center; gap: 8px; min-height: var(--hit); }
+html[data-visual="index"] .memory-switch,
+html[data-visual="index"] .appearance-switch-track {
+  position: relative;
+  width: 44px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  background: var(--panel-soft);
+  transition: background-color var(--dur) ease, border-color var(--dur) ease;
+}
+html[data-visual="index"] .memory-thumb,
+html[data-visual="index"] .appearance-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--border);
+  transition: transform var(--dur) ease, background-color var(--dur) ease;
+}
+html[data-visual="index"] .memory-toggle.is-on .memory-switch,
+html[data-visual="index"] .appearance-switch.is-on .appearance-switch-track {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+html[data-visual="index"] .memory-toggle.is-on .memory-thumb,
+html[data-visual="index"] .appearance-switch.is-on .appearance-switch-thumb {
+  transform: translateX(20px);
+  background: var(--panel-soft);
+  box-shadow: none;
+}
+html[data-visual="index"][data-theme="dark"] .memory-toggle.is-on .memory-thumb,
+html[data-visual="index"][data-theme="dark"] .appearance-switch.is-on .appearance-switch-thumb { background: var(--bg); }
+html[data-visual="index"] .memory-label,
+html[data-visual="index"] .appearance-switch-copy { font-size: 12px; color: var(--text-dim); }
+
+html[data-visual="index"] .heat-cell.is-empty { background: var(--panel); border-color: var(--border); }
+html[data-visual="index"] .heat-cell.is-l1 { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+html[data-visual="index"] .heat-cell.is-l2 { background: color-mix(in srgb, var(--accent) 30%, transparent); }
+html[data-visual="index"] .heat-cell.is-l3 { background: color-mix(in srgb, var(--accent) 50%, transparent); }
+html[data-visual="index"] .heat-cell.is-l4 { background: color-mix(in srgb, var(--accent) 80%, transparent); }
+
+/* 设置页外观组 */
+html[data-visual="index"] .appearance-card { display: grid; gap: 0; }
+html[data-visual="index"] .appearance-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: var(--hit);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+html[data-visual="index"] .appearance-group:last-child { border-bottom: 0; }
+html[data-visual="index"] .appearance-label { color: var(--text-dim); font-size: 12px; }
+html[data-visual="index"] .appearance-segment {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--panel-soft);
+}
+html[data-visual="index"] .appearance-segment button {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+html[data-visual="index"] .appearance-segment button:hover { color: var(--text); }
+html[data-visual="index"] .appearance-segment button.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+html[data-visual="index"] .appearance-chips { display: flex; align-items: center; gap: 8px; }
+html[data-visual="index"] .appearance-chip {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--panel-soft);
+  box-shadow: 0 0 0 1px var(--border);
+}
+html[data-visual="index"] .appearance-chip.is-verdigris { background: var(--chip-verdigris); }
+html[data-visual="index"] .appearance-chip.is-rust { background: var(--chip-rust); }
+html[data-visual="index"] .appearance-chip.is-indigo { background: var(--chip-indigo); }
+html[data-visual="index"] .appearance-chip.is-ochre { background: var(--chip-ochre); }
+html[data-visual="index"] .appearance-chip.is-active { box-shadow: 0 0 0 2px var(--accent); }
+html[data-visual="index"] .appearance-inline-switches { display: flex; gap: 16px; flex-wrap: wrap; }
+
+/* 移动外观卡：同一套控件，缩小内边距 */
+html[data-visual="index"] .mobile-settings-card.appearance-card { gap: 0; }
+html[data-visual="index"] .mobile-settings-card .appearance-group { padding: 4px 0; }
+html[data-visual="index"] .mobile-settings-card .appearance-label { font-size: 11px; }
+
+/* 柔角只松开内容卡，不把纸面变圆 */
+html[data-visual="index"][data-corners="sharp"] .mobile-settings-card { border-radius: var(--r-card); }
+html[data-visual="index"] #mobile-insights .mobile-scan-fab { display: none; }
+html[data-visual="index"][data-corners="soft"] .settings-card-block,
+html[data-visual="index"][data-corners="soft"] .stat-card,
+html[data-visual="index"][data-corners="soft"] .source-card,
+html[data-visual="index"][data-corners="soft"] .search-block-head,
+html[data-visual="index"][data-corners="soft"] .mobile-settings-card { border-radius: 8px; }
+
+/* 紧凑密度：只压正文与记录间距 */
+html[data-visual="index"][data-density="compact"] #app { font-size: 14px; }
+html[data-visual="index"][data-density="compact"] .message-body,
+html[data-visual="index"][data-density="compact"] .message-content { line-height: 1.7; }
+
+/* legacy：隐藏四视图导航，旧布局继续走原规则 */
+html[data-visual="legacy"] .side-nav { display: none; }
+html[data-visual="legacy"] #app[data-view-kind] #tabs { display: flex; }

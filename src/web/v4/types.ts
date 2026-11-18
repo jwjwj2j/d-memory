@@ -138,10 +138,43 @@ export interface ProviderConfig extends ApiConfig {
 
 export type ThemeMode = "dark" | "light" | "system";
 
+export type WallpaperMode = "off" | "soft" | "native";
+export type WallpaperSource = "builtin" | "upload";
+export type BuiltinWallpaperId = "paper" | "grid" | "grain";
+
+/** 壁纸只存设置，不存图片本身；图片在独立 IndexedDB。 */
+export interface WallpaperSettings {
+  mode: WallpaperMode;
+  source: WallpaperSource;
+  builtinId?: BuiltinWallpaperId;
+  imageId?: string;
+  /** 轻透遮罩浓度，0–60（百分比）；原生模式忽略。 */
+  veil: number;
+}
+
+export type VisualSystem = "index" | "legacy";
+export type AccentTone = "verdigris" | "rust" | "indigo" | "ochre";
+export type PaperTexture = "grain" | "plain";
+export type DensityMode = "comfortable" | "compact";
+export type CornerStyle = "sharp" | "soft";
+export type MotionMode = "full" | "reduced";
+
+export interface AppearanceSettings {
+  wallpaper: WallpaperSettings;
+  accent: AccentTone;
+  paper: PaperTexture;
+  density: DensityMode;
+  corners: CornerStyle;
+  motion: MotionMode;
+}
+
 export interface AppSettings {
   providers: ProviderConfig[];
   activeProviderId: string | null;
   theme: ThemeMode;
+  /** 视觉体系：INDEX 为默认，legacy 保留一个版本可回退。 */
+  visual: VisualSystem;
+  appearance: AppearanceSettings;
 }
 
 export interface TabState {
@@ -165,10 +198,23 @@ export interface TabState {
   searchCachedHtml?: string;
 }
 
+/**
+ * DeepSeek 现役默认模型。
+ * 旧名 `deepseek-chat` / `deepseek-reasoner` 官方已于 2026-07-24 停止使用，
+ * 现役只有 `deepseek-flash`（原生多模态、支持工具调用）与 `deepseek-v4-pro`（不支持图像）。
+ */
+export const DEFAULT_DEEPSEEK_MODEL = "deepseek-flash";
+
+/** 旧配置里的模型名 → 现役模型；设置加载时做一次性迁移，不丢用户已有 Key。 */
+export const LEGACY_DEEPSEEK_MODELS: Record<string, string> = {
+  "deepseek-chat": DEFAULT_DEEPSEEK_MODEL,
+  "deepseek-reasoner": DEFAULT_DEEPSEEK_MODEL,
+};
+
 export const DEFAULT_API_CONFIG: ApiConfig = {
   baseUrl: "https://api.deepseek.com",
   apiKey: "",
-  model: "deepseek-chat",
+  model: DEFAULT_DEEPSEEK_MODEL,
 };
 
 export interface ProviderPresetInfo {
@@ -178,15 +224,33 @@ export interface ProviderPresetInfo {
 }
 
 export const PROVIDER_PRESETS: Record<ProviderPreset, ProviderPresetInfo> = {
-  deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: "deepseek-chat" },
+  deepseek: { label: "DeepSeek", baseUrl: "https://api.deepseek.com", model: DEFAULT_DEEPSEEK_MODEL },
   kimi: { label: "Kimi", baseUrl: "https://api.moonshot.cn/v1", model: "kimi-k2-0905-preview" },
   custom: { label: "自定义", baseUrl: "", model: "" },
+};
+
+export const DEFAULT_WALLPAPER_SETTINGS: WallpaperSettings = {
+  mode: "soft",
+  source: "builtin",
+  builtinId: "paper",
+  veil: 18,
+};
+
+export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
+  wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS },
+  accent: "verdigris",
+  paper: "grain",
+  density: "comfortable",
+  corners: "sharp",
+  motion: "full",
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   providers: [],
   activeProviderId: null,
-  theme: "dark",
+  theme: "system",
+  visual: "index",
+  appearance: { ...DEFAULT_APPEARANCE_SETTINGS, wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS } },
 };
 
 export function emptyUsageStats(): UsageStats {

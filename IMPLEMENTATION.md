@@ -524,5 +524,64 @@
 
 **验证**：strict stylelint 0 warning、typecheck、149 用例、build:web 全绿；预览环境桌面 1440 与 390 宽度冒烟通过（侧栏 260px、三 Tab、移动底部 Tab 栏、无横向溢出）。
 
+---
+
+## 12. v4.2.0 落地口径（2026-11-18）
+
+> 本节只写「新东西落在哪、按什么顺序落」，不改 §5 的旧 WP 编号；v4.1 的 WP0–WP10 已收口。
+
+### 12.1 模型与旧名迁移
+
+- `types.ts`：`DEFAULT_DEEPSEEK_MODEL = "deepseek-flash"`，`DEFAULT_API_CONFIG` 与 `PROVIDER_PRESETS.deepseek` 全部引用它；新增 `LEGACY_DEEPSEEK_MODELS`（`deepseek-chat` / `deepseek-reasoner` → `deepseek-flash`）。
+- `main.ts:normalizeProvider`：仅当 `preset === "deepseek"` 时迁移模型名；`custom` 部署的模型名原样保留。
+- `api.ts` 的兜底模型名同步为 `deepseek-flash`；`index.html` 两个模型占位符、`demo.ts` 预置数据同步。
+- 不迁移：`src/core/deepseek-db.ts` 里的 `deepseek-chat` 是**导入用的 IndexedDB 库名**，与 API 模型无关，禁止改。
+
+### 12.2 能力落点（新增文件）
+
+| 文件 | 职责 |
+|---|---|
+| `src/web/v4/tools.ts` | `search()` / `fetchUrl()` / `ocr()` / `tts()` / `asr()` 五个端点的请求与错误归一（`/v1/tools/*`） |
+| `src/web/v4/audio.ts` | WAV 编码（16 kHz / 16-bit / mono）、TTS Blob 播放队列、录音采集与上限控制 |
+| `src/web/v4/capabilities.ts` | 提供商能力判定（`isDeepSeekProvider`）、开关读取与默认值 |
+| `components/source-cards.ts` | 来源卡与角标映射（消费 `annotations` + `server_tool_calls`） |
+| `components/tool-trace.ts` | 深度搜索时间线（消费 `server_tool_event`，按 step 聚合） |
+
+- `api.ts:streamCompletion` 扩展 `tools / thinking / imageParts`，SSE 分支新增 `server_tool_event`（增量）、`annotations` + `server_tool_calls`（收尾）、`usage.server_tool_use`；旧调用签名保持默认关闭，Kimi / 自定义提供商行为不变。
+- 真实载荷形状见 `.scratch/deepseek-suite-and-personalization/probe/findings.md`（本机实测，2026-11-18）。
+
+### 12.3 视觉落点
+
+- 新视觉 `index`（INDEX 索引馆）的 token 命名空间为 `--paper-* / --ink-* / --rule-* / --accent-*`，与旧 `--bg / --panel / --text` 并存；切换靠 `html[data-visual="index|legacy"]`。
+- 个性化维度写 `html[data-accent] / [data-paper] / [data-density] / [data-corners] / [data-motion] / [data-wallpaper="off|soft|native"]`，由 `AppSettings.appearance` 驱动。
+- 壁纸只属于 `index`：`legacy` 下不渲染壁纸层、禁用壁纸入口；不新增第二套壁纸样式。
+- 新规则一律追加在 `styles.css` 末尾、强制层之后；选择器优先级按 `.agents/skills/chat-ui-kit/SKILL.md` 的公式书写。
+- 三条 lint 不动：无 hex（颜色只进 token 块）、无 `!important`、无 `linear-gradient`；纸纹用 `radial-gradient` 点阵且颜色取 `var()`。
+- 双端同时验收：1440×900 / 1024 / 768 / 390×844，暗亮各一遍。
+
+### 12.4 数据字段
+
+- `AppSettings` 增加 `appearance` 与 `capabilities`（均带默认值，`normalizeSettings` 补齐；必须保留 `appearance.wallpaper`，不能只白名单三字段）。
+- `UniversalMessage` 增加可选 `sources / toolTrace / ocr / audio`；`UniversalAttachment` 增加可选 `mime / kind / pages`。
+- `UsageStats` 增加可选 `toolCalls`（search / fetch / ocr / asr / tts），只记次数。
+- 附件仍走 `db.ts:putAttachment`，不改 `database.json` 既有字段语义，不新增 Rust command。
+
+### 12.5 壁纸存储与边界（静态图片）
+
+> 本条是 v4.2 的显式例外：优先于 §1「不碰 db.ts / 存储 schema」的 v4.1 旧约束；不改既有库，只新增独立库。
+
+- 图片存独立 IndexedDB `ai-memory-wallpaper`，object store `wallpapers`（keyPath `id`）；只保留一条自定义记录，替换即删旧。
+- `AppSettings.appearance.wallpaper` 只存 `mode / source / builtinId / imageId / veil`，**不存 blob / base64 / objectURL**；`mode` 取 `off|soft|native`，`source` 取 `builtin|upload`。
+- `src/web/v4/db.ts` 与 `database.json` 一行不改；壁纸不进入附件表、不进入备份 zip、不进入手机同步。
+- 新增文件：`src/web/v4/wallpaper-store.ts`（读写/删除）、`src/web/v4/wallpaper.ts`（模式映射与图层应用）、`src/web/v4/wallpaper-image.ts`（解码/压缩）；控件 HTML 共用，表面规则按 `data-shell` 分叉。
+- 过渡期 token：V2 的 `--paper-*` 尚未落地前，壁纸先使用新增的 `--wallpaper-base / --wallpaper-sidebar / --wallpaper-dot / --wallpaper-veil`，并只映射到现有 `--bg / --sidebar`；V2 落地后统一替换为 `--paper-*`，不改图层结构。
+- 失败口径套用 E12：库不可用/配额满 → 回落内置纹理 + 持久错误提示；坏图、超限、解码失败分别给独立文案。
+- 验收：桌面重启后设置仍在；替换后旧 blob 被删；`ai-memory-v4` 既有数据不变；`legacy` 下壁纸入口不可用。
+
+### 12.6 执行顺序
+
+Phase 0 探针/迁移/文档 → Phase 1 视觉（概念板 → token → 组件 → 双端 → 外观设置）→ Phase 2 联网 → Phase 3 图片/OCR → Phase 4 语音 → Phase 5 终验。
+每批结束跑：`npm run lint:css`、`npm run typecheck`、`npm test`、`npm run build:web`、`npm run build:tauri-web`。
+
 
 

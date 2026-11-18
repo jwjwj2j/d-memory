@@ -13,6 +13,8 @@ import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
 import { messagePairRange, removeMessages } from "./message-ops";
 import { bindCitationJump, decorateCitations } from "./citations";
+import { isTauri, resolveInitialShell, watchShell, type ShellKind } from "./platform";
+import { applyShell, carryChromeState, renderChrome } from "./shells";
 import {
   deleteConversation as deleteConversationDb,
   listConversations,
@@ -51,6 +53,7 @@ import {
 import { runScanSync } from "./sync-import";
 import {
   hasAndroidBackupBridge,
+  navigationBarHeightCss,
   pickBackupFile,
   saveBackupToDownloads,
   setStatusBarLight,
@@ -73,9 +76,16 @@ import {
 import {
   DEFAULT_API_CONFIG,
   DEFAULT_SETTINGS,
+  LEGACY_DEEPSEEK_MODELS,
   PROVIDER_PRESETS,
   type AppSettings,
   type ApiConfig,
+  type AccentTone,
+  type AppearanceSettings,
+  type CornerStyle,
+  type DensityMode,
+  type MotionMode,
+  type PaperTexture,
   type PromptTemplate,
   type ProviderConfig,
   type ProviderPreset,
@@ -85,8 +95,14 @@ import {
   type UniversalMessage,
   type TokenUsage,
   type UsageStats,
+  type VisualSystem,
+  type WallpaperSettings,
   emptyUsageStats,
 } from "./types";
+import { applyWallpaper, clearWallpaper, normalizeAppearanceSettings, normalizeWallpaperSettings, setWallpaperVeil } from "./wallpaper";
+import { wallpaperSettingsHtml } from "./components/wallpaper-settings";
+import { compressWallpaper, WallpaperImageError } from "./wallpaper-image";
+import { deleteWallpaper, readWallpaper, writeWallpaper } from "./wallpaper-store";
 
 const SETTINGS_KEY = "ai-memory-v4-settings";
 const SIDEBAR_COLLAPSED_KEY = "ai-memory-v4-sidebar-collapsed";
@@ -113,6 +129,13 @@ const storagePathHint = document.getElementById("storage-path-hint") as HTMLElem
 const changeStoragePath = document.getElementById("change-storage-path") as HTMLButtonElement;
 const sidebarToggle = document.getElementById("sidebar-toggle") as HTMLButtonElement;
 const toastEl = document.getElementById("toast") as HTMLElement;
+
+/**
+ * 当前平台 shell：启动时判定一次。Tauri 恒为 desktop，
+ * 非 Tauri 才由 watchShell 在断点变化时切换。
+ */
+let currentShell: ShellKind = resolveInitialShell();
+applyShell(currentShell);
 
 let conversations: UniversalConversation[] = [];
 let templates: PromptTemplate[] = [];
@@ -146,7 +169,12 @@ function normalizeProvider(raw: Partial<ProviderConfig>, index: number): Provide
   const preset: ProviderPreset = raw.preset === "kimi" || raw.preset === "custom" ? raw.preset : "deepseek";
   const fallback = PROVIDER_PRESETS[preset];
   const baseUrl = (raw.baseUrl ?? "").trim() || fallback.baseUrl;
-  const model = (raw.model ?? "").trim() || fallback.model;
+  // 旧名迁移：deepseek-chat / deepseek-reasoner 已停用，统一指向现役 deepseek-flash。
+  // 仅对 DeepSeek 预设生效，自定义 baseUrl 的模型名保持原样，避免误改第三方部署。
+  const rawModel = (raw.model ?? "").trim();
+  const model = preset === "deepseek" && LEGACY_DEEPSEEK_MODELS[rawModel]
+    ? LEGACY_DEEPSEEK_MODELS[rawModel]
+    : (rawModel || fallback.model);
   const apiKey = raw.apiKey ?? "";
   return {
     id: raw.id?.trim() || `provider-${Date.now()}-${index}`,
@@ -239,17 +267,18 @@ function normalizeSettings(raw: Partial<AppSettings> & { baseUrl?: string; apiKe
   const active = providers.some((provider) => provider.id === raw.activeProviderId)
     ? (raw.activeProviderId as string)
     : (providers[0]?.id ?? null);
-  const theme = raw.theme === "light" || raw.theme === "system" ? raw.theme : "dark";
-  return { providers, activeProviderId: active, theme };
+  const theme = raw.theme === "dark" || raw.theme === "light" || raw.theme === "system" ? raw.theme : DEFAULT_SETTINGS.theme;
+  const visual: VisualSystem = raw.visual === "legacy" ? "legacy" : "index";
+  return { providers, activeProviderId: active, theme, visual, appearance: normalizeAppearanceSettings(raw.appearance) };
 }
 
 function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
+    if (!raw) return normalizeSettings({});
     return normalizeSettings(JSON.parse(raw) as Partial<AppSettings>);
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return normalizeSettings({});
   }
 }
 
@@ -271,7 +300,74 @@ function applyTheme(): void {
     button.classList.toggle("is-active", mode === settings.theme);
   });
   const badge = document.getElementById("mobile-settings-badge");
-  if (badge) badge.textContent = theme === "light" ? "WINTER" : "STARRY";
+  if (badge) badge.textContent = settings.visual === "index" ? (theme === "light" ? "INDEX" : "INDEX·D") : theme === "light" ? "LEGACY" : "LEGACY·D";
+}
+
+/** 把视觉体系与五个外观维度写到 <html>，CSS 只认这些 data-*。 */
+function applyVisualAttributes(): void {
+  const root = document.documentElement;
+  root.dataset.visual = settings.visual;
+  root.dataset.accent = settings.appearance.accent;
+  root.dataset.paper = settings.appearance.paper;
+  root.dataset.density = settings.appearance.density;
+  root.dataset.corners = settings.appearance.corners;
+  root.dataset.motion = settings.appearance.motion;
+  syncAppearanceControls();
+  renderSideNav();
+}
+
+function syncAppearanceControls(): void {
+  document.querySelectorAll<HTMLElement>("[data-visual-system]").forEach((button) => {
+    const active = button.dataset.visualSystem === settings.visual;
+    if (button.closest('[role="radiogroup"]')) {
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(active));
+    }
+    button.classList.toggle("is-active", active);
+  });
+  document.querySelectorAll<HTMLElement>("[data-appearance]").forEach((button) => {
+    const key = button.dataset.appearance as keyof AppearanceSettings | undefined;
+    const value = button.dataset.value;
+    if (!key || key === "wallpaper") return;
+    const current = settings.appearance[key];
+    const active = key === "paper" ? current !== "plain" : key === "motion" ? current !== "reduced" : current === value;
+    if (button.getAttribute("role") === "switch") {
+      button.setAttribute("aria-checked", String(active));
+      button.classList.toggle("is-on", active);
+    } else {
+      if (button.closest('[role="radiogroup"]')) button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(active));
+      button.classList.toggle("is-active", active);
+    }
+  });
+}
+
+function setVisual(visual: VisualSystem): void {
+  if (visual === settings.visual) return;
+  settings.visual = visual;
+  saveSettings();
+  applyVisual();
+  // 图表是 canvas，不会跟着 CSS token 自动换色；切视觉后必须重绘一次。
+  refreshDashboard();
+  showToast(visual === "index" ? "已切到 INDEX 视觉" : "已切到旧视觉，壁纸暂停");
+}
+
+function updateAppearance(patch: Partial<Pick<AppearanceSettings, "accent" | "paper" | "density" | "corners" | "motion">>): void {
+  settings.appearance = normalizeAppearanceSettings({ ...settings.appearance, ...patch });
+  saveSettings();
+  applyVisualAttributes();
+  // 强调色会影响图表；主题切换已有 refreshDashboard，这里只补图表重绘。
+  refreshDashboard();
+}
+
+function applyVisual(): void {
+  applyVisualAttributes();
+  if (settings.visual === "legacy") {
+    clearWallpaper();
+    renderWallpaperSettings();
+    return;
+  }
+  void applyWallpaperSettings();
 }
 
 function setTheme(mode: AppSettings["theme"]): void {
@@ -655,8 +751,23 @@ const sidebar = createSidebar(
     onDeleteConversation: (conversationId) => void deleteConversationById(conversationId),
     onOpenSheet: (conversationId) => openConversationSheet(conversationId),
     onExportSelected: (format) => exportSelectedConversations(format as ExportFormatChoice),
+    onDrawerChange: (open) => syncDrawerComposerInert(open),
   },
 );
+
+/**
+ * 抽屉打开时输入区必须落在遮罩之下且不可聚焦：
+ * 层级由 CSS 保证（composer 2 < 遮罩 510），这里补 inert，Tab 也进不去。
+ */
+function syncDrawerComposerInert(open: boolean): void {
+  panelsEl.querySelectorAll<HTMLElement>(".composer-wrap").forEach((element) => {
+    if (open) element.setAttribute("inert", "");
+    else element.removeAttribute("inert");
+  });
+}
+
+// 冷启动就按当前断点归位抽屉的 inert / aria-hidden，不等 boot 的绑定步骤。
+sidebar.syncDrawerA11y();
 
 async function togglePinned(conversationId: string): Promise<void> {
   const conversation = conversations.find((item) => item.id === conversationId);
@@ -720,6 +831,59 @@ function renderTabs(): void {
       </div>`,
     )
     .join("");
+  renderSideNav();
+}
+
+/** 四视图导航只做入口，不新增 tab kind；当前视图高亮由这里统一刷。 */
+function renderSideNav(): void {
+  const activeKind = getActiveTab().kind;
+  app.dataset.viewKind = activeKind;
+  document.querySelectorAll<HTMLElement>("[data-view-kind]").forEach((button) => {
+    const active = button.dataset.viewKind === activeKind;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-current", active ? "page" : "false");
+    button.setAttribute("aria-pressed", String(active));
+  });
+}
+
+function openSearchView(): void {
+  let tab = tabs.find((item) => item.kind === "search");
+  if (!tab) {
+    tab = { id: "search", kind: "search", title: "AI 搜索", searchQuery: "" };
+    tabs.push(tab);
+  }
+  setActiveTab(tab.id);
+  const query = searchEl.value.trim();
+  if (query) {
+    openIntentSearch(query);
+    return;
+  }
+  window.requestAnimationFrame(() => searchEl.focus());
+}
+
+function openView(kind: TabState["kind"]): void {
+  if (kind === "conversation") {
+    const current = getActiveTab();
+    if (current.kind === "conversation") return;
+    const lastConversation = [...tabs].reverse().find((tab) => tab.kind === "conversation");
+    if (lastConversation) setActiveTab(lastConversation.id);
+    else createDraftTab();
+    return;
+  }
+  if (kind === "settings") {
+    openSettingsTab();
+    return;
+  }
+  if (kind === "search") {
+    openSearchView();
+    return;
+  }
+  let tab = tabs.find((item) => item.kind === "dashboard");
+  if (!tab) {
+    tab = { id: DASHBOARD_TAB, kind: "dashboard", title: "全局洞察" };
+    tabs.push(tab);
+  }
+  setActiveTab(tab.id);
 }
 
 function setActiveTab(id: string): void {
@@ -755,7 +919,10 @@ function setActiveTab(id: string): void {
   const panel = panelState.get(id)?.element;
   if (panel) {
     const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
-    if (scroller && tab.scrollTop) scroller.scrollTop = tab.scrollTop;
+    if (scroller && tab.scrollTop) {
+      scroller.scrollTop = tab.scrollTop;
+      syncScrollTopButton(panel);
+    }
     if (tab.kind === "dashboard") {
       window.requestAnimationFrame(() => insights.resize());
     }
@@ -863,8 +1030,10 @@ function refreshSearchPanel(tab: TabState): void {
   const summaryEl = state.element.querySelector<HTMLElement>("[data-search-summary]");
   if (!queryEl || !countEl || !localEl || !summaryEl) return;
   const refs = query ? retrieveMemory(query, conversations, undefined, 6) : [];
-  queryEl.textContent = `「${query}」· 先检索本地 ${conversations.length} 条记忆，再交给模型总结。`;
-  countEl.textContent = `${refs.length} 个片段`;
+  queryEl.textContent = query
+    ? `「${query}」· 先检索本地 ${conversations.length} 条记忆，再交给模型总结。`
+    : "在左上角搜索框输入关键词，回车开始检索；也可以直接点一条历史记录。";
+  countEl.textContent = query ? `${refs.length} 个片段` : "等待关键词";
   localEl.innerHTML = refs.length
     ? refs
         .map((ref, refIndex) => {
@@ -1211,40 +1380,19 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
   section.dataset.tabId = tab.id;
   section.hidden = tab.id !== activeTabId;
   section.innerHTML = `
-    <header class="conversation-head">
-      <button class="mobile-header-btn mobile-read-back" type="button" data-action="exit-read-mode" title="返回对话" aria-label="返回对话">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
-      </button>
-      <button class="mobile-header-btn drawer-open-btn" type="button" data-action="open-drawer" title="历史记录" aria-label="历史记录"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></svg></button>
-      <div class="conversation-title-wrap">
-        <p class="eyebrow !mb-2.5 !text-[9px] !tracking-[0.22em] !text-muted-foreground/60">LOCAL CONTEXT / CONVERSATION</p>
-        <h1 class="!m-0 !tracking-[-0.02em] !text-foreground" data-conv-title>新对话</h1>
-        <p class="conversation-meta !mt-2.5 !text-[10.5px] !tracking-[0.06em] !text-muted-foreground/70" data-conv-meta>尚未开始</p>
-        <p class="branch-link" data-branch-link hidden></p>
-      </div>
-      <div class="conversation-head-actions">
-        <div class="export-menu-wrap">
-          <button class="button secondary export-toggle has-icon !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <div class="export-menu" data-export-menu hidden>
-            <button type="button" data-export-format="json">JSON</button>
-            <button type="button" data-export-format="markdown">Markdown</button>
-            <button type="button" data-export-format="word">Word</button>
-            <button type="button" class="export-menu-danger" data-action="delete-conversation">删除这段记忆</button>
-          </div>
-        </div>
-        <button class="mobile-header-btn" type="button" data-action="mobile-new-chat" title="新建对话" aria-label="新建对话"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg></button>
-        <span class="context-badge !rounded-md !border-0 !bg-white/[0.04] !px-2 !py-1 !text-[9px] !tracking-[0.08em] !text-muted-foreground/70" data-context-badge>CONTEXT · 10 MSG</span>
-        <button class="mobile-header-btn mobile-read-toc" type="button" data-action="toggle-read-toc" title="目录" aria-label="目录" aria-expanded="false">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M3 6h.01"/><path d="M3 12h.01"/><path d="M3 18h.01"/></svg>
-        </button>
-      </div>
-    </header>
+    ${renderChrome(currentShell, {
+      title: "新对话",
+      meta: "尚未开始",
+      badge: "CONTEXT · 10 MSG",
+      branch: "",
+      readMode: app.dataset.readMode === "read",
+    })}
     <div class="conversation-body">
       <div class="conv-scroll">
         <div class="messages" data-messages></div>
       </div>
       <aside class="conv-outline" data-outline hidden aria-label="消息大纲"></aside>
-      <button class="chat-scroll-top" type="button" data-action="scroll-top" title="回到顶部" aria-label="回到顶部">↑</button>
+      <button class="chat-scroll-top" type="button" data-action="scroll-top" title="回到顶部" aria-label="回到顶部" hidden>↑</button>
     </div>
     ${composer.renderMarkup(tab.id)}`;
   panelsEl.append(section);
@@ -1260,6 +1408,18 @@ function ensureConversationPanel(tab: TabState): HTMLElement {
 }
 
 const outlineObservers = new Map<string, IntersectionObserver>();
+
+/**
+ * 「回到顶部」只在向上滚动超过一屏时出现。
+ * 打开会话、切回标签时都按实际滚动位置重算，不依赖 CSS 的 :has。
+ */
+function syncScrollTopButton(panel: HTMLElement): void {
+  const button = panel.querySelector<HTMLElement>('[data-action="scroll-top"]');
+  const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
+  if (!button || !scroller) return;
+  const fromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+  button.hidden = fromBottom <= scroller.clientHeight;
+}
 
 function renderConversationOutline(tab: TabState, conversation: UniversalConversation | undefined, section: HTMLElement): void {
   const outline = section.querySelector<HTMLElement>("[data-outline]");
@@ -1371,6 +1531,9 @@ function refreshConversationPanel(tab: TabState): void {
   // 消息列表（含空状态、多选操作条、代码块高亮）由聊天区模块统一渲染。
   if (streamingTabId !== tab.id) {
     chatArea.renderMessages(tab.id, conversation?.messages ?? []);
+    // 刚打开的新面板 scrollTop 为 0（随后会滚到底），此时不重算，避免按钮闪一帧。
+    const scroller = state.element.querySelector<HTMLElement>(".conv-scroll");
+    if (scroller && scroller.scrollTop > 0) syncScrollTopButton(state.element);
   }
   renderConversationOutline(tab, conversation, state.element);
 
@@ -1900,21 +2063,95 @@ function applySidebarCollapsed(collapsed: boolean, persist = true): void {
   if (persist) localStorage.setItem(SIDEBAR_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
-/** 桌面窄屏（769–1024）自动收成 64px 图标轨；手机（≤768）用抽屉，保持完整内容；宽屏按用户偏好还原。 */
+/** 桌面窄屏（≤1024）自动收成 64px 图标轨；Tauri 窄窗只走 compact，不换壳。 */
 function applyResponsiveSidebar(): void {
-  const mobile = window.matchMedia("(max-width: 768px)").matches;
-  const narrow = window.matchMedia("(max-width: 1024px)").matches;
-  if (mobile) {
+  const compact = window.matchMedia("(max-width: 1024px)").matches;
+  app.dataset.compact = String(currentShell === "desktop" && compact);
+  if (currentShell === "mobile") {
     applySidebarCollapsed(false, false);
-  } else if (narrow) {
+  } else if (compact) {
     applySidebarCollapsed(true, false);
   } else {
     applySidebarCollapsed(localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "1", false);
   }
+  // 断点切换时抽屉的 inert / aria-hidden 也要跟着归位（桌面侧栏不能被 inert）。
+  sidebar.syncDrawerA11y();
 }
 
 function isTauriRuntime(): boolean {
-  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  return isTauri();
+}
+
+/** 只替换顶栏；文案从旧顶栏读回，不触发消息重渲染。 */
+function replaceChrome(): void {
+  const readMode = app.dataset.readMode === "read";
+  for (const tab of tabs) {
+    const panel = panelState.get(tab.id)?.element;
+    const header = panel?.querySelector<HTMLElement>(".conversation-head");
+    if (!header) continue;
+    const state = carryChromeState(header, readMode);
+    header.outerHTML = renderChrome(currentShell, state);
+    // 大纲是同一条 slot，只改标题词，不重建列表。
+    const outlineTitle = panel?.querySelector<HTMLElement>(".outline-title");
+    if (outlineTitle) outlineTitle.textContent = currentShell === "mobile" ? "目录" : "大纲";
+  }
+  applyReadModeClass();
+}
+
+/** 按壳记住各会话的滚动位置：移动布局内容更短会被裁切，回桌面时要用桌面自己的读数。 */
+const shellScrollMemory = new Map<ShellKind, Map<string, number>>();
+
+/**
+ * 换壳：只替换 chrome（顶栏、底部导航归属、外框与 composer 外框）。
+ * 消息列表、composer 输入与根节点事件委托都保持原样，不重新 bindEvents。
+ */
+function switchShell(kind: ShellKind): void {
+  if (kind === currentShell) return;
+  const previousShell = currentShell;
+  // 换壳前记录共享状态：每个会话的滚动位置与输入草稿焦点。
+  const scrollTops = new Map<string, number>();
+  for (const tab of tabs) {
+    const scroller = panelState.get(tab.id)?.element.querySelector<HTMLElement>(".conv-scroll");
+    if (scroller) scrollTops.set(tab.id, scroller.scrollTop);
+  }
+  shellScrollMemory.set(previousShell, scrollTops);
+  const activeEl = document.activeElement;
+  const draft = activeEl instanceof HTMLTextAreaElement && activeEl.matches("[data-composer]") ? activeEl : null;
+  const caret = draft ? draft.selectionStart : null;
+
+  // 桌面壳不承载移动整页：先在移动壳下收掉浮层，再切属性。
+  if (kind === "desktop") {
+    closeMobileInsights();
+    closeMobileSettings();
+    sidebar.closeDrawer();
+  }
+  currentShell = kind;
+  applyShell(kind);
+  applyResponsiveSidebar();
+  if (kind === "mobile") {
+    const insightsPage = document.getElementById("mobile-insights");
+    if (insightsPage) insights.mountMobile(insightsPage);
+    setMobileView(activeTabId === DASHBOARD_TAB ? "chats" : "conversation");
+    renderMobileHome();
+  } else {
+    // 桌面壳不保留移动空态节点，避免脱离 data-shell 作用域后裸奔。
+    updateMobileEmptyState();
+  }
+  replaceChrome();
+  renderTabs();
+  // 布局尺寸变化后再归位滚动与草稿，避免 scrollTop 被重置成 0。
+  window.requestAnimationFrame(() => {
+    // 优先用目标壳上次的读数，避免把窄屏被裁切后的值带回桌面。
+    const restore = shellScrollMemory.get(kind) ?? scrollTops;
+    for (const [tabId, top] of restore) {
+      const scroller = panelState.get(tabId)?.element.querySelector<HTMLElement>(".conv-scroll");
+      if (scroller) scroller.scrollTop = top;
+    }
+    if (draft?.isConnected) {
+      draft.focus();
+      if (caret !== null) draft.setSelectionRange(caret, caret);
+    }
+  });
 }
 
 async function refreshStorageInfo(): Promise<void> {
@@ -2394,11 +2631,103 @@ function openSettingsTab(): void {
   setActiveTab(tab.id);
 }
 
+let wallpaperPreviewUrl: string | null = null;
+let wallpaperNotice = "";
+
+function renderWallpaperSettings(): void {
+  const legacy = document.documentElement.dataset.visual === "legacy";
+  for (const host of document.querySelectorAll<HTMLElement>("[data-wallpaper-settings]")) {
+    host.innerHTML = wallpaperSettingsHtml({
+      settings: settings.appearance.wallpaper,
+      previewUrl: wallpaperPreviewUrl,
+      message: legacy ? "旧视觉不支持壁纸" : wallpaperNotice,
+      disabled: legacy,
+    });
+  }
+}
+
+async function refreshWallpaperPreview(): Promise<void> {
+  const wallpaper = settings.appearance.wallpaper;
+  let nextUrl: string | null = null;
+  if (wallpaper.source === "upload" && wallpaper.imageId) {
+    const record = await readWallpaper();
+    if (record && record.id === wallpaper.imageId) nextUrl = URL.createObjectURL(record.blob);
+  }
+  const oldUrl = wallpaperPreviewUrl;
+  wallpaperPreviewUrl = nextUrl;
+  if (oldUrl) window.setTimeout(() => URL.revokeObjectURL(oldUrl), 100);
+  renderWallpaperSettings();
+}
+
+async function applyWallpaperSettings(): Promise<void> {
+  if (settings.visual === "legacy") {
+    clearWallpaper();
+    renderWallpaperSettings();
+    return;
+  }
+  const result = await applyWallpaper(settings.appearance.wallpaper).catch(() => null);
+  if (result?.fallback) {
+    wallpaperNotice = "自定义壁纸丢失或壁纸库不可用，已回退内置纹理";
+  }
+  renderWallpaperSettings();
+}
+
+function updateWallpaper(patch: Partial<WallpaperSettings>): void {
+  const next = normalizeWallpaperSettings({ ...settings.appearance.wallpaper, ...patch });
+  settings.appearance.wallpaper = next;
+  wallpaperNotice = "";
+  saveSettings();
+  void applyWallpaperSettings();
+  void refreshWallpaperPreview();
+}
+
+async function handleWallpaperUpload(file: File): Promise<void> {
+  wallpaperNotice = "";
+  renderWallpaperSettings();
+  try {
+    const compressed = await compressWallpaper(file);
+    await writeWallpaper({
+      id: compressed.id,
+      name: compressed.name,
+      mime: compressed.mime,
+      width: compressed.width,
+      height: compressed.height,
+      createdAt: Date.now(),
+      blob: compressed.blob,
+    });
+    updateWallpaper({
+      source: "upload",
+      imageId: compressed.id,
+      mode: settings.appearance.wallpaper.mode === "off" ? "soft" : settings.appearance.wallpaper.mode,
+    });
+  } catch (error) {
+    wallpaperNotice =
+      error instanceof WallpaperImageError
+        ? error.message
+        : error instanceof Error
+          ? error.message
+          : "壁纸保存失败，请重试";
+    renderWallpaperSettings();
+  }
+}
+
+async function removeWallpaper(): Promise<void> {
+  const current = settings.appearance.wallpaper;
+  try {
+    await deleteWallpaper();
+  } catch {
+    /* 删除失败不阻塞设置回退；下次写入会按单条约束清理。 */
+  }
+  updateWallpaper({ source: "builtin", imageId: undefined, builtinId: current.builtinId ?? "paper" });
+}
+
 function openSettings(): void {
   renderProviderList();
   applyTheme();
   setSettingsGroup(settingsGroup);
   renderSettingsUsage();
+  renderWallpaperSettings();
+  void refreshWallpaperPreview();
   void refreshSettingsLicense();
   settingsStorage.textContent = isTauriRuntime()
     ? `${conversations.length} 条对话 · database.json · 本机`
@@ -2777,6 +3106,12 @@ function bindEvents(): void {
     applySidebarCollapsed(false);
     (document.getElementById("global-search") as HTMLInputElement | null)?.focus();
   });
+  document.querySelectorAll<HTMLElement>("[data-view-kind]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const kind = button.dataset.viewKind;
+      if (kind === "conversation" || kind === "dashboard" || kind === "search" || kind === "settings") openView(kind);
+    });
+  });
   changeStoragePath.addEventListener("click", () => void chooseStoragePath());
   document.getElementById("inherit-close")?.addEventListener("click", closeForkDialog);
   document.getElementById("inherit-modal")?.addEventListener("click", (event) => {
@@ -2847,6 +3182,86 @@ function bindEvents(): void {
     if (!button) return;
     const value = button.dataset.themeMode ?? button.dataset.themeSet;
     if (value === "dark" || value === "light" || value === "system") setTheme(value);
+  });
+
+  // 视觉体系与外观维度：桌面设置页、手机设置页共用同一套 data-* 控件。
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const visualButton = target?.closest<HTMLElement>("[data-visual-system]");
+    if (visualButton) {
+      const value = visualButton.dataset.visualSystem;
+      if (value === "index" || value === "legacy") setVisual(value);
+      return;
+    }
+    const appearanceButton = target?.closest<HTMLElement>("[data-appearance]");
+    if (!appearanceButton) return;
+    const key = appearanceButton.dataset.appearance;
+    const value = appearanceButton.dataset.value;
+    if (key === "paper") {
+      updateAppearance({ paper: settings.appearance.paper === "grain" ? "plain" : "grain" });
+      return;
+    }
+    if (key === "motion") {
+      updateAppearance({ motion: settings.appearance.motion === "full" ? "reduced" : "full" });
+      return;
+    }
+    if (key === "accent" && value) updateAppearance({ accent: value as AccentTone });
+    if (key === "density" && value) updateAppearance({ density: value as DensityMode });
+    if (key === "corners" && value) updateAppearance({ corners: value as CornerStyle });
+  });
+
+  // 壁纸：同一套委托同时服务桌面设置与移动设置，控件 HTML 由组件共用。
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const mode = target?.closest<HTMLElement>("[data-wallpaper-mode]");
+    if (mode?.dataset.wallpaperMode) {
+      const value = mode.dataset.wallpaperMode;
+      if (value === "off" || value === "soft" || value === "native") updateWallpaper({ mode: value });
+      return;
+    }
+    const builtin = target?.closest<HTMLElement>("[data-wallpaper-builtin]");
+    if (builtin?.dataset.wallpaperBuiltin) {
+      const id = builtin.dataset.wallpaperBuiltin;
+      if (id === "paper" || id === "grid" || id === "grain") {
+        updateWallpaper({
+          source: "builtin",
+          builtinId: id,
+          mode: settings.appearance.wallpaper.mode === "off" ? "soft" : settings.appearance.wallpaper.mode,
+        });
+      }
+      return;
+    }
+    if (target?.closest("[data-wallpaper-upload]")) {
+      document.getElementById("wallpaper-file-input")?.click();
+      return;
+    }
+    if (target?.closest("[data-wallpaper-delete]")) {
+      void removeWallpaper();
+    }
+  });
+
+  document.addEventListener("input", (event) => {
+    const range = (event.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-wallpaper-veil]");
+    if (!range) return;
+    const value = Math.min(60, Math.max(0, Number(range.value)));
+    settings.appearance.wallpaper.veil = value;
+    setWallpaperVeil(value);
+    document.querySelectorAll<HTMLElement>("[data-wallpaper-veil-value]").forEach((label) => {
+      label.textContent = `${value}%`;
+    });
+    document.querySelectorAll<HTMLElement>("[data-wallpaper-note]").forEach((label) => {
+      const mode = settings.appearance.wallpaper.mode;
+      const text = mode === "off" ? "已关闭，不显示壁纸" : mode === "native" ? "当前：原生 · 不叠遮罩" : `当前：轻透 · 遮罩 ${value}%`;
+      label.textContent = text;
+    });
+    saveSettings();
+  });
+
+  document.getElementById("wallpaper-file-input")?.addEventListener("change", (event) => {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) void handleWallpaperUpload(file);
   });
 
   searchEl.addEventListener("keydown", (event) => {
@@ -3006,6 +3421,9 @@ function bindEvents(): void {
         input.focus();
       }
     }
+    if (action === "toggle-read-mode") {
+      toggleReadMode();
+    }
     if (action === "exit-read-mode") {
       localStorage.setItem(READ_MODE_KEY, "chat");
       applyReadModeClass();
@@ -3100,6 +3518,8 @@ function bindEvents(): void {
     if (target.matches(".conv-scroll")) {
       const tab = getActiveTab();
       tab.scrollTop = target.scrollTop;
+      const panel = target.closest<HTMLElement>(".tab-panel");
+      if (panel) syncScrollTopButton(panel);
     }
   }, true);
 
@@ -3161,7 +3581,7 @@ async function migrateLegacyNativeDatabase(): Promise<void> {
 type MobileView = "chats" | "conversation" | "settings" | "insights";
 
 function isMobileLayout(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(max-width: 768px)").matches;
+  return currentShell === "mobile";
 }
 
 /* 移动端首页：批量管理模式（选择模式），不依赖桌面端的 selection-bar。 */
@@ -3327,8 +3747,6 @@ function setMobileView(view: MobileView): void {
     const tabName = view === "settings" ? "settings" : view === "insights" ? "insights" : "chats";
     button.classList.toggle("is-active", button.dataset.mobileTab === tabName);
   });
-  const capsule = document.getElementById("mobile-mode-toggle");
-  if (capsule) capsule.hidden = view !== "conversation";
   if (view === "conversation") sidebar.closeDrawer();
   updateMobileEmptyState();
 }
@@ -3345,11 +3763,19 @@ function syncKeyboardInset(): void {
   document.documentElement.style.setProperty("--keyboard-inset", inset);
 }
 
+let mobileChromeBound = false;
+
 function initMobileShell(): void {
-  if (!isMobileLayout()) return;
+  // 只绑定一次：Web 端可能从桌面缩到移动断点，换壳时复用同一批监听。
+  if (mobileChromeBound) return;
+  mobileChromeBound = true;
   // Android WebView 的 env(safe-area-inset-top) 恒为 0（沉浸式后标题会被状态栏压住），用壳层桥补真实高度。
   const safeTop = statusBarHeightCss();
   if (safeTop > 0) document.documentElement.style.setProperty("--safe-top", `${safeTop}px`);
+  // 壳层的 inset 回调可能在页面加载完成前触发，那次写入随文档替换丢失；
+  // 启动时主动拉一次，避免冷启动底部导航压在导航栏/手势条上。
+  const safeBottom = navigationBarHeightCss();
+  if (safeBottom > 0) document.documentElement.style.setProperty("--safe-bottom", `${safeBottom}px`);
   // 键盘 / 状态栏 insets：壳层在每次 insets 变化时回调，换算成 CSS px 写进变量。
   window.__onAndroidInsets = (safeTopPx, keyboardPx) => {
     const dpr = window.devicePixelRatio || 1;
@@ -3360,12 +3786,14 @@ function initMobileShell(): void {
     if (keyboard > 0) chatArea.scrollToBottom(activeTabId);
   };
   window.__handleAndroidBack = handleAndroidBack;
-  setMobileView("chats");
-  renderMobileHome();
-  applyReadModeClass();
-  updateMobileEmptyState();
+  if (isMobileLayout()) {
+    setMobileView("chats");
+    renderMobileHome();
+    applyReadModeClass();
+    updateMobileEmptyState();
+  }
   const insightsPage = document.getElementById("mobile-insights");
-  if (insightsPage) insights.mountMobile(insightsPage);
+  if (insightsPage && isMobileLayout()) insights.mountMobile(insightsPage);
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
     button.addEventListener("click", () => {
       const view = button.dataset.mobileTab;
@@ -3404,8 +3832,7 @@ function initMobileShell(): void {
       void exportWithFeedback([conversation], (action ?? "markdown") as ExportFormatChoice);
     });
   });
-  // ── 对话模式 ↔ 阅读模式 ──
-  document.getElementById("mobile-mode-toggle")?.addEventListener("click", toggleReadMode);
+  // ── 对话模式 ↔ 阅读模式：入口在对话页顶栏，由 data-action 委托处理 ──
   // ── 长按 AI 回复：在气泡旁展开消息操作栏 ──
   bindMessageLongPress();
   // 设置页返回按钮
@@ -3823,12 +4250,14 @@ function applyReadModeClass(): void {
   if (!app) return;
   const read = localStorage.getItem(READ_MODE_KEY) === "read";
   app.dataset.readMode = read ? "read" : "chat";
-  const capsule = document.getElementById("mobile-mode-toggle");
-  if (capsule) {
-    capsule.innerHTML = read
-      ? `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`
-      : `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
-  }
+  const chatIcon = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>`;
+  const bookIcon = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
+  document.querySelectorAll<HTMLElement>('[data-action="toggle-read-mode"]').forEach((button) => {
+    button.innerHTML = read ? chatIcon : bookIcon;
+    button.setAttribute("aria-pressed", String(read));
+    button.setAttribute("aria-label", read ? "切回对话模式" : "切换阅读模式");
+    button.title = read ? "切回对话模式" : "切换阅读模式";
+  });
 }
 
 function toggleReadMode(): void {
@@ -4256,69 +4685,81 @@ async function bootStep(name: string, fn: () => Promise<void> | void): Promise<v
 }
 
 async function boot(): Promise<void> {
-  console.log("开始校验激活...");
-  const licensed = await ensureLicenseGate();
-  if (!licensed) {
-    console.log("未激活，拦截启动");
-    return;
-  }
-  console.log("已激活，开始渲染主界面...");
-  console.log("[boot] step0a: 等待 100ms");
-  await new Promise(r => setTimeout(r, 100));
-  console.log("[boot] step0b: 等待完成");
   const skeleton = document.getElementById("boot-skeleton");
-  console.log("[boot] step0c: skeleton =", skeleton?.tagName);
   try {
-    await bootStep("读取设置", async () => {
-      const nativeSettings = await loadNativeSettings().catch(() => null);
-      if (nativeSettings) settings = normalizeSettings(nativeSettings);
-    });
-    await bootStep("绑定界面", () => {
-      applyResponsiveSidebar();
-      const narrowQuery = window.matchMedia("(max-width: 1024px)");
-      const mobileQuery = window.matchMedia("(max-width: 768px)");
-      narrowQuery.addEventListener("change", applyResponsiveSidebar);
-      mobileQuery.addEventListener("change", applyResponsiveSidebar);
-      bindEvents();
-      applyTheme();
-      updateModelBadge();
-      updateProviderSelects();
-    });
-    await bootStep("读取提示词模板", async () => {
-      templates = await listPromptTemplates().catch(() => []);
-    });
-    await bootStep("读取用量统计", async () => {
-      usageStats = await loadUsageStats().catch(() => emptyUsageStats());
-    });
-    // 启动时自动清理：物理删除回收站里超过 3 天的对话。
-    await bootStep("清理回收站", async () => {
-      const purged = await purgeExpiredDeleted();
-      if (purged > 0) console.log(`自动清理回收站：已永久删除 ${purged} 条过期对话`);
-    });
-    await bootStep("加载对话", async () => {
-      await reloadConversations(false);
-    });
-    await bootStep("迁移旧数据", async () => {
-      await migrateLegacyIndexedDatabase();
-      await migrateLegacyNativeDatabase();
-    });
-    await bootStep("清理模拟数据", async () => {
-      await purgeLegacyMockArtifacts();
-    });
-    await bootStep("保存设置", async () => {
-      if (isTauriRuntime()) await saveNativeSettings(settings).catch(() => undefined);
-    });
+    console.log("开始校验激活...");
+    const licensed = await ensureLicenseGate();
+    if (!licensed) {
+      console.log("未激活，拦截启动");
+      return;
+    }
+    console.log("已激活，开始渲染主界面...");
+    console.log("[boot] step0a: 等待 100ms");
+    await new Promise(r => setTimeout(r, 100));
+    console.log("[boot] step0b: 等待完成");
+    try {
+      await bootStep("读取设置", async () => {
+        const nativeSettings = await loadNativeSettings().catch(() => null);
+        if (nativeSettings) settings = normalizeSettings(nativeSettings);
+      });
+      await bootStep("绑定界面", () => {
+        applyResponsiveSidebar();
+        // 1024 是 compact 断点（桌面壳内部密度），与换壳断点无关。
+        window.matchMedia("(max-width: 1024px)").addEventListener("change", applyResponsiveSidebar);
+        // 非 Tauri 才监听断点；Tauri 恒 desktop，窄窗只走 compact。
+        watchShell(switchShell);
+        bindEvents();
+        applyTheme();
+        applyVisualAttributes();
+        updateModelBadge();
+        updateProviderSelects();
+      });
+      await bootStep("读取提示词模板", async () => {
+        templates = await listPromptTemplates().catch(() => []);
+      });
+      await bootStep("应用壁纸", async () => {
+        await applyWallpaperSettings();
+        await refreshWallpaperPreview();
+      });
+      await bootStep("读取用量统计", async () => {
+        usageStats = await loadUsageStats().catch(() => emptyUsageStats());
+      });
+      // 启动时自动清理：物理删除回收站里超过 3 天的对话。
+      await bootStep("清理回收站", async () => {
+        const purged = await purgeExpiredDeleted();
+        if (purged > 0) console.log(`自动清理回收站：已永久删除 ${purged} 条过期对话`);
+      });
+      await bootStep("加载对话", async () => {
+        await reloadConversations(false);
+      });
+      await bootStep("迁移旧数据", async () => {
+        await migrateLegacyIndexedDatabase();
+        await migrateLegacyNativeDatabase();
+      });
+      await bootStep("清理模拟数据", async () => {
+        await purgeLegacyMockArtifacts();
+      });
+      await bootStep("保存设置", async () => {
+        if (isTauriRuntime()) await saveNativeSettings(settings).catch(() => undefined);
+      });
+    } finally {
+      // 前面任何一步失败都要把主界面渲染出来，否则用户看到的是纯白/纯黑屏。
+      await bootStep("渲染界面", () => {
+        sidebar.renderList();
+        ensureDashboardPanel();
+        setActiveTab(DASHBOARD_TAB);
+        updateTabTitles();
+        renderTabs();
+        initMobileShell();
+      });
+    }
+  } catch (error) {
+    // 激活校验 / 渲染本身抛错：错误态可见，骨架也不能留在屏幕上。
+    console.error("[boot] 启动失败：", error);
   } finally {
-    // 前面任何一步失败都要把主界面渲染出来，否则用户看到的是纯白/纯黑屏。
-    await bootStep("渲染界面", () => {
-      sidebar.renderList();
-      ensureDashboardPanel();
-      setActiveTab(DASHBOARD_TAB);
-      updateTabTitles();
-      renderTabs();
-      initMobileShell();
-    });
-    document.getElementById("boot-skeleton")?.classList.add("hidden");
+    // 骨架默认可见，数据就绪或失败后都移除；它的 z-index(2000) 低于激活遮罩(3000)，
+    // 因此未激活时不会盖住 license-gate。
+    skeleton?.classList.add("hidden");
   }
 }
 
