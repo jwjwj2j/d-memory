@@ -892,6 +892,8 @@ h1, h2, h3 { line-height: 1.25; }
   transition: color .2s var(--ease);
 }
 .message-role { color: var(--text-meta); font-weight: 600; letter-spacing: .1em; }
+/* 索引编号只在 INDEX 视觉显示；legacy 不因新增节点改变旧版式。 */
+.message-index { display: none; }
 .message.is-user .message-role { color: var(--text-meta); }
 .message time { color: var(--text-meta); }
 .message-content { color: var(--bubble-ai-text); font-size: 14.5px; line-height: 1.85; overflow-wrap: anywhere; }
@@ -1582,6 +1584,7 @@ h1, h2, h3 { line-height: 1.25; }
 }
 .search-local-item:hover { border-color: var(--accent); background: var(--panel-soft); }
 .search-hit {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1594,6 +1597,8 @@ h1, h2, h3 { line-height: 1.25; }
   cursor: pointer;
   transition: border-color .12s ease, background-color .12s ease;
 }
+/* 编号列只在 INDEX 显示；legacy 仍保留标题里的 [n]。 */
+.search-hit-index { display: none; }
 .search-hit:hover { border-color: var(--accent); background: var(--primary-soft); }
 .search-hit-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .search-hit-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 13px; font-weight: 600; }
@@ -5843,7 +5848,7 @@ html[data-visual="index"][data-theme="light"] {
   --bubble-ai: #f2f0e9;
   --bubble-ai-text: #191b1b;
   --green: #3f6b48;
-  --orange: #8a6a1f;
+  --orange: #7d5f18;
   --danger: #a83a2f;
   --danger-text: #8a2b22;
   --text-on-accent: #fbfaf6;
@@ -5865,7 +5870,7 @@ html[data-visual="index"][data-theme="light"] {
   --chip-verdigris: #1e6b5a;
   --chip-rust: #9c4a2f;
   --chip-indigo: #33518c;
-  --chip-ochre: #8a6a1f;
+  --chip-ochre: #7d5f18;
   --r-ctl: 8px;
   --r-card: 8px;
   --r-pill: 999px;
@@ -5979,12 +5984,12 @@ html[data-visual="index"][data-theme="dark"][data-accent="indigo"] {
   --primary-rgb: 143 168 221;
 }
 html[data-visual="index"][data-theme="light"][data-accent="ochre"] {
-  --accent: #8a6a1f;
+  --accent: #7d5f18;
   --accent-strong: #5f4913;
   --accent-soft: #ece2c8;
-  --bubble-user: #8a6a1f;
+  --bubble-user: #7d5f18;
   --bubble-user-text: #fbfaf6;
-  --primary-rgb: 138 106 31;
+  --primary-rgb: 125 95 24;
 }
 html[data-visual="index"][data-theme="dark"][data-accent="ochre"] {
   --accent: #d2b36a;
@@ -6099,15 +6104,72 @@ html[data-visual="index"] #app[data-view-kind="dashboard"] #tabs,
 html[data-visual="index"] #app[data-view-kind="settings"] #tabs { display: none; }
 
 html[data-visual="index"] .tab-panel { background: var(--bg); }
+html[data-visual="index"] .message-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+html[data-visual="index"] .message-meta { letter-spacing: 0.02em; }
 html[data-visual="index"] .conversation-head,
 html[data-visual="index"] .search-panel-head,
 html[data-visual="index"] .dashboard-head,
 html[data-visual="index"] .settings-head { border-bottom: 1px solid var(--border); }
+/* 检索结果不套卡片堆：编号列 + 细分隔线的索引行。 */
+html[data-visual="index"] .search-hit {
+  padding: 14px 4px 14px 52px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+}
+html[data-visual="index"] .search-hit:hover { background: var(--panel-soft); }
+html[data-visual="index"] .search-hit-index {
+  display: block;
+  position: absolute;
+  left: 16px;
+  top: 14px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+html[data-visual="index"] .search-hit-bracket { display: none; }
+html[data-visual="index"] .search-hit-head strong { font-family: var(--font-display); }
+html[data-visual="index"] .search-empty-block,
+html[data-visual="index"] .search-result-block .search-summary {
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-visual="index"] .settings-section { counter-reset: settings-card; }
 html[data-visual="index"] .settings-card-block {
+  position: relative;
+  padding-left: 56px;
   border: 1px solid var(--border);
   border-radius: 0;
   background: var(--panel);
   box-shadow: none;
+  counter-increment: settings-card;
+}
+html[data-visual="index"] .settings-card-block::before {
+  content: counter(settings-card, decimal-leading-zero);
+  position: absolute;
+  left: 16px;
+  top: 18px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
 html[data-visual="index"] .settings-card-block h3,
 html[data-visual="index"] .search-block-head h3 { font-family: var(--font-display); letter-spacing: -0.01em; }

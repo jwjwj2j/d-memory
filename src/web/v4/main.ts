@@ -1045,8 +1045,9 @@ function refreshSearchPanel(tab: TabState): void {
           const date = conversation ? formatDate(conversation.updatedAt) : "";
           // data-cite-index 与 AI 正文里的 [n] 角标一一对应。
           return `<button class="search-hit" type="button" data-cite-index="${refIndex + 1}" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
+            <span class="search-hit-index" aria-hidden="true">${String(refIndex + 1).padStart(2, "0")}</span>
             <div class="search-hit-head">
-              <strong>[${refIndex + 1}] ${escapeHtml(ref.title)}</strong>
+              <strong><span class="search-hit-bracket">[${refIndex + 1}]</span>${escapeHtml(ref.title)}</strong>
               <span class="search-hit-score">${ref.score.toFixed(2)}</span>
             </div>
             <span class="search-hit-snippet">${escapeHtml(ref.snippet)}</span>

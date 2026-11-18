@@ -362,6 +362,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     <div class="message-avatar" aria-hidden="true">${isUser ? "你" : "AI"}</div>
     <div class="message-body ${isUser ? "items-end" : "items-start"}">
       <header class="message-meta">
+        <span class="message-index" aria-label="消息编号">${String(index + 1).padStart(2, "0")}</span>
         <span class="message-role">${escapeHtml(roleLabel)}</span>
         ${metaInfo}
         ${importedUser ? "" : `<time>${host.formatDate(message.createdAt)}</time>`}
@@ -409,7 +410,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       "beforeend",
       `<article class="message is-assistant is-streaming" data-message-index="${index}">
         <div class="message-body">
-          <header class="message-meta"><span class="message-role">MEMORY AI</span><span class="message-model">${escapeHtml(model || "本地记忆")}</span><time>正在生成</time></header>
+          <header class="message-meta"><span class="message-index" aria-label="消息编号">${String(index + 1).padStart(2, "0")}</span><span class="message-role">MEMORY AI</span><span class="message-model">${escapeHtml(model || "本地记忆")}</span><time>正在生成</time></header>
           <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
         </div>
       </article>`,
