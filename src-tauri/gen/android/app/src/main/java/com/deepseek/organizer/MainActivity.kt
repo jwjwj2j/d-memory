@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Looper
 import android.provider.MediaStore
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -20,6 +21,9 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 private const val ANDROID_PICK_REQUEST = 4711
 private const val DOWNLOAD_SUB_DIR = "AI记忆中枢"
@@ -176,6 +180,33 @@ class MainActivity : TauriActivity() {
     fun getStatusBarHeight(): Int {
       val resourceId = resources.getIdentifier("status_bar_height", "dimen", "android")
       return if (resourceId > 0) resources.getDimensionPixelSize(resourceId) else 0
+    }
+
+    /**
+     * 导航栏高度（物理 px）。inset 回调可能在页面加载完成前就触发，那次写入会随文档替换
+     * 丢失，冷启动时 --safe-bottom 停在 0，底部导航压到手势条上；这里从 root insets 现取一次。
+     */
+    @JavascriptInterface
+    fun getNavigationBarHeight(): Int {
+      val view = appWebView ?: return 0
+      if (Looper.myLooper() == Looper.getMainLooper()) return navigationBarHeightPx(view)
+      val height = AtomicInteger(0)
+      val latch = CountDownLatch(1)
+      val posted = view.post {
+        height.set(navigationBarHeightPx(view))
+        latch.countDown()
+      }
+      if (!posted) return 0
+      return try {
+        if (latch.await(500, TimeUnit.MILLISECONDS)) height.get() else 0
+      } catch (_: InterruptedException) {
+        0
+      }
+    }
+
+    private fun navigationBarHeightPx(view: WebView): Int {
+      val insets = ViewCompat.getRootWindowInsets(view) ?: return 0
+      return insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
     }
 
     /** 状态栏图标明暗跟随网页主题（亮色主题传 true）。 */
