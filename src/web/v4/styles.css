@@ -9,6 +9,12 @@
   --wallpaper-sidebar: #0B0F19;
   --wallpaper-dot: rgba(230, 237, 243, 0.1);
   --wallpaper-veil: #000000;
+  /* 原生壁纸：文字描边与分区轻底的默认浓度（运行时按区域亮度改写 alpha） */
+  --native-halo: rgba(0, 0, 0, 0.55);
+  --native-sidebar-alpha: 45%;
+  --native-chrome-alpha: 50%;
+  --native-card-alpha: 55%;
+  --native-card-soft-alpha: 45%;
   --panel: #161B22;
   --panel-soft: #1C212B;
   --elevated: #1C212B;
@@ -1138,7 +1144,7 @@ h1, h2, h3 { line-height: 1.25; }
 .icon-button:hover { color: var(--text); border-color: var(--border); background: var(--panel-soft); }
 .settings-body { padding: 0 22px 18px; }
 .confirm-card { width: min(100%, 420px); }
-.confirm-message { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.7; }
+.confirm-message { margin: 0; color: var(--text-muted); font-size: 13px; line-height: 1.7; white-space: pre-line; }
 .field-group { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
 .field-label { color: var(--text-dim); font-family: var(--mono); font-size: 9px; letter-spacing: .08em; text-transform: uppercase; }
 .field-input {
@@ -1426,6 +1432,14 @@ h1, h2, h3 { line-height: 1.25; }
   white-space: nowrap;
 }
 .provider-url { color: var(--text-dim); font-family: var(--font-mono); font-size: 10px; }
+.provider-params {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .provider-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .provider-actions .button { padding: 3px 6px; font-size: 11px; }
 
@@ -1445,7 +1459,11 @@ h1, h2, h3 { line-height: 1.25; }
 }
 .provider-add:hover { border-color: var(--accent); background: rgba(88,166,255,.05); }
 
-.provider-modal-card { width: min(560px, calc(100vw - 40px)); }
+.provider-modal-card {
+  width: min(560px, calc(100vw - 40px));
+  /* 新增模型参数后 86vh/720 上限会让四个字段落到滚动区外；桌面 900 高时放宽到一屏可放下。 */
+  max-height: min(92vh, 820px);
+}
 .provider-modal-card .settings-body { gap: 12px; }
 .settings-status { min-height: 16px; font-size: 11px; color: var(--text-soft); }
 .settings-status.is-ok { color: var(--green); }
@@ -1645,6 +1663,8 @@ h1, h2, h3 { line-height: 1.25; }
   --wallpaper-sidebar: #FFFFFF;
   --wallpaper-dot: rgba(17, 24, 39, 0.1);
   --wallpaper-veil: #FFFFFF;
+  /* 亮色底上的字是深色，描边反过来用白色 */
+  --native-halo: rgba(255, 255, 255, 0.72);
   --panel: #FFFFFF;
   --panel-soft: #F3F4F6;
   --elevated: #FFFFFF;
@@ -3007,13 +3027,6 @@ pre.code-block:focus-within .code-copy { opacity: 1; }
   transition: color .12s ease, border-color .12s ease;
 }
 .message-ref-pill:hover { color: var(--text); border-color: var(--accent); }
-.message-ref-index {
-  margin-right: 4px;
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
 
 .message-variants {
   display: inline-flex;
@@ -3729,6 +3742,7 @@ html[data-theme="light"] .composer-shell .composer {
   }
   .mobile-provider-quick button:active { border-color: var(--accent); color: var(--accent); }
   .mobile-provider-item-model { font-size: 11px; color: var(--text-dim); margin-top: 3px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .mobile-provider-item-params { font-size: 10px; color: var(--text-dim); margin-top: 2px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .mobile-provider-item-actions { display: flex; align-items: center; gap: 4px; margin-top: 6px; }
   .mobile-provider-action {
     padding: 2px 7px;
@@ -3766,13 +3780,15 @@ html[data-theme="light"] .composer-shell .composer {
     position: fixed; inset: 0; z-index: 500;
     background: rgba(0,0,0,0.5);
     display: flex; align-items: flex-end; justify-content: center;
+    /* Android 键盘弹起时把底部弹层抬到键盘上方，避免保存按钮被输入法遮住。 */
+    padding-bottom: var(--keyboard-inset, 0px);
   }
   .mobile-provider-modal[hidden] { display: none; }
   .mobile-provider-modal-card {
     width: 100%; max-width: 500px;
     background: var(--panel); border-radius: 16px 16px 0 0;
     padding: 20px 16px calc(20px + env(safe-area-inset-bottom));
-    max-height: 80vh; overflow-y: auto;
+    max-height: min(80vh, calc(100vh - var(--keyboard-inset, 0px) - 12px)); overflow-y: auto;
   }
   .mobile-provider-modal-card h4 { font-size: 16px; margin: 0 0 14px; }
   .mobile-provider-modal-actions { display: flex; gap: 8px; margin-top: 12px; }
@@ -5196,40 +5212,6 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
 }
 
 /* ================================================================== */
-/* 引用角标：[1] [2] 可点击，跳转到对应来源卡片                         */
-/* ================================================================== */
-.cite-mark {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  margin: 0 1px;
-  padding: 0 3px;
-  border-radius: 5px;
-  background: var(--primary-soft);
-  color: var(--accent);
-  font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1;
-  vertical-align: super;
-  cursor: pointer;
-  user-select: none;
-}
-.cite-mark:hover,
-.cite-mark:focus-visible {
-  background: var(--accent);
-  color: var(--text-on-accent);
-  outline: none;
-}
-.message-ref-pill.is-cite-flash,
-.search-hit.is-cite-flash {
-  border-color: var(--accent);
-  background: var(--primary-soft);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
-}
-
-/* ================================================================== */
 /* 移动端体验升级（放在最后，压过上面的历史规则）                       */
 /* ================================================================== */
 :where(html[data-shell="mobile"]) {
@@ -5617,6 +5599,9 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
   height: 100%;
   display: block;
   object-fit: cover;
+  filter: var(--wallpaper-filter, none);
+  transform: var(--wallpaper-transform, none);
+  transform-origin: center center;
 }
 .wallpaper-frame.is-builtin-paper {
   background-image: radial-gradient(circle at 50% 50%, var(--wallpaper-dot) 0.6px, transparent 0.9px);
@@ -5641,15 +5626,23 @@ html[data-theme="light"] .heat-cell.is-empty { background: var(--panel-soft); bo
 }
 #wallpaper-layer[data-wallpaper-mode="off"] .wallpaper-veil { opacity: 0; }
 
-/* 轻透：页底 94% 纸、侧栏 72%；输入框 / 弹窗 / 卡片继续用实色 --panel。 */
+/* 轻透：页底透明，侧栏 50%、layer-1 55%、layer-2 62%；输入/弹窗单独抬到 86–90%。 */
 html[data-wallpaper="soft"] {
-  --bg: color-mix(in srgb, var(--wallpaper-base) 94%, transparent);
-  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 72%, transparent);
+  --bg: transparent;
+  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 50%, transparent);
+  --panel-soft: color-mix(in srgb, var(--wallpaper-base) 55%, transparent);
+  --panel: color-mix(in srgb, var(--wallpaper-base) 62%, transparent);
+  --panel-raised: color-mix(in srgb, var(--wallpaper-base) 90%, transparent);
+  --settings-panel-alpha: 86%;
 }
-/* 原生：页底 92% 纸；侧栏保留 72% 的纸底，避免图片亮部压掉文字对比度。 */
+/* 原生：页面表面全透明，只给输入框与弹窗保留可读底。 */
 html[data-wallpaper="native"] {
-  --bg: color-mix(in srgb, var(--wallpaper-base) 92%, transparent);
-  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 72%, transparent);
+  --bg: transparent;
+  --sidebar: transparent;
+  --panel-soft: transparent;
+  --panel: transparent;
+  --panel-raised: color-mix(in srgb, var(--wallpaper-base) 90%, transparent);
+  --settings-panel-alpha: 86%;
 }
 
 html[data-wallpaper="soft"] body,
@@ -6326,3 +6319,1360 @@ html[data-visual="index"][data-density="compact"] .message-content { line-height
 /* legacy：隐藏四视图导航，旧布局继续走原规则 */
 html[data-visual="legacy"] .side-nav { display: none; }
 html[data-visual="legacy"] #app[data-view-kind] #tabs { display: flex; }
+
+/* 联网开关：与记忆开关同规格；关闭态低调，非官方地址灰显并说明原因 */
+.web-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.web-toggle:hover:not(:disabled) { color: var(--text); border-color: var(--border-soft); }
+.web-toggle.is-on {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.web-toggle:disabled { opacity: .5; cursor: default; }
+.web-toggle .web-label { white-space: nowrap; }
+.web-toggle svg { flex: 0 0 auto; }
+
+/* 联网来源行：只做角标落点，样式沿用 .message-refs / .message-ref-pill */
+.message-sources .message-source-pill { cursor: default; }
+.message-sources .message-source-pill:hover { color: var(--text); border-color: var(--border-soft); }
+
+/* ------------------------- 2026-11 UI 减法补充 ------------------------- */
+/* 输入区附加控件：深度思考 / 加号附件，与联网同一行；只用 token，不写 hex。 */
+.think-toggle,
+.attach-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.think-toggle:hover:not(:disabled),
+.attach-toggle:hover:not(:disabled) { color: var(--text); border-color: var(--border-soft); }
+.think-toggle.is-on {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.think-toggle:disabled { opacity: .5; cursor: default; }
+.think-toggle svg,
+.attach-toggle svg { flex: 0 0 auto; }
+
+.attach-wrap { position: relative; display: inline-flex; }
+.attach-toggle { padding: 3px; width: 28px; justify-content: center; }
+.attach-toggle[aria-expanded="true"] {
+  color: var(--accent-strong);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.attach-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 132px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: var(--shadow-soft, 0 8px 24px rgba(0, 0, 0, .18));
+}
+.attach-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+}
+.attach-menu-item:hover:not(:disabled) { background: var(--hover, var(--accent-soft)); }
+.attach-menu-item:disabled { opacity: .45; cursor: default; }
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 0 8px;
+}
+.composer-attachment {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--panel);
+}
+.composer-attachment img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.composer-attachment-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--overlay-strong, rgba(0, 0, 0, .55));
+  color: var(--text-inverse, var(--text));
+  font-size: 12px;
+  line-height: 1;
+}
+
+/* 删掉上下文行后，只剩隐藏的提示时不再占位。 */
+.composer-inline-hints:not(:has(.inherit-warning:not([hidden]))) { display: none; }
+
+/* 来源改成普通链接：可点、无下划线、保留胶囊形态。 */
+.message-sources .message-source-pill,
+.message-sources a.message-source-pill {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.message-sources a.message-source-pill:hover { color: var(--text); border-color: var(--border-soft); }
+
+/* 桌面操作栏常显：不做悬浮层，直接参与布局，避免压住下一条消息。 */
+:where(html[data-shell="desktop"]) .message-actions {
+  position: static;
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  margin-top: 8px;
+  padding-top: 0;
+}
+:where(html[data-shell="desktop"]) .message:hover .message-actions,
+:where(html[data-shell="desktop"]) .message .message-actions { opacity: 1; pointer-events: auto; }
+
+/* 壁纸效果：模糊只作用于上传图，亮度作用于整帧，安全放大只作用于图片，避免纹理被糊掉。 */
+.wallpaper-effects { display: grid; gap: 10px; }
+.wallpaper-frame { filter: brightness(var(--wallpaper-brightness, 100%)); }
+.wallpaper-frame img {
+  filter: blur(var(--wallpaper-blur, 0px));
+  transform: scale(var(--wallpaper-scale, 1));
+  transform-origin: center;
+}
+
+/* 设置二级层级：高频卡直接展开，低频卡用原生 details 折叠。 */
+.settings-disclosure { display: block; }
+.settings-disclosure > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  list-style: none;
+  cursor: pointer;
+}
+.settings-disclosure > summary::-webkit-details-marker { display: none; }
+.settings-disclosure-title { font-size: 15px; font-weight: 600; }
+.settings-disclosure-meta { margin-left: auto; color: var(--text-muted); font-size: 12px; }
+.settings-disclosure-head::after {
+  content: "+";
+  flex: 0 0 auto;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+.settings-disclosure[open] .settings-disclosure-head::after { content: "−"; }
+.settings-disclosure-body { margin-top: 12px; }
+
+/* 移动端设置分组条：一次只显示一组，避免长列表。 */
+.mobile-settings-groups {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  padding: 0 16px 10px;
+  overflow-x: auto;
+  background: var(--panel);
+}
+.mobile-settings-group-chip {
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+}
+.mobile-settings-group-chip.is-active {
+  border-color: var(--accent);
+  background: var(--primary-soft);
+  color: var(--accent);
+}
+.mobile-settings-group { display: grid; gap: 12px; }
+.mobile-settings-group[hidden] { display: none; }
+
+/* 壁纸让 #app 成为独立层叠上下文；抽屉打开时抬到移动首页/整页之上，侧栏才不会被压住。 */
+html[data-shell="mobile"] #app[data-drawer="open"] { z-index: 521; }
+
+/* 1024 折叠态只留图标：导航文字不能挤成竖排。 */
+#app.is-sidebar-collapsed .side-nav-label { display: none; }
+#app.is-sidebar-collapsed .side-nav-item { justify-content: center; padding-left: 0; padding-right: 0; }
+
+/* ==================================================================
+   壁纸外观子系统 v4.3
+   - 表面分档：侧栏 50 / layer-1 55 / layer-2 62 / raised 86–90
+   - 双雾层、native 全透、队列、图库、快捷开关、azureRose
+   ================================================================== */
+
+html[data-wallpaper="soft"],
+html[data-wallpaper="native"] {
+  --input-bg: var(--panel-raised);
+  --bg-elevated: var(--panel-raised);
+}
+
+html[data-wallpaper="soft"] .modal-card,
+html[data-wallpaper="native"] .modal-card {
+  background: var(--panel-raised);
+}
+
+html[data-wallpaper="soft"] #settings-modal .settings-card,
+html[data-wallpaper="native"] #settings-modal .settings-card {
+  background: color-mix(in srgb, var(--wallpaper-base) var(--settings-panel-alpha), transparent);
+}
+
+html[data-wallpaper="soft"] .settings-card-block,
+html[data-wallpaper="native"] .settings-card-block {
+  background: transparent;
+}
+
+/* ---------- 壁纸面板骨架 ---------- */
+.wallpaper-panel-root {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.wallpaper-master-row,
+.wallpaper-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+}
+
+.wallpaper-master-row > div,
+.wallpaper-switch-row > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wallpaper-master-row strong,
+.wallpaper-switch-row strong {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wallpaper-master-row span,
+.wallpaper-switch-row span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.wallpaper-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel-soft);
+}
+
+.wallpaper-tab {
+  flex: 1 1 0;
+  min-height: 34px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.wallpaper-tab.is-active {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+.wallpaper-panel { display: grid; gap: 14px; }
+
+.wallpaper-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wallpaper-tile {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--panel-soft);
+  color: var(--text-muted);
+  text-align: left;
+  cursor: pointer;
+}
+
+.wallpaper-tile img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  display: block;
+  object-fit: cover;
+}
+
+.wallpaper-tile span {
+  padding: 0 8px 7px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallpaper-tile.is-active,
+.wallpaper-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---------- 上传 / 队列 / 图库 ---------- */
+.wallpaper-upload-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.wallpaper-upload-row span {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.wallpaper-upload-button { min-height: 34px; font-size: 12px; }
+
+.wallpaper-queue {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--wallpaper-base) 88%, transparent);
+}
+
+.wallpaper-queue-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.wallpaper-queue-head strong { margin-right: auto; color: var(--text); font-size: 12px; }
+.wallpaper-queue-loop { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 11px; }
+.wallpaper-queue-loop input { accent-color: var(--accent-2, var(--accent)); }
+.wallpaper-queue-clear { min-height: 26px; padding: 0 8px; font-size: 11px; }
+.wallpaper-queue-clear:disabled { opacity: .45; }
+
+.wallpaper-queue-list {
+  display: flex;
+  gap: 8px;
+  min-height: 72px;
+  padding-bottom: 2px;
+  overflow-x: auto;
+}
+
+.wallpaper-queue-empty {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.wallpaper-queue-item {
+  position: relative;
+  flex: 0 0 104px;
+  overflow: hidden;
+  border: 2px solid var(--border-soft);
+  border-radius: 9px;
+  background: var(--panel-soft);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+.wallpaper-queue-item.is-active {
+  border-color: var(--accent-2, var(--accent));
+  box-shadow: 0 0 0 1px var(--accent-2, var(--accent));
+}
+
+.wallpaper-queue-item img {
+  width: 100%;
+  height: 64px;
+  display: block;
+  object-fit: cover;
+}
+
+.wallpaper-queue-index {
+  position: absolute;
+  left: 5px;
+  bottom: 4px;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 3px;
+  border-radius: 5px;
+  background: var(--panel-raised);
+  color: var(--text);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.wallpaper-queue-remove,
+.wallpaper-queue-handle {
+  position: absolute;
+  top: 3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--panel-raised);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.wallpaper-queue-remove { right: 3px; }
+.wallpaper-queue-handle { left: 3px; cursor: grab; touch-action: none; }
+.wallpaper-queue-handle:active { cursor: grabbing; }
+.wallpaper-queue-item.is-dragging { opacity: .55; }
+.wallpaper-queue-item.is-drop-target { border-color: var(--accent); }
+
+.wallpaper-gallery {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.wallpaper-gallery-item {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  overflow: hidden;
+  border: 2px solid var(--border-soft);
+  border-radius: 10px;
+  background: var(--panel-soft);
+  cursor: pointer;
+}
+
+.wallpaper-gallery-item.is-active { border-color: var(--accent); }
+
+.wallpaper-gallery-item img {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  display: block;
+  object-fit: cover;
+}
+
+.wallpaper-gallery-name {
+  padding: 0 7px 6px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallpaper-gallery-remove {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--panel-raised);
+  color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.wallpaper-gallery-add {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  padding: 2px 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel-raised);
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.wallpaper-gallery-add:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+
+.wallpaper-gallery-empty {
+  margin: 0;
+  padding: 18px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ---------- 外观区 ---------- */
+.wallpaper-outlook {
+  display: grid;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.wallpaper-outlook h4 {
+  margin: 0 0 2px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wallpaper-switch {
+  position: relative;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel-soft);
+  cursor: pointer;
+}
+
+.wallpaper-switch span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  transition: left .16s var(--ease), background-color .16s var(--ease);
+}
+
+.wallpaper-switch.is-on {
+  border-color: transparent;
+  background: var(--accent);
+}
+
+.wallpaper-switch.is-on span { left: 19px; background: var(--text-on-accent); }
+
+.wallpaper-switch-row.is-disabled { opacity: .55; }
+
+.wallpaper-effects { display: grid; gap: 10px; }
+
+.wallpaper-range-row {
+  display: grid;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.wallpaper-range-row.is-disabled { opacity: .5; }
+.wallpaper-range-row span { display: flex; justify-content: space-between; gap: 12px; }
+.wallpaper-range-row em { color: var(--text); font-style: normal; font-variant-numeric: tabular-nums; }
+.wallpaper-range-row input { width: 100%; accent-color: var(--accent-2, var(--accent)); }
+
+.wallpaper-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wallpaper-message {
+  min-height: 16px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ---------- 标题区快捷开关 ---------- */
+.wallpaper-quick-toggle {
+  position: sticky;
+  right: 4px;
+  z-index: 4;
+  flex: 0 0 auto;
+  min-height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel-raised) 72%, transparent);
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.wallpaper-quick-toggle.is-on {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+
+html[data-wallpaper-quick-toggle="on"] .tabs { padding-right: 168px; }
+html[data-shell="mobile"] .wallpaper-quick-toggle { display: none; }
+
+/* ---------- 主题配色 ---------- */
+.theme-accent-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.theme-accent-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.theme-accent-option.is-active,
+.theme-accent-option[aria-checked="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.theme-accent-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.theme-accent-swatch.is-verdigris { background: var(--chip-verdigris); }
+.theme-accent-swatch.is-rust { background: var(--chip-rust); }
+.theme-accent-swatch.is-indigo { background: var(--chip-indigo); }
+.theme-accent-swatch.is-ochre { background: var(--chip-ochre); }
+.theme-accent-swatch.is-azureRose { background: var(--accent-gradient); }
+
+/* ---------- azureRose：蔚蓝 → 玫粉 ---------- */
+html[data-theme="dark"][data-accent="azureRose"] {
+  --accent: #4D6BFE;
+  --accent-soft: rgba(77, 107, 254, 0.10);
+  --accent-strong: #3457D5;
+  --accent-2: #C2255C;
+  --accent-2-soft: rgba(194, 37, 92, 0.10);
+  /* stylelint-disable-next-line function-disallowed-list */
+  --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+html[data-theme="light"][data-accent="azureRose"] {
+  --accent: #3B5BDB;
+  --accent-soft: #E8EDFF;
+  --accent-strong: #2F4BC0;
+  --accent-2: #C2255C;
+  --accent-2-soft: #FBE7EF;
+  --wallpaper-base: #F4F8FF;
+  --wallpaper-sidebar: #EEF5FF;
+  /* stylelint-disable-next-line function-disallowed-list */
+  --accent-gradient: linear-gradient(135deg, var(--accent), var(--accent-2));
+}
+
+html[data-theme="dark"][data-accent="azureRose"] {
+  --accent: #9CC0FF;
+  --accent-soft: #1B2238;
+  --accent-strong: #C7DCFF;
+  --accent-2: #FF8FBF;
+  --accent-2-soft: #3A1B2A;
+  --wallpaper-base: #111728;
+  --wallpaper-sidebar: #0C111E;
+}
+
+html[data-accent="azureRose"] .button.primary,
+html[data-accent="azureRose"] .wallpaper-upload-button,
+html[data-accent="azureRose"] .wallpaper-tab.is-active,
+html[data-accent="azureRose"] .wallpaper-switch.is-on,
+html[data-accent="azureRose"] .wallpaper-quick-toggle.is-on {
+  border-color: transparent;
+  background-color: var(--accent);
+  background-image: var(--accent-gradient);
+  color: var(--text-on-accent);
+}
+
+html[data-accent="azureRose"] .wallpaper-gallery-item.is-active,
+html[data-accent="azureRose"] .wallpaper-tile.is-active,
+html[data-accent="azureRose"] .wallpaper-queue-item.is-active {
+  border-color: var(--accent-2);
+  box-shadow: 0 0 0 1px var(--accent-2-soft);
+}
+
+html[data-accent="azureRose"] a { color: var(--accent-2); }
+html[data-accent="azureRose"] ::-webkit-scrollbar-thumb {
+  background-image: var(--accent-gradient);
+}
+
+html[data-accent="azureRose"] .wallpaper-range-row input { accent-color: var(--accent-2); }
+
+@media (max-width: 1024px) {
+  .wallpaper-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 768px) {
+  .wallpaper-grid, .wallpaper-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wallpaper-queue { position: static; }
+  .wallpaper-tabs { width: 100%; }
+  .wallpaper-tab { min-height: 32px; }
+  html[data-wallpaper-quick-toggle="on"] .tabs { padding-right: 96px; }
+}
+
+/* 表面 token 的最终优先级：index 视觉的主题块在壁纸块之后声明，必须在这里再压一次。 */
+html[data-wallpaper="soft"][data-visual="index"] {
+  --bg: transparent;
+  --bg-elevated: var(--panel-raised);
+  --input-bg: var(--panel-raised);
+  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 50%, transparent);
+  --panel-soft: color-mix(in srgb, var(--wallpaper-base) 55%, transparent);
+  --panel: color-mix(in srgb, var(--wallpaper-base) 62%, transparent);
+}
+
+html[data-wallpaper="native"][data-visual="index"] {
+  --bg: transparent;
+  --bg-elevated: var(--panel-raised);
+  --input-bg: var(--panel-raised);
+  --sidebar: transparent;
+  --panel-soft: transparent;
+  --panel: transparent;
+}
+
+/* 移动设置是浮层，不属于“页面表面”；native 下也必须保留可读底。 */
+html[data-wallpaper] .mobile-settings-card,
+html[data-wallpaper] .mobile-settings-groups,
+html[data-wallpaper] .mobile-settings-header {
+  background: color-mix(in srgb, var(--wallpaper-base) 90%, transparent);
+}
+
+/* 朗读：停止/重试按钮只在当前消息播放、失败时显示；当前段落给强调色。 */
+.message-actions .speech-stop[hidden],
+.message-actions .speech-retry[hidden] {
+  display: none;
+}
+
+.message.is-speaking .msg-action[data-action="speak-message"] {
+  color: var(--accent);
+}
+
+.message-content .is-speech-current {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+  transition: background .18s ease, box-shadow .18s ease;
+}
+
+.settings-kv .memory-toggle,
+.settings-kv .field-input,
+.mobile-settings-row .memory-toggle,
+.mobile-settings-row .field-input {
+  margin-left: auto;
+}
+
+.mobile-settings-row .field-input {
+  width: auto;
+  min-width: 96px;
+}
+
+
+
+
+
+/* 联网来源卡：标题、站点、时间与摘要；长标题截断，390 宽不横向溢出。 */
+.message-sources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 12px;
+}
+
+.message-source-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.message-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  color: var(--text);
+  text-decoration: none;
+  transition: border-color .18s ease, background .18s ease;
+}
+
+.message-source-card:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--panel) 94%, transparent);
+}
+
+.message-source-card.is-unsafe {
+  cursor: not-allowed;
+  opacity: .72;
+}
+
+.message-source-meta,
+.message-source-snippet {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.message-source-meta {
+  color: var(--accent);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.message-source-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.message-source-snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.message-sources-more summary {
+  cursor: pointer;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.6;
+  list-style: none;
+}
+
+.message-sources-more summary::-webkit-details-marker { display: none; }
+.message-sources-more[open] summary { margin-bottom: 8px; }
+
+/* 深度搜索时间线：流式展开，收尾折叠成一行。 */
+.message-tool-steps {
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.message-tool-steps.is-live {
+  padding: 8px 10px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--panel) 70%, transparent);
+}
+
+.message-tool-steps.is-collapsed summary {
+  cursor: pointer;
+  color: var(--accent);
+  line-height: 1.6;
+  list-style: none;
+}
+
+.message-tool-steps.is-collapsed summary::-webkit-details-marker { display: none; }
+.message-tool-steps.is-collapsed[open] summary { margin-bottom: 6px; }
+
+.tool-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tool-step {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  line-height: 1.55;
+}
+
+.tool-step-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.tool-step.is-running .tool-step-dot { opacity: .55; }
+.tool-step.is-failed .tool-step-dot { background: var(--danger, var(--muted-foreground)); }
+.tool-step-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-step-status { flex: 0 0 auto; color: var(--muted-foreground); }
+
+@media (max-width: 768px) {
+  .message-source-grid { grid-template-columns: minmax(0, 1fr); }
+  .message-source-card { padding: 9px 10px; }
+}
+
+/* AI 搜索：网页来源与本地命中区分；取回正文摘要就地展开。 */
+.search-hit.is-web {
+  border-left: 3px solid var(--accent);
+}
+
+.search-hit-index.is-web {
+  width: auto;
+  min-width: 30px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 10px;
+  letter-spacing: .04em;
+}
+
+.search-web-detail {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  min-width: 0;
+}
+
+.search-web-preview h4 {
+  margin: 0 0 6px;
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.search-web-meta {
+  margin: 0 0 8px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.search-web-meta a {
+  color: var(--accent);
+}
+
+.search-web-summary {
+  margin: 0 0 10px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.search-web-fallback {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 文档 OCR：进度与失败都留在消息内，不弹独立面板。 */
+.message-document-progress,
+.message-document-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md, 10px);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.message-document-error {
+  color: var(--text);
+}
+
+.message-document-error p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
+/* 语音输入：与附件同级的麦克风；录音中红点态，不做长按浮层。 */
+.voice-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  touch-action: none;
+}
+
+.voice-toggle:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.voice-toggle:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.voice-toggle.is-recording {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+
+.voice-retry,
+.voice-organize {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+@media (max-width: 768px) {
+  .voice-toggle {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+/* 模型参数：桌面提供商弹窗内的两列紧凑网格；移动端复用 mobile-field。 */
+.model-params {
+  margin: 2px 0 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+.model-params-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+  cursor: pointer;
+  list-style: none;
+}
+.model-params-head::-webkit-details-marker {
+  display: none;
+}
+.model-params-summary {
+  max-width: 62%;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.model-params[open] .model-params-summary {
+  display: none;
+}
+.model-params:not([open]) .model-params-hint {
+  display: none;
+}
+.model-params-head::after {
+  content: "展开";
+  flex: none;
+  color: var(--text-muted);
+  font-size: 9px;
+}
+.model-params[open] .model-params-head::after {
+  content: "收起";
+}
+.model-params:not([open]) .model-params-head {
+  margin-bottom: 0;
+}
+.model-params-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 12px;
+}
+.model-param {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.model-param em {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.5;
+}
+.model-param .model-param-hint {
+  color: var(--text-dim);
+}
+.model-param .model-param-range {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+.model-param-label {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+.model-param .field-input {
+  width: 100%;
+  min-width: 0;
+}
+/* 参数解释：一段总说明 + 每项一句 + 可折叠的取舍说明。 */
+.model-params-intro {
+  margin: 0 0 10px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+}
+.model-params-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 10px;
+}
+.model-params-more {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.model-params-more summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+.model-params-more ul {
+  display: grid;
+  gap: 5px;
+  margin: 6px 0 0;
+  padding-left: 16px;
+  line-height: 1.6;
+}
+.model-params-more strong {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.mobile-model-params {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 4px;
+}
+.mobile-model-params-title {
+  display: flex;
+  margin: 0;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.mobile-model-params-title em {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-style: normal;
+}
+/* 移动端参数解释：与桌面共用文案，占用更窄的一列。 */
+.mobile-model-params-intro {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.55;
+}
+.mobile-field-hint {
+  color: var(--text-dim);
+  font-size: 10.5px;
+  font-style: normal;
+  line-height: 1.5;
+}
+.mobile-model-params-reset {
+  align-self: flex-start;
+  padding-left: 0;
+}
+
+/* 移动端新增四个模型参数后，保存按钮可能落到滚动区外；固定在卡片底部。 */
+@media (max-width: 768px) {
+  .mobile-provider-modal-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    padding: 10px 0 4px;
+    background: var(--panel);
+    border-top: 1px solid var(--border-soft);
+  }
+}
+
+/* ---- search filters / message window (v4.2) ---- */
+.search-filter-bar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; width: min(100%, 880px); margin: 0 0 22px; }
+.search-filter { display: flex; flex-direction: column; gap: 4px; color: var(--text-muted); font-size: 10px; letter-spacing: .04em; }
+.search-filter select { min-width: 108px; padding: 6px 26px 6px 9px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--panel); color: var(--text-dim); font-size: 11px; }
+.search-filter select:hover { border-color: var(--border-soft); }
+.search-filter-reset { margin-left: auto; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); font-size: 10px; }
+.search-filter-reset:hover { border-color: var(--accent); color: var(--accent); background: var(--primary-soft); }
+.search-filter-reset:disabled { opacity: .45; cursor: default; }
+.search-hit-snippet mark { padding: 0 2px; border-radius: 3px; background: var(--accent-soft); color: var(--accent-strong); }
+.search-summary-stale { gap: 8px; }
+.message-load-earlier { display: block; width: min(100%, 720px); margin: 4px auto 18px; padding: 9px 12px; border: 1px solid var(--border-soft); border-radius: var(--radius-sm); background: var(--panel); color: var(--text-muted); font-size: 11px; cursor: pointer; }
+.message-load-earlier:hover { border-color: var(--accent); color: var(--accent); background: var(--primary-soft); }
+.message.is-search-target { box-shadow: 0 0 0 2px var(--accent-soft); border-radius: var(--radius-sm); }
+
+/* ==================================================================
+   原生壁纸可读性（v4.4）
+   - 页面主体继续透明，壁纸在对话区完整露出
+   - 侧栏 / 标签栏 / 卡片按区域亮度取轻底（alpha 由 wallpaper-tone 运行时写入）
+   - 小字元信息加反色描边，避免 10px 灰字直压亮图
+   ================================================================== */
+html[data-wallpaper="native"],
+html[data-wallpaper="native"][data-visual="index"] {
+  --bg: transparent;
+  --native-canvas-alpha: 30%;
+  --native-tabbar-alpha: 55%;
+  --sidebar: color-mix(in srgb, var(--wallpaper-sidebar) var(--native-sidebar-alpha), transparent);
+  --panel: color-mix(in srgb, var(--wallpaper-base) var(--native-card-alpha), transparent);
+  --panel-soft: color-mix(in srgb, var(--wallpaper-base) var(--native-card-soft-alpha), transparent);
+  --panel-raised: color-mix(in srgb, var(--wallpaper-base) 92%, transparent);
+  --settings-panel-alpha: 90%;
+  /* 次级文字在原生模式下提到近主文字档：轻底再厚也救不了 62% 灰。 */
+  --text-dim: color-mix(in srgb, var(--text) 90%, var(--wallpaper-base));
+  --text-muted: color-mix(in srgb, var(--text) 84%, var(--wallpaper-base));
+  --text-meta: color-mix(in srgb, var(--text) 84%, var(--wallpaper-base));
+  --text-status: color-mix(in srgb, var(--text) 84%, var(--wallpaper-base));
+}
+
+/* 正文画布：标题、副标题、空状态直接压在这里，单独按区域亮度取一层。 */
+html[data-wallpaper="native"] .tab-panel,
+html[data-wallpaper="native"][data-visual="index"] .tab-panel {
+  background: color-mix(in srgb, var(--wallpaper-base) var(--native-canvas-alpha), transparent);
+}
+
+html[data-wallpaper="native"] .tabs,
+html[data-wallpaper="native"][data-visual="index"] .tabs {
+  background: color-mix(in srgb, var(--wallpaper-base) var(--native-chrome-alpha), transparent);
+}
+
+html[data-wallpaper="native"] .mobile-tabbar,
+html[data-wallpaper="native"][data-visual="index"] .mobile-tabbar {
+  background: color-mix(in srgb, var(--wallpaper-base) var(--native-tabbar-alpha), transparent);
+}
+
+html[data-wallpaper="native"] .mobile-tab,
+html[data-wallpaper="native"][data-visual="index"] .mobile-tab {
+  color: var(--text);
+  text-shadow: 0 1px 2px var(--native-halo), 0 0 1px var(--native-halo);
+}
+
+html[data-wallpaper="native"] .message-meta,
+html[data-wallpaper="native"] .message-thinking summary,
+html[data-wallpaper="native"] .outline-item,
+html[data-wallpaper="native"] .month-group summary,
+html[data-wallpaper="native"] .history-card-top,
+html[data-wallpaper="native"] .tab-label,
+html[data-wallpaper="native"] .brand-label,
+html[data-wallpaper="native"] .search-hit-snippet,
+html[data-wallpaper="native"] .search-hit-meta,
+html[data-wallpaper="native"] .search-empty,
+html[data-wallpaper="native"] .message-ref-pill {
+  text-shadow: 0 1px 2px var(--native-halo), 0 0 1px var(--native-halo);
+}
+
+/* 元信息与来源条在原生模式下提升到主文字档，配合轻底才够看。 */
+html[data-wallpaper="native"] .message-meta,
+html[data-wallpaper="native"] .message-model,
+html[data-wallpaper="native"] .message-tokens {
+  color: var(--text);
+}
+html[data-wallpaper="native"] .message-ref-pill {
+  color: var(--text);
+  border-color: var(--border-soft);
+}
+
+/* 移动壳：洞察 / 设置是覆盖整页的浮层，原生模式下 --bg 透明，
+   底层 .workspace 必须让位，否则桌面 dashboard 会透上来和浮层叠字。 */
+:where(html[data-shell="mobile"]) #app[data-mobile-view="insights"] .workspace,
+:where(html[data-shell="mobile"]) #app[data-mobile-view="settings"] .workspace {
+  display: none;
+}

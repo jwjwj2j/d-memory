@@ -26,6 +26,10 @@
     },
     "fs:allow-appdata-read-recursive",
     "fs:allow-appdata-write-recursive",
+    "fs:allow-write-text-file",
+    "fs:scope-download-recursive",
+    "fs:scope-document-recursive",
+    "fs:scope-desktop-recursive",
     "dialog:default",
     "shell:allow-open"
   ]

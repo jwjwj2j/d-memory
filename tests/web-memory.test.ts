@@ -27,6 +27,7 @@ describe("retrieveMemory 全库检索", () => {
     const results = retrieveMemory("数字电路", [target], undefined, 6);
     expect(results).toHaveLength(1);
     expect(results[0].snippet).toContain("数字电路");
+    expect(results[0].messageIndex).toBe(2);
   });
 
   it("默认最多返回 4 条，含「全部」类提问时放宽到 10 条", () => {
@@ -59,13 +60,14 @@ describe("retrieveMemory 全库检索", () => {
     expect(results[0].conversationId).toBe("philosophy");
   });
 
-  it("系统 Prompt 要求用 [1][2] 标注引用出处", () => {
+  it("系统 Prompt 不再要求数字角标，材料仍按 [记忆 N] 编号", () => {
     const prompt = buildMemorySystemPrompt([
       { conversationId: "a", title: "数字电路", snippet: "组合逻辑", score: 1 },
       { conversationId: "b", title: "触发器", snippet: "边沿触发", score: 0.9 },
     ]);
-    expect(prompt).toContain("[1]");
-    expect(prompt).toContain("[2]");
+    expect(prompt).not.toContain("用 [1]、[2]");
+    expect(prompt).toContain("不要输出 [1]、[2]");
     expect(prompt).toContain("[记忆 1]");
+    expect(prompt).toContain("[记忆 2]");
   });
 });

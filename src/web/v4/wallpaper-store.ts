@@ -1,11 +1,23 @@
 const DB_NAME = "ai-memory-wallpaper";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = "wallpapers";
+const THUMB_STORE_NAME = "thumbs";
 
 export interface WallpaperRecord {
   id: string;
   name: string;
   mime: string;
+  width: number;
+  height: number;
+  createdAt: number;
+  blob: Blob;
+  /** 320px 长边缩略图；旧 v1 记录可能没有，由 listWallpaperThumbs 触发补生成。 */
+  thumb?: Blob;
+}
+
+export interface WallpaperThumb {
+  id: string;
+  name: string;
   width: number;
   height: number;
   createdAt: number;
@@ -35,7 +47,7 @@ function storeError(error: unknown): WallpaperStoreError {
   if (code === "quota") {
     return new WallpaperStoreError("quota", "壁纸存储空间不足，请换一张更小的图片或清理空间", { cause: error });
   }
-  return new WallpaperStoreError("unavailable", "壁纸库暂时不可用，已回退到内置壁纸纹理", { cause: error });
+  return new WallpaperStoreError("unavailable", "壁纸库暂时不可用，已回退到内置壁纸", { cause: error });
 }
 
 function txDone(tx: IDBTransaction): Promise<void> {
@@ -53,7 +65,7 @@ function requestDone<T>(request: IDBRequest<T>): Promise<T> {
   });
 }
 
-/** 打开独立壁纸库；不触碰 ai-memory-v4。 */
+/** 打开独立壁纸库；不触碰 ai-memory-v4。v2 增加只读缩略图仓。 */
 export function openWallpaperDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     let request: IDBOpenDBRequest;
@@ -68,6 +80,9 @@ export function openWallpaperDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: "id" });
       }
+      if (!db.objectStoreNames.contains(THUMB_STORE_NAME)) {
+        db.createObjectStore(THUMB_STORE_NAME, { keyPath: "id" });
+      }
     };
     request.onsuccess = () => {
       const db = request.result;
@@ -79,14 +94,14 @@ export function openWallpaperDb(): Promise<IDBDatabase> {
   });
 }
 
-async function withStore<T>(
+async function withStores<T>(
   mode: IDBTransactionMode,
-  run: (store: IDBObjectStore, tx: IDBTransaction) => Promise<T>,
+  run: (wallpapers: IDBObjectStore, thumbs: IDBObjectStore, tx: IDBTransaction) => Promise<T>,
 ): Promise<T> {
   const db = await openWallpaperDb();
   try {
-    const tx = db.transaction(STORE_NAME, mode);
-    const result = await run(tx.objectStore(STORE_NAME), tx);
+    const tx = db.transaction([STORE_NAME, THUMB_STORE_NAME], mode);
+    const result = await run(tx.objectStore(STORE_NAME), tx.objectStore(THUMB_STORE_NAME), tx);
     await txDone(tx);
     return result;
   } catch (error) {
@@ -96,35 +111,79 @@ async function withStore<T>(
   }
 }
 
-/** 只保留一条记录：读取时取任意一条即可。 */
-export async function readWallpaper(): Promise<WallpaperRecord | null> {
+function toThumb(record: WallpaperRecord): WallpaperThumb | null {
+  if (!record.thumb) return null;
+  return {
+    id: record.id,
+    name: record.name,
+    width: record.width,
+    height: record.height,
+    createdAt: record.createdAt,
+    blob: record.thumb,
+  };
+}
+
+/** 按 id 读取完整记录；不传 id 时取最新一条（兼容旧调用）。 */
+export async function readWallpaper(id?: string): Promise<WallpaperRecord | null> {
   try {
-    return await withStore("readonly", async (store) => {
+    return await withStores("readonly", async (store) => {
+      if (id) return ((await requestDone(store.get(id))) as WallpaperRecord | undefined) ?? null;
       const records = (await requestDone(store.getAll())) as WallpaperRecord[];
-      return records[0] ?? null;
+      return records.sort((a, b) => b.createdAt - a.createdAt)[0] ?? null;
     });
   } catch {
     return null;
   }
 }
 
-/** 写入新壁纸，并在同一事务里删掉其他记录，避免孤儿 blob。 */
+/** 写入/更新一条壁纸；不再删除其他记录。 */
 export async function writeWallpaper(record: WallpaperRecord): Promise<void> {
-  await withStore("readwrite", async (store) => {
+  await withStores("readwrite", async (store, thumbStore) => {
     await requestDone(store.put(record));
-    const keys = await requestDone(store.getAllKeys());
-    for (const key of keys) {
-      if (String(key) !== record.id) await requestDone(store.delete(key));
-    }
+    const thumb = toThumb(record);
+    if (thumb) await requestDone(thumbStore.put(thumb));
   });
 }
 
+/** 只更新缩略图仓；旧 v1 记录首次进入设置页时补生成。 */
+export async function writeWallpaperThumb(thumb: WallpaperThumb): Promise<void> {
+  await withStores("readwrite", async (_store, thumbStore) => {
+    await requestDone(thumbStore.put(thumb));
+  });
+}
+
+/** 设置页网格只读缩略图，避免把 24 张全图 blob 全读进内存。 */
+export async function listWallpaperThumbs(): Promise<WallpaperThumb[]> {
+  try {
+    return await withStores("readonly", async (_store, thumbStore) => {
+      const thumbs = (await requestDone(thumbStore.getAll())) as WallpaperThumb[];
+      return thumbs.sort((a, b) => a.createdAt - b.createdAt);
+    });
+  } catch {
+    return [];
+  }
+}
+
+/** 迁移/补缩略图时用：拿到全部 id 和完整记录。 */
+export async function listWallpaperRecords(): Promise<WallpaperRecord[]> {
+  try {
+    return await withStores("readonly", async (store) => {
+      const records = (await requestDone(store.getAll())) as WallpaperRecord[];
+      return records.sort((a, b) => a.createdAt - b.createdAt);
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function deleteWallpaper(id?: string): Promise<void> {
-  await withStore("readwrite", async (store) => {
+  await withStores("readwrite", async (store, thumbStore) => {
     if (id) {
       await requestDone(store.delete(id));
+      await requestDone(thumbStore.delete(id));
       return;
     }
     await requestDone(store.clear());
+    await requestDone(thumbStore.clear());
   });
 }

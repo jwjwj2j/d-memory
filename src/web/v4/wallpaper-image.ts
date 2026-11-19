@@ -1,5 +1,7 @@
 const MAX_EDGE = 2560;
+const THUMB_EDGE = 320;
 const JPEG_QUALITY = 0.85;
+const THUMB_QUALITY = 0.7;
 const MAX_INPUT_BYTES = 30 * 1024 * 1024;
 
 export type WallpaperImageErrorCode = "type" | "too-large" | "decode" | "encode";
@@ -21,6 +23,8 @@ export interface WallpaperImageResult {
   width: number;
   height: number;
   blob: Blob;
+  /** 320px 长边缩略图，用于设置页网格。 */
+  thumbBlob: Blob;
 }
 
 /** 等比缩到长边上限；小图不放大。 */
@@ -76,22 +80,31 @@ async function decode(file: File): Promise<{ source: CanvasImageSource; width: n
   }
 }
 
-function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+function canvasToBlob(canvas: HTMLCanvasElement, quality = JPEG_QUALITY): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(blob) : reject(new Error("图片编码失败"))),
       "image/jpeg",
-      JPEG_QUALITY,
+      quality,
     );
   });
+}
+
+function drawToCanvas(source: CanvasImageSource, width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const context = canvas.getContext("2d");
+  if (!context) throw new WallpaperImageError("encode", "无法创建画布，图片未保存");
+  context.drawImage(source, 0, 0, width, height);
+  return canvas;
 }
 
 /**
  * 上传前先真解码，再等比压缩到长边 2560 / JPEG 0.85。
  * 只处理静态图；GIF 也会被压成首帧，这是「静态壁纸」的有意边界。
  */
-export async function compressWallpaper(file: File): Promise<WallpaperImageResult> {
-  if (!isImageFile(file)) {
+export async function compressWallpaper(file: File): Promise<WallpaperImageResult> {  if (!isImageFile(file)) {
     throw new WallpaperImageError("type", "只支持图片文件（PNG / JPEG / WebP / GIF 首帧）");
   }
   if (file.size > MAX_INPUT_BYTES) {
@@ -107,16 +120,17 @@ export async function compressWallpaper(file: File): Promise<WallpaperImageResul
 
   try {
     const size = fitWallpaperSize(decoded.width, decoded.height);
-    const canvas = document.createElement("canvas");
-    canvas.width = size.width;
-    canvas.height = size.height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new WallpaperImageError("encode", "无法创建画布，图片未保存");
-    context.drawImage(decoded.source, 0, 0, size.width, size.height);
+    const canvas = drawToCanvas(decoded.source, size.width, size.height);
+    const thumbSize = fitWallpaperSize(decoded.width, decoded.height, THUMB_EDGE);
+    const thumbCanvas = drawToCanvas(decoded.source, thumbSize.width, thumbSize.height);
 
     let blob: Blob;
+    let thumbBlob: Blob;
     try {
-      blob = await canvasToBlob(canvas);
+      [blob, thumbBlob] = await Promise.all([
+        canvasToBlob(canvas),
+        canvasToBlob(thumbCanvas, THUMB_QUALITY),
+      ]);
     } catch (error) {
       throw new WallpaperImageError("encode", "图片压缩失败，请换一张图重试", { cause: error });
     }
@@ -128,7 +142,20 @@ export async function compressWallpaper(file: File): Promise<WallpaperImageResul
       width: size.width,
       height: size.height,
       blob,
+      thumbBlob,
     };
+  } finally {
+    decoded.revoke();
+  }
+}
+
+/** 旧 v1 记录补缩略图：从完整 blob 解码，生成 320px 长边 JPEG。 */
+export async function makeWallpaperThumb(blob: Blob): Promise<Blob> {
+  const decoded = await decode(new File([blob], "wallpaper", { type: blob.type || "image/jpeg" }));
+  try {
+    const size = fitWallpaperSize(decoded.width, decoded.height, THUMB_EDGE);
+    const canvas = drawToCanvas(decoded.source, size.width, size.height);
+    return await canvasToBlob(canvas, THUMB_QUALITY);
   } finally {
     decoded.revoke();
   }

@@ -174,7 +174,27 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
       }
     }
     const maxCount = Math.max(1, ...dayCounts.values());
-    const at = (ratio: number) => Math.max(1, Math.round(maxCount * ratio));
+    // 消息量很少时按比例算出的分档会重叠（例如 max=2 时 0.2/0.4 都取整成 1），
+    // ECharts 会报 lower bound > upper bound；这里保证分档严格递增且不越过 maxCount。
+    const cut = (ratio: number, floor: number) =>
+      Math.min(maxCount, Math.max(floor, Math.round(maxCount * ratio)));
+    const t1 = cut(0.2, 1);
+    const t2 = cut(0.4, t1 + 1);
+    const t3 = cut(0.6, t2 + 1);
+    const heatColors = [
+      alphaColor(p.accent, 0.14),
+      alphaColor(p.accent, 0.3),
+      alphaColor(p.accent, 0.52),
+      alphaColor(p.accent, 0.82),
+    ];
+    const pieces = maxCount <= 1
+      ? [{ min: 1, color: heatColors[3] }]
+      : [
+          { min: 1, max: t1, color: heatColors[0] },
+          ...(t1 < maxCount ? [{ min: t1 + 1, max: t2, color: heatColors[1] }] : []),
+          ...(t2 < maxCount ? [{ min: t2 + 1, max: t3, color: heatColors[2] }] : []),
+          ...(t3 < maxCount ? [{ min: t3 + 1, color: heatColors[3] }] : []),
+        ];
     const days = buildHeatmap(dayCounts, new Date(), 365);
     const data = days.map((day) => [day.key, day.count]);
     const start = days[0]?.key ?? localDateKey(Date.now());
@@ -195,12 +215,7 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
         type: "piecewise",
         min: 0,
         max: maxCount,
-        pieces: [
-          { min: 1, max: at(0.2), color: alphaColor(p.accent, 0.14) },
-          { min: at(0.2) + 1, max: at(0.4), color: alphaColor(p.accent, 0.3) },
-          { min: at(0.4) + 1, max: at(0.6), color: alphaColor(p.accent, 0.52) },
-          { min: at(0.6) + 1, color: alphaColor(p.accent, 0.82) },
-        ],
+        pieces,
       },
       calendar: {
         range: [start, end],

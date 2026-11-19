@@ -1,6 +1,6 @@
 [package]
 name = "deepseek-organizer"
-version = "4.1.6"
+version = "4.2.0"
 description = "AI 记忆中枢桌面端"
 authors = ["DeepSeek Organizer"]
 edition = "2021"

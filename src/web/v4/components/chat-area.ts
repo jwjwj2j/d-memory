@@ -1,8 +1,11 @@
 import { escapeHtml } from "../../html";
 import { hardenCodeBlocks, renderMarkdown } from "../../markdown";
-import { bindCitationJump, decorateCitations } from "../citations";
+import { stripBracketCitations } from "../citations";
 import { getAttachment } from "../db";
 import type { UniversalMessage } from "../types";
+import { memoryRefsHtml } from "./memory-refs";
+import { sourceCardsHtml } from "./source-card";
+import { toolStepsCollapsedHtml, toolStepsLiveHtml } from "./tool-timeline";
 
 /** 已解码的附件 URL 缓存；同一张图在多次重渲染之间复用。 */
 const attachmentUrls = new Map<string, string>();
@@ -84,15 +87,25 @@ export interface ChatAreaOptions {
   onCopyMessages(indexes: number[]): void;
   /** 消息级多选：批量删除选中消息（精确索引，可撤销）。 */
   onDeleteMessages(indexes: number[]): void;
+  /** 朗读助手回复；播放状态由 main 管。 */
+  onSpeak(index: number): void;
+  /** 停止当前朗读；按钮只在有播放状态时显示。 */
+  onStopSpeech(): void;
+  /** 只重试失败的那一段朗读。 */
+  onRetrySpeech(index: number): void;
 }
 
 export interface ChatAreaApi {
   /** 全量渲染消息列表（切换对话、数据更新时用）。 */
   renderMessages(tabId: string, messages: UniversalMessage[]): void;
+  /** 搜索命中旧消息时先把窗口扩到该索引，再滚动并短暂高亮。 */
+  revealMessage(tabId: string, index: number): void;
   /** 插入流式占位气泡（打字点动画）。model 用于卡页眉提前显示模型名。 */
   beginStream(tabId: string, index: number, model?: string): void;
   /** 增量追加流式文本，内部按帧节流。 */
   appendStreamChunk(tabId: string, chunk: string): void;
+  /** 增量刷新流式工具步骤。 */
+  updateStreamSteps(tabId: string, steps: UniversalMessage["toolSteps"]): void;
   /** 流式结束：取消待渲染帧，补一次最终 Markdown。 */
   finishStream(tabId: string): void;
   /** 标记某条回答被用户手动停止，渲染时显示「已停止」。 */
@@ -105,6 +118,10 @@ export interface ChatAreaApi {
   bindActions(root: HTMLElement): void;
   /** 退出消息级多选（批量删除后由外部调用）。 */
   exitMessageSelection(tabId: string): void;
+  /** 高亮当前朗读段落；scroll=false 时只高亮不自动滚动。 */
+  highlightSpeechSegment(tabId: string, index: number, text: string, scroll: boolean): void;
+  /** 清除朗读高亮；不传 tabId 时清全部面板。 */
+  clearSpeechHighlight(tabId?: string): void;
 }
 
 const EMPTY_HTML = `<div class="conversation-empty relative mx-auto flex w-full max-w-[620px] flex-col items-center pt-[12vh] text-center text-muted-foreground">
@@ -136,14 +153,24 @@ const ICONS = {
   refresh: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
   check: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg>`,
   select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/><path d="m11 13 2 2 4-4"/></svg>`,
+  speaker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>`,
 };
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
-  const streams = new Map<string, { latest: string; frame: number }>();
+  const streams = new Map<string, { latest: string; frame: number; steps: number }>();
   /** 被手动停止的回答 id；仅本会话内有效，用于渲染「已停止」标记。 */
   const stoppedMessageIds = new Set<string>();
   /** 消息级多选：key = tabId，存在即为选择模式；值为选中的消息索引。 */
   const messageSelection = new Map<string, Set<number>>();
+  /** 消息窗口：只渲染最近一段，避免几百上千条消息一次性进 DOM。 */
+  const messageWindowStart = new Map<string, number>();
+  const messageWindowEnd = new Map<string, number>();
+  const latestMessages = new Map<string, UniversalMessage[]>();
+  const latestFirstMessageId = new Map<string, string>();
+  const latestMessageTotal = new Map<string, number>();
+  const MESSAGE_WINDOW_SIZE = 60;
+  const MESSAGE_WINDOW_PAGE = 40;
 
   function panelOf(tabId: string): HTMLElement | undefined {
     return host.getPanel(tabId);
@@ -177,9 +204,12 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     const selection = messageSelection.get(tabId);
     const messagesEl = messagesOf(tabId);
     if (!selection || !messagesEl) return;
-    const total = messagesEl.querySelectorAll<HTMLElement>(".message").length;
-    if (selection.size >= total) selection.clear();
-    else for (let index = 0; index < total; index += 1) selection.add(index);
+    // 只对当前窗口里实际渲染的消息生效：隐藏的旧消息不能用“全选”误删。
+    const indexes = [...messagesEl.querySelectorAll<HTMLElement>(".message[data-message-index]")]
+      .map((article) => Number(article.dataset.messageIndex))
+      .filter((index) => Number.isInteger(index));
+    if (selection.size >= indexes.length) selection.clear();
+    else for (const index of indexes) selection.add(index);
     renderSelectionUi(tabId);
   }
 
@@ -255,42 +285,58 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     if (scroller) scroller.scrollTop = 0;
   }
 
-  function messageHtml(message: UniversalMessage, index: number, tabId = host.getActiveTabId()): string {
+function messageHtml(message: UniversalMessage, index: number, tabId = host.getActiveTabId()): string {
     const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
-    // 编号与 Prompt 里的 [记忆 N] 一致：单行横向滑动，不换行堆叠。
-    const memoryRefs = refs.length
-      ? `<div class="message-refs">
-        ${refs
-          .map(
-            (ref, refIndex) =>
-              `<button type="button" class="message-ref-pill" data-memory-conversation="${escapeHtml(ref.conversationId)}" data-cite-index="${refIndex + 1}" title="[${refIndex + 1}]《${escapeHtml(ref.title)}》"><span class="message-ref-index">[${refIndex + 1}]</span>来自《${escapeHtml(ref.title)}》</button>`,
-          )
-          .join("")}
-      </div>`
-      : "";
+    // 联网来源只做底部来源卡，不再参与正文编号。
+    const sources = !isUser && !isSystem ? message.sources ?? [] : [];
+    // 工具时间线独立于正文与思考；没有工具事件时不渲染。
+    const toolSteps = !isUser && !isSystem ? message.toolSteps ?? [] : [];
+    const toolStepsHtml = toolStepsCollapsedHtml(toolSteps);
+    // 来源条不带编号：普通对话不显示 [1][2]，只说明参考了哪几条记录。
+    const memoryRefs = memoryRefsHtml(refs);
     const thinking = message.thinking?.trim()
       ? `<details class="message-thinking">
         <summary>思考过程</summary>
         <div class="message-thinking-body">${escapeHtml(message.thinking)}</div>
       </details>`
       : "";
+    const ocrProgress = message.ocrProgress
+      ? `<div class="message-document-progress" data-ocr-progress>
+        <span class="typing-dots"><i></i><i></i><i></i></span>
+        <span>正在识别第 ${message.ocrProgress.page}/${message.ocrProgress.total} 页…</span>
+        <button type="button" class="text-button" data-action="cancel-ocr" data-message-id="${escapeHtml(message.id)}">取消</button>
+      </div>`
+      : "";
+    const ocrError = message.ocrError
+      ? `<div class="message-document-error">
+        <p>${escapeHtml(message.ocrError.message)}</p>
+        ${message.ocrError.retryable ? `<button type="button" class="text-button" data-action="retry-ocr" data-message-id="${escapeHtml(message.id)}">重试</button>` : ""}
+      </div>`
+      : "";
+    // 来源卡：标题、站点、发布时间与 snippet；正文不插 [n] 角标。
+    const sourcesHtml = sourceCardsHtml(sources);
     const usage = message.usage;
     const tokens = usage ? usage.promptTokens + usage.completionTokens : 0;
     const stopped = stoppedMessageIds.has(message.id);
     // 卡页眉统一口径：模型名 + 「推理完成 · N tokens」+ 时间；停止时改「已停止」。
     const tokenText = tokens > 0 ? `${stopped ? "已停止" : "推理完成"} · ${formatTokenCount(tokens)} tokens` : "";
+    const ocrMeta = message.ocr ? `${message.ocr.pages} 页 · ${formatTokenCount(message.ocr.chars)} 字` : "";
     const metaInfo = isUser || isSystem
       ? ""
       : `<span class="message-model">${escapeHtml(message.model || message.providerName || host.conversationModel(tabId) || "本地记忆")}</span>
+        ${ocrMeta ? `<span class="message-tokens">${escapeHtml(ocrMeta)}</span>` : ""}
         ${tokenText ? `<span class="message-tokens">${escapeHtml(tokenText)}</span>` : ""}
         ${stopped && !tokenText ? `<span class="message-stopped">已停止</span>` : ""}`;
-    // 只有 AI 回复带操作栏：复制 / 重新生成 / 创建分支 / 多选 / 删除（5 个内联图标）。
+    // 只有 AI 回复带操作栏：朗读 / 复制 / 重新生成 / 创建分支 / 多选 / 删除。
     // 桌面悬停消息时淡入；移动端由长按给 .message 加 .is-actions-open 后显示。
     let actions = "";
     if (!isUser && !isSystem) {
       actions = `<div class="message-actions" data-message-index="${index}">
+        <button type="button" class="msg-action" data-action="speak-message" data-message-index="${index}" title="朗读这条回复" aria-label="朗读" aria-pressed="false">${ICONS.speaker}</button>
+        <button type="button" class="msg-action speech-stop" data-action="stop-speech" data-message-index="${index}" title="停止朗读" aria-label="停止朗读" hidden>${ICONS.stop}</button>
+        <button type="button" class="msg-action speech-retry" data-action="retry-speech" data-message-index="${index}" title="重试失败段落" aria-label="重试失败段落" hidden>${ICONS.refresh}</button>
         <button type="button" class="msg-action" data-action="copy-message" data-message-index="${index}" title="复制文本" aria-label="复制">${ICONS.copy}</button>
         <button type="button" class="msg-action" data-action="regenerate-message" data-message-index="${index}" title="重新生成这条回复" aria-label="重新生成">${ICONS.refresh}</button>
         <button type="button" class="msg-action" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">${ICONS.branch}</button>
@@ -325,14 +371,21 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         : "用户"
       : isSystem
         ? "SYSTEM"
-        : "MEMORY AI";
+        : message.origin === "ocr"
+          ? "OCR"
+          : message.origin === "asr"
+            ? "语音转写"
+            : "MEMORY AI";
     // 有 key 的图片懒加载原图；其余附件保持只读卡片并明确标注未随包导入。
     const attachmentsHtml = message.attachments?.length
       ? `<div class="message-attachments">
         ${message.attachments
           .map((attachment) => {
             const size = formatFileSize(attachment.size);
-            const isImage = /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(attachment.name);
+            const isImage =
+              attachment.kind === "image" ||
+              (!attachment.kind && /\.(png|jpe?g|webp|gif|bmp|avif|svg)$/i.test(attachment.name));
+            const pages = attachment.pages !== undefined ? `${attachment.pages} 页` : "";
             if (attachment.key) {
               return `<button class="message-attachment-figure" type="button" data-attachment-image="${escapeHtml(attachment.key)}" data-attachment-name="${escapeHtml(attachment.name)}">
                 <img data-attachment-key="${escapeHtml(attachment.key)}" alt="${escapeHtml(attachment.name)}" loading="lazy" decoding="async" />
@@ -343,18 +396,18 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
             <span class="message-attachment-icon" aria-hidden="true">${ICONS.file}</span>
             <span class="message-attachment-body">
               <span class="message-attachment-name" title="${escapeHtml(attachment.name)}">${escapeHtml(attachment.name)}</span>
-              <span class="message-attachment-meta">${size ? `${escapeHtml(size)} · ` : ""}${isImage ? "原图未随导出包导入" : "原文件未随导出包导入"}</span>
+              <span class="message-attachment-meta">${size ? `${escapeHtml(size)} · ` : ""}${pages ? `${escapeHtml(pages)} · ` : ""}${isImage ? "原图未随导出包导入" : "原文件未随导出包导入"}</span>
             </span>
           </div>`;
           })
           .join("")}
       </div>`
       : "";
-    // 只有附件的消息不再渲染空正文气泡，避免出现一条空白横线。
-    // [1] [2] 角标在 Markdown 渲染后再装饰，编号上限＝本条消息的来源条数。
+    // 正文里模型自带的 [1] [2] 一律删掉；普通对话不出现任何数字角标。
+    const cleanContent = stripBracketCitations(shownContent);
     const contentHtml =
-      shownContent.trim() || !attachmentsHtml
-        ? `<div class="message-content ${bubbleClass}">${decorateCitations(renderMarkdown(shownContent), refs.length)}</div>`
+      cleanContent.trim() || !attachmentsHtml
+        ? `<div class="message-content ${bubbleClass}">${renderMarkdown(cleanContent)}</div>`
         : "";
     const picked = messageSelection.get(tabId)?.has(index) ?? false;
     return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}${picked ? " is-picked" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
@@ -368,7 +421,11 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         ${importedUser ? "" : `<time>${host.formatDate(message.createdAt)}</time>`}
       </header>
       ${thinking}
+      ${ocrProgress}
+      ${ocrError}
+      ${toolStepsHtml}
       ${contentHtml}
+      ${sourcesHtml}
       ${attachmentsHtml}
       ${variantsHtml}
       ${memoryRefs}
@@ -388,34 +445,163 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
       }
       if (messages.length === 0) messageSelection.delete(tabId);
     }
+    latestMessages.set(tabId, messages);
     if (messages.length === 0) {
+      messageWindowStart.delete(tabId);
+      messageWindowEnd.delete(tabId);
+      latestFirstMessageId.delete(tabId);
+      latestMessageTotal.delete(tabId);
       messagesEl.innerHTML = EMPTY_HTML;
       messagesEl.classList.remove("is-selecting");
       selectionBarOf(tabId)?.remove();
       return;
     }
-    messagesEl.innerHTML = messages.map((message, index) => messageHtml(message, index, tabId)).join("");
+    const firstId = messages[0]?.id ?? "";
+    // 换了对话（首条消息变了）就回到默认窗口，避免把上一条对话的滚动位置带过来。
+    if (latestFirstMessageId.get(tabId) !== firstId) {
+      messageWindowStart.delete(tabId);
+      messageWindowEnd.delete(tabId);
+      latestMessageTotal.delete(tabId);
+    }
+    latestFirstMessageId.set(tabId, firstId);
+    const total = messages.length;
+    const previousTotal = latestMessageTotal.get(tabId) ?? total;
+    let start = messageWindowStart.get(tabId);
+    let end = messageWindowEnd.get(tabId);
+    if (start === undefined) start = total > MESSAGE_WINDOW_SIZE ? total - MESSAGE_WINDOW_SIZE : 0;
+    if (end === undefined) end = total;
+    // 追加新消息时，原本贴着末尾的窗口继续跟到新末尾。
+    if (end === previousTotal && total > previousTotal) end = total;
+    start = Math.max(0, Math.min(start, total));
+    end = Math.max(start, Math.min(end, total));
+    if (start === end && total > 0) {
+      start = Math.max(0, total - MESSAGE_WINDOW_SIZE);
+      end = total;
+    }
+    messageWindowStart.set(tabId, start);
+    messageWindowEnd.set(tabId, end);
+    latestMessageTotal.set(tabId, total);
+    const earlierButton =
+      start > 0
+        ? `<button class="message-load-earlier" type="button" data-load-earlier>加载更早的 ${start} 条消息</button>`
+        : "";
+    const newerButton =
+      end < total
+        ? `<button class="message-load-earlier" type="button" data-load-newer>加载更新的 ${total - end} 条消息</button>`
+        : "";
+    messagesEl.innerHTML =
+      earlierButton +
+      messages.slice(start, end).map((message, index) => messageHtml(message, start + index, tabId)).join("") +
+      newerButton;
+    const earlier = messagesEl.querySelector<HTMLButtonElement>("[data-load-earlier]");
+    earlier?.addEventListener("click", () => {
+      const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+      const previousTop = scroller?.scrollTop ?? 0;
+      const previousHeight = scroller?.scrollHeight ?? 0;
+      messageWindowStart.set(tabId, Math.max(0, start - MESSAGE_WINDOW_PAGE));
+      renderMessages(tabId, messages);
+      if (scroller) {
+        const nextHeight = scroller.scrollHeight;
+        scroller.scrollTop = previousTop + Math.max(0, nextHeight - previousHeight);
+      }
+    });
+    const newer = messagesEl.querySelector<HTMLButtonElement>("[data-load-newer]");
+    newer?.addEventListener("click", () => {
+      messageWindowEnd.set(tabId, Math.min(total, end + MESSAGE_WINDOW_PAGE));
+      renderMessages(tabId, messages);
+    });
     hardenCodeBlocks(messagesEl);
-    bindCitationJump(messagesEl);
     void hydrateAttachmentImages(messagesEl);
     if (messageSelection.has(tabId)) renderSelectionUi(tabId);
   }
 
-  function beginStream(tabId: string, index: number, model?: string): void {
-    const messagesEl = messagesOf(tabId);
+  /** 搜索命中旧消息：扩窗、滚动到目标并短暂点亮，不改动对话数据。 */
+  function revealMessage(tabId: string, index: number): void {
+    const messages = latestMessages.get(tabId);
+    if (!messages || index < 0 || index >= messages.length) return;
+    const start = messageWindowStart.get(tabId) ?? 0;
+    const end = messageWindowEnd.get(tabId) ?? messages.length;
+    if (index < start || index >= end) {
+      // 跳旧消息时只保留目标附近一段，不把整条几千条的消息流一次性渲染出来。
+      const nextStart = Math.max(0, index - 20);
+      messageWindowStart.set(tabId, nextStart);
+      messageWindowEnd.set(tabId, Math.min(messages.length, nextStart + MESSAGE_WINDOW_SIZE + 20));
+      renderMessages(tabId, messages);
+    }
+    window.requestAnimationFrame(() => {
+      const panel = panelOf(tabId);
+      const scroller = panel?.querySelector<HTMLElement>(".conv-scroll");
+      const messageEl = panel?.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
+      if (!scroller || !messageEl) return;
+      scroller.scrollTo({ top: Math.max(0, messageEl.offsetTop - 24), behavior: "smooth" });
+      messageEl.classList.add("is-search-target");
+      window.setTimeout(() => messageEl.classList.remove("is-search-target"), 1600);
+    });
+  }
+
+
+  /** 朗读高亮：按渲染后的段落文字做宽松匹配；匹配不到就退回整块正文。 */
+  function speechProbe(text: string): string {
+    return text.replace(/[^\p{L}\p{N}]/gu, "").slice(0, 24);
+  }
+
+  function clearSpeechHighlight(tabId?: string): void {
+    const root: ParentNode | undefined = tabId ? panelOf(tabId) : document;
+    root?.querySelectorAll<HTMLElement>(".is-speech-current").forEach((element) => {
+      element.classList.remove("is-speech-current");
+    });
+  }
+
+  function highlightSpeechSegment(tabId: string, index: number, text: string, scroll: boolean): void {
+    const panel = panelOf(tabId);
+    if (!panel) return;
+    clearSpeechHighlight(tabId);
+    const message = panel.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
+    const content = message?.querySelector<HTMLElement>(".message-content");
+    if (!content) return;
+    const probe = speechProbe(text);
+    const nodes = [...content.querySelectorAll<HTMLElement>("p, li, blockquote, h1, h2, h3, h4, pre, td, th")];
+    const target = probe
+      ? nodes.find((node) => speechProbe(node.textContent ?? "").includes(probe))
+      : undefined;
+    const highlight = target ?? nodes[0] ?? content;
+    highlight.classList.add("is-speech-current");
+    if (scroll && typeof highlight.scrollIntoView === "function") {
+      highlight.scrollIntoView({ block: "center", inline: "nearest", behavior: "smooth" });
+    }
+  }
+
+  function beginStream(tabId: string, index: number, model?: string): void {    const messagesEl = messagesOf(tabId);
     if (!messagesEl) return;
     messagesEl.querySelector(".conversation-empty")?.remove();
-    streams.set(tabId, { latest: "", frame: 0 });
+    streams.set(tabId, { latest: "", frame: 0, steps: 0 });
     messagesEl.insertAdjacentHTML(
       "beforeend",
       `<article class="message is-assistant is-streaming" data-message-index="${index}">
         <div class="message-body">
           <header class="message-meta"><span class="message-index" aria-label="消息编号">${String(index + 1).padStart(2, "0")}</span><span class="message-role">MEMORY AI</span><span class="message-model">${escapeHtml(model || "本地记忆")}</span><time>正在生成</time></header>
+          <div class="message-tool-steps-slot" data-stream-steps hidden></div>
           <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
         </div>
       </article>`,
     );
     scrollToBottom(tabId);
+  }
+
+  /** 流式工具步骤整体替换；步骤只增不减，空列表隐藏整块。 */
+  function updateStreamSteps(tabId: string, steps: UniversalMessage["toolSteps"]): void {
+    const state = streams.get(tabId);
+    if (!state) return;
+    const slot = messagesOf(tabId)?.querySelector<HTMLElement>(".message.is-streaming [data-stream-steps]");
+    if (!slot) return;
+    const html = toolStepsLiveHtml(steps ?? []);
+    slot.hidden = !html;
+    slot.innerHTML = html;
+    const count = steps?.length ?? 0;
+    if (count !== state.steps) {
+      state.steps = count;
+      scrollToBottom(tabId);
+    }
   }
 
   function streamingContent(tabId: string): HTMLElement | null {
@@ -513,6 +699,15 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
         return;
       }
       switch (actionEl.dataset.action) {
+        case "speak-message":
+          options.onSpeak(index);
+          break;
+        case "stop-speech":
+          options.onStopSpeech();
+          break;
+        case "retry-speech":
+          options.onRetrySpeech(index);
+          break;
         case "copy-message":
           options.onCopyMessage(index);
           break;
@@ -539,8 +734,10 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
 
   return {
     renderMessages,
+    revealMessage,
     beginStream,
     appendStreamChunk,
+    updateStreamSteps,
     finishStream,
     markStopped: (messageId) => stoppedMessageIds.add(messageId),
     scrollToBottom,
@@ -548,5 +745,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     setRegenerating,
     bindActions,
     exitMessageSelection,
+    highlightSpeechSegment,
+    clearSpeechHighlight,
   };
 }

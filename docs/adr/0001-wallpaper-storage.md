@@ -1,8 +1,10 @@
 # ADR 0001：壁纸使用独立 IndexedDB，且只支持静态图片
 
-- 状态：Accepted（2026-11-18）
+- 状态：Superseded by ADR 0007（2026-11-19）；原 Accepted（2026-11-18）
 - 范围：v4.2 静态壁纸个性化
-- 相关：`REQUIREMENTS.md` R28 / R29 / C14 / C15；`IMPLEMENTATION.md` §12.5
+- 相关：`REQUIREMENTS.md` R28 / R29 / C14 / C15；`IMPLEMENTATION.md` §12.5；`docs/adr/0007-wallpaper-plugin-surface.md`
+
+> 取代说明：本文的「独立 IndexedDB」「静态图片」「不进备份/同步」三条边界仍有效；「只保留一条记录」「不做播放队列/自动轮播」「只存 `veil`」已被 **ADR 0007** 取代。当前实现是 10 张内置 + 最多 24 张图库、队列、`veilLight/veilDark` 与标题区快捷开关。
 
 ## 背景
 
@@ -16,15 +18,15 @@
 
 ## 决策
 
-- 壁纸图片存**独立** IndexedDB `ai-memory-wallpaper`，object store `wallpapers`，只保留一条自定义记录。
-- `AppSettings.appearance.wallpaper` 只存 `mode / source / builtinId / imageId / veil`，不存 blob、base64 或 objectURL。
+- 壁纸图片存**独立** IndexedDB `ai-memory-wallpaper`，v2 schema 使用 `wallpapers` + `thumbs` 双仓；自定义图库最多 24 张（ADR 0007 扩展）。
+- `AppSettings.appearance.wallpaper` 只存外观偏好，不存 blob、base64 或 objectURL；字段集合以 ADR 0007 与 `types.ts` 为准。
 - `db.ts` 与 `database.json` 的既有 schema、字段语义、Rust command 全部不改。
-- 只支持静态图片；不做视频、播放队列、自动轮播、WE 壁纸库、桌面壁纸同步。
-- 壁纸不进入备份 zip、导出与手机同步；跨设备缺失时回落内置壁纸纹理。
+- 只支持静态图片；不做视频、WE 壁纸库、桌面壁纸同步；壁纸队列与自动轮播由 ADR 0007 引入，不属于本 ADR 的禁止项。
+- 壁纸不进入备份 zip、导出与手机同步；跨设备缺失时回落内置壁纸。
 
 ## 后果
 
 - 旧数据零迁移；壁纸库打不开或配额满时，只降级外观，不影响对话主链路。
-- 替换壁纸必须显式删除旧记录，否则独立库会积累孤儿 blob。
+- 图库删除/清空时必须同时回收 full 与 thumb 记录，否则独立库会积累孤儿 blob。
 - 用户换设备后壁纸不会跟过去；设置页与文档必须写明这是本机偏好，避免「备份能恢复壁纸」的错误预期。
-- 未来若要做壁纸库或多图轮播，需要重新评估单条记录约束与清理策略，而不是直接扩这个库。
+- 多图库/队列的约束与清理策略以 ADR 0007 为准；若未来再做第二套壁纸形态，重新评估 ADR 0007，而不是直接扩本 ADR。

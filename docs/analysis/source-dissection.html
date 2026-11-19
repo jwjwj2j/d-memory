@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>源码拆解剖析 · AI 记忆中枢 v4.1.6</title>
+<style>
+  :root{
+    --bg:#f6f7fb; --panel:#ffffff; --ink:#161b22; --muted:#5b6675;
+    --line:#e3e7ef; --brand:#4d6bfe; --brand-soft:#eef2ff;
+    --ok:#0f7b53; --ok-soft:#e6f6ef; --warn:#a15c00; --warn-soft:#fff4e0;
+    --risk:#b3253a; --risk-soft:#fdecef; --mono:"Cascadia Code","SFMono-Regular",Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    line-height:1.65;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1180px;margin:0 auto;padding:32px 24px 72px}
+  header.hero{background:linear-gradient(135deg,#101728 0%,#1b2a4a 55%,#233a63 100%);
+    color:#eaf0ff;border-radius:18px;padding:38px 40px;position:relative;overflow:hidden}
+  header.hero::after{content:"";position:absolute;right:-80px;top:-80px;width:320px;height:320px;
+    border-radius:50%;background:radial-gradient(circle,rgba(77,107,254,.55),transparent 70%)}
+  .eyebrow{letter-spacing:.22em;text-transform:uppercase;font-size:11px;color:#9fb2dd;margin:0 0 10px}
+  h1{margin:0 0 8px;font-size:31px;line-height:1.25;letter-spacing:.01em}
+  .sub{margin:0;color:#c3d0ec;font-size:14px;max-width:760px}
+  .meta{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px}
+  .pill{border:1px solid rgba(255,255,255,.18);background:rgba(255,255,255,.07);
+    color:#dbe4f8;border-radius:999px;padding:4px 11px;font-size:12px}
+  nav.toc{margin:26px 0 8px;display:flex;flex-wrap:wrap;gap:8px}
+  nav.toc a{color:var(--brand);text-decoration:none;font-size:13px;background:#fff;
+    border:1px solid var(--line);border-radius:999px;padding:5px 12px}
+  nav.toc a:hover{background:var(--brand-soft)}
+  section{background:var(--panel);border:1px solid var(--line);border-radius:16px;
+    padding:26px 28px;margin-top:20px}
+  h2{font-size:20px;margin:0 0 6px;letter-spacing:.01em}
+  h2 .num{color:var(--brand);font-family:var(--mono);font-size:14px;margin-right:8px}
+  h3{font-size:15px;margin:22px 0 8px}
+  p{color:var(--muted);font-size:14px}
+  .lead{color:#3c4655;font-size:14.5px}
+  code{font-family:var(--mono);font-size:12.5px;background:#f1f3f8;border:1px solid #e5e9f1;
+    border-radius:5px;padding:1px 5px;color:#243049;white-space:nowrap}
+  .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:12px;margin-top:16px}
+  .stat{border:1px solid var(--line);border-radius:12px;padding:14px 15px;background:#fbfcfe}
+  .stat b{display:block;font-size:22px;letter-spacing:.01em}
+  .stat span{font-size:12px;color:var(--muted)}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media (max-width:820px){.grid2{grid-template-columns:1fr}}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:12px}
+  th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid var(--line)}
+  th{background:#f7f8fc;color:#38445a;font-weight:600;font-size:12.5px}
+  td code{white-space:normal}
+  .flow{background:#fbfcfe;border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:12px;overflow:auto}
+  .flow svg{display:block;min-width:760px}
+  .badge{display:inline-block;border-radius:999px;padding:3px 10px;font-size:11.5px;
+    font-weight:600;letter-spacing:.02em;white-space:nowrap}
+  .b-strong{background:var(--ok-soft);color:var(--ok);border:1px solid #bfe7d6}
+  .b-worth{background:var(--warn-soft);color:var(--warn);border:1px solid #f3dcb6}
+  .b-spec{background:#eef0f4;color:#5b6675;border:1px solid #dfe3ea}
+  .b-risk{background:var(--risk-soft);color:var(--risk);border:1px solid #f3c9d1}
+  .cand{border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin-top:18px;background:#fff}
+  .cand h3{margin-top:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .cand .files{font-size:12.5px;color:#455166;background:#f7f8fc;border:1px solid var(--line);
+    border-radius:8px;padding:7px 10px;margin:8px 0 12px}
+  .cand .files code{background:transparent;border:0;padding:0}
+  .ba{display:grid;grid-template-columns:1fr 44px 1fr;gap:10px;align-items:center;margin:12px 0}
+  .ba .box{border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;background:#fbfcfe}
+  .ba .before{border-left:4px solid #c9ced9}
+  .ba .after{border-left:4px solid var(--brand);background:var(--brand-soft)}
+  .ba .arrow{text-align:center;color:var(--brand);font-size:22px;font-weight:700}
+  .ba .box b{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+  .callout{border-left:4px solid #e0a33e;background:#fff9ee;border-radius:0 10px 10px 0;
+    padding:10px 14px;font-size:13px;color:#6b4a12;margin:12px 0}
+  .callout.risk{border-color:#c9425a;background:#fdf0f2;color:#7b1f2f}
+  ul.tight{margin:8px 0 0 20px;padding:0}
+  ul.tight li{font-size:13.5px;color:#3c4655;margin:5px 0}
+  .kv{display:grid;grid-template-columns:180px 1fr;gap:6px 14px;font-size:13.5px;margin-top:10px}
+  .kv dt{color:var(--muted)}
+  .kv dd{margin:0;color:#26303f}
+  footer{color:#6b7687;font-size:12px;text-align:center;margin-top:28px}
+  .src{font-family:var(--mono);font-size:12px;color:#3e4b61}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <p class="eyebrow">Source Dissection · 2026-11-17</p>
+  <h1>源码拆解剖析：AI 记忆中枢（Memory Terminal）v4.1.6</h1>
+  <p class="sub">Tauri 2（Windows + Android）· 原生 TypeScript/DOM（非 React/Vue）· Rust 本地数据层。
+  本报告先给全仓运行机理与模块地图，再给基于实际代码证据的架构摩擦与深化候选。</p>
+  <div class="meta">
+    <span class="pill">仓库 e:\harness\deepseek-organizer</span>
+    <span class="pill">v4 前端 14,677 行</span>
+    <span class="pill">Rust 1,868 行</span>
+    <span class="pill">typecheck 通过</span>
+    <span class="pill">vitest 24 文件 / 166 用例通过</span>
+  </div>
+</header>
+
+<nav class="toc">
+  <a href="#summary">一页摘要</a>
+  <a href="#map">全景图</a>
+  <a href="#flows">六条数据流</a>
+  <a href="#modules">逐模块剖析</a>
+  <a href="#friction">架构摩擦</a>
+  <a href="#candidates">深化候选</a>
+  <a href="#top">Top 建议</a>
+  <a href="#evidence">证据索引</a>
+</nav>
+
+<section id="summary">
+  <h2><span class="num">00</span>一页摘要</h2>
+  <p class="lead">项目把「多平台 AI 对话导入 → 本地统一存储 → TF-IDF 检索注入 Prompt → 引用角标 → 导出/同步」做成了一条闭环。它的业务边界清楚、领域模块的契约也相对明确；真正集中复杂度的地方不是检索或存储，而是 <code>main.ts</code>：它同时是应用状态、DOM 契约、事件总线、桌面与移动两套界面、启动编排的唯一持有者。</p>
+  <div class="cards">
+    <div class="stat"><b>4,332</b><span>main.ts 行数 / 163 个顶层函数 / 0 个 export</span></div>
+    <div class="stat"><b>14,677</b><span>src/web/v4 总行数（21 个 TS 文件）</span></div>
+    <div class="stat"><b>117</b><span>main.ts 内 addEventListener 次数</span></div>
+    <div class="stat"><b>183</b><span>main.ts 内 getElementById 次数</span></div>
+    <div class="stat"><b>31</b><span>Rust 暴露的 Tauri command 数</span></div>
+    <div class="stat"><b>5,313</b><span>styles.css 行数 / 145 个 CSS 变量 / 0 个 !important</span></div>
+  </div>
+  <h3>三个关键结论</h3>
+  <ul class="tight">
+    <li><b>编排层没有接口。</b><code>main.ts</code> 无 export、直接执行，启动链与所有交互都写在同一文件；组件靠 <code>Host</code> 接口反向取得能力，但 <code>composer.ts</code> 仍直接 import 数据层与网络层（<span class="src">composer.ts:8-10</span>）。</li>
+    <li><b>存储有两套实现。</b><code>data.ts</code>（Tauri 文件 + localStorage 回退，29 个导出）与 <code>db.ts</code>（IndexedDB，17 个导出）在会话/模板上重叠；v4 运行时只把 <code>db.ts</code> 当附件库和一次性迁移源（<span class="src">data.ts:8</span>、<span class="src">main.ts:3121-3126</span>）。</li>
+    <li><b>遗留面与主线并存。</b>浏览器扩展链（<code>src/core</code>、<code>src/content</code>、<code>src/popup</code>、<code>companion</code>）仍由 <code>vite.config.ts</code> 构建、仍被 24 个测试中的多数覆盖；V4 运行时只通过 <code>src/web/dataset.ts</code> 复用导入解析。</li>
+  </ul>
+</section>
+
+<section id="map">
+  <h2><span class="num">01</span>仓库全景图</h2>
+  <p>下图按「外壳 → 视图 → 编排 → 领域 → 数据 → 原生 → 存储」分层。箭头表示运行时依赖方向；右侧是三条独立的构建产物链。</p>
+  <div class="flow">
+  <svg viewBox="0 0 980 560" width="100%" height="auto" role="img" aria-label="模块分层图">
+    <defs>
+      <marker id="ar" markerWidth="9" markerHeight="9" refX="7" refY="3.5" orient="auto">
+        <path d="M0,0 L7,3.5 L0,7 z" fill="#7d8aa3"/>
+      </marker>
+    </defs>
+    <style>
+      .band{fill:#f7f8fc;stroke:#e3e7ef;rx:10}
+      .lbl{font:600 12px "Segoe UI",sans-serif;fill:#5b6675;letter-spacing:.12em}
+      .box{fill:#fff;stroke:#d8deea;rx:8}
+      .box2{fill:#eef2ff;stroke:#c3cffb;rx:8}
+      .box3{fill:#fdf6e8;stroke:#f0dcb4;rx:8}
+      .t{font:12.5px "Cascadia Code",Consolas,monospace;fill:#1f2937}
+      .ts{font:11.5px "Segoe UI",sans-serif;fill:#5b6675}
+      .arw{stroke:#7d8aa3;stroke-width:1.4;fill:none;marker-end:url(#ar)}
+    </style>
+    <rect class="band" x="0" y="4" width="700" height="58"/>
+    <text class="lbl" x="14" y="24">SHELL / 外壳</text>
+    <rect class="box" x="14" y="30" width="672" height="24"/>
+    <text class="t" x="24" y="47">src/web/index.html · 725 行 · 156 个 DOM id · 唯一入口 script: ./v4/main.ts</text>
+
+    <rect class="band" x="0" y="72" width="700" height="66"/>
+    <text class="lbl" x="14" y="92">VIEW / 视图组件（只渲染 + 局部事件）</text>
+    <rect class="box" x="14" y="98" width="150" height="30"/><text class="t" x="22" y="118">sidebar.ts 628</text>
+    <rect class="box" x="176" y="98" width="150" height="30"/><text class="t" x="184" y="118">chat-area.ts 518</text>
+    <rect class="box" x="338" y="98" width="160" height="30"/><text class="t" x="346" y="118">composer.ts 486</text>
+    <rect class="box" x="510" y="98" width="176" height="30"/><text class="t" x="518" y="118">insights-view.ts 413</text>
+
+    <rect class="band" x="0" y="148" width="700" height="64"/>
+    <text class="lbl" x="14" y="168">ORCHESTRATION / 编排（无接口、单例）</text>
+    <rect class="box2" x="14" y="174" width="672" height="30"/>
+    <text class="t" x="24" y="194">main.ts · 4,332 行 · 163 函数 · tabs / 搜索 / 洞察 / 设置 / 移动端 / boot</text>
+
+    <rect class="band" x="0" y="222" width="700" height="82"/>
+    <text class="lbl" x="14" y="242">DOMAIN / 领域能力</text>
+    <rect class="box" x="14" y="248" width="120" height="46"/><text class="t" x="20" y="266">memory.ts</text><text class="ts" x="20" y="283">254 · TF-IDF</text>
+    <rect class="box" x="142" y="248" width="110" height="46"/><text class="t" x="148" y="266">citations.ts</text><text class="ts" x="148" y="283">46 · [n]</text>
+    <rect class="box" x="260" y="248" width="110" height="46"/><text class="t" x="266" y="266">api.ts</text><text class="ts" x="266" y="283">286 · SSE</text>
+    <rect class="box" x="378" y="248" width="110" height="46"/><text class="t" x="384" y="266">import.ts</text><text class="ts" x="384" y="283">172</text>
+    <rect class="box" x="496" y="248" width="110" height="46"/><text class="t" x="502" y="266">export.ts</text><text class="ts" x="502" y="283">296</text>
+    <rect class="box" x="614" y="248" width="72" height="46"/><text class="t" x="620" y="266">fork</text><text class="ts" x="620" y="283">62</text>
+
+    <rect class="band" x="0" y="314" width="700" height="66"/>
+    <text class="lbl" x="14" y="334">DATA / 数据适配（双轨）</text>
+    <rect class="box3" x="14" y="340" width="330" height="30"/><text class="t" x="22" y="360">data.ts · 316 行 · 29 导出 · Tauri 文件 + localStorage</text>
+    <rect class="box3" x="356" y="340" width="330" height="30"/><text class="t" x="364" y="360">db.ts · 186 行 · 17 导出 · IndexedDB（附件/迁移）</text>
+
+    <rect class="band" x="0" y="390" width="700" height="66"/>
+    <text class="lbl" x="14" y="410">NATIVE / Rust（31 个 command）</text>
+    <rect class="box" x="14" y="416" width="210" height="30"/><text class="t" x="22" y="436">storage.rs · 886</text>
+    <rect class="box" x="236" y="416" width="210" height="30"/><text class="t" x="244" y="436">lib.rs · 507 · LAN 同步</text>
+    <rect class="box" x="458" y="416" width="228" height="30"/><text class="t" x="466" y="436">license.rs · 470 · 激活校验</text>
+
+    <rect class="band" x="0" y="466" width="700" height="82"/>
+    <text class="lbl" x="14" y="486">STORAGE / 落盘位置</text>
+    <rect class="box" x="14" y="492" width="330" height="44"/><text class="t" x="22" y="510">database.json / config.json</text><text class="ts" x="22" y="527">usage_stats.json · atomic_write（tmp→bak→rename）</text>
+    <rect class="box" x="356" y="492" width="330" height="44"/><text class="t" x="364" y="510">IndexedDB ai-memory-v4</text><text class="ts" x="364" y="527">conversations / prompt_templates / attachments</text>
+
+    <path class="arw" d="M350,62 L350,70"/>
+    <path class="arw" d="M350,140 L350,146"/>
+    <path class="arw" d="M350,212 L350,220"/>
+    <path class="arw" d="M350,304 L350,312"/>
+    <path class="arw" d="M350,380 L350,388"/>
+    <path class="arw" d="M350,456 L350,464"/>
+
+    <rect class="band" x="732" y="4" width="248" height="190"/>
+    <text class="lbl" x="746" y="24">BUILD / 产物链</text>
+    <rect class="box" x="746" y="34" width="220" height="42"/><text class="t" x="754" y="52">vite.web.config.ts</text><text class="ts" x="754" y="68">单文件 → dist-web/index.html</text>
+    <rect class="box" x="746" y="84" width="220" height="42"/><text class="t" x="754" y="102">vite.tauri.config.ts</text><text class="ts" x="754" y="118">多 chunk → dist-tauri</text>
+    <rect class="box" x="746" y="134" width="220" height="42"/><text class="t" x="754" y="152">vite.config.ts</text><text class="ts" x="754" y="168">扩展 v1.13 → dist/chrome|firefox</text>
+    <rect class="band" x="732" y="208" width="248" height="96"/>
+    <text class="lbl" x="746" y="228">LEGACY / 非 V4 运行面</text>
+    <rect class="box" x="746" y="238" width="220" height="52"/><text class="t" x="754" y="256">src/core 2,087</text><text class="t" x="754" y="272">src/content 420 · companion 208</text><text class="ts" x="754" y="287">src/web 非 v4 ≈ 5,420 行</text>
+  </svg>
+  </div>
+  <div class="legend"><span>蓝框 = 编排层</span><span>黄框 = 双轨数据层</span><span>灰框 = 普通模块</span><span>箭头 = 运行时依赖</span></div>
+</section>
+
+<section id="flows">
+  <h2><span class="num">02</span>六条关键数据流</h2>
+  <p>每条流都给出真实入口与关键调用点，便于按行号回读。</p>
+
+  <h3>2.1 启动与激活闸门</h3>
+  <div class="flow"><svg viewBox="0 0 940 96" width="100%" role="img" aria-label="启动流程">
+    <style>.n{fill:#fff;stroke:#d8deea;rx:8}.s{fill:#eef2ff;stroke:#c3cffb;rx:8}.tx{font:12px "Cascadia Code",Consolas,monospace;fill:#1f2937}.a{stroke:#7d8aa3;stroke-width:1.3;fill:none;marker-end:url(#ar2)}</style>
+    <defs><marker id="ar2" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0L6,3L0,6z" fill="#7d8aa3"/></marker></defs>
+    <rect class="s" x="4" y="24" width="150" height="46"/><text class="tx" x="14" y="44">main.ts bootstrap</text><text class="tx" x="14" y="61">L4331-4332</text>
+    <rect class="n" x="176" y="24" width="170" height="46"/><text class="tx" x="186" y="44">ensureLicenseGate()</text><text class="tx" x="186" y="61">license.ts:95</text>
+    <rect class="n" x="368" y="24" width="176" height="46"/><text class="tx" x="378" y="44">boot()</text><text class="tx" x="378" y="61">main.ts:4258</text>
+    <rect class="n" x="566" y="24" width="196" height="46"/><text class="tx" x="576" y="44">bootStep ×9（每步 8s）</text><text class="tx" x="576" y="61">main.ts:4237-4310</text>
+    <rect class="n" x="784" y="24" width="150" height="46"/><text class="tx" x="794" y="44">渲染主界面</text><text class="tx" x="794" y="61">main.ts:4313-4320</text>
+    <path class="a" d="M154,47 L174,47"/><path class="a" d="M346,47 L366,47"/><path class="a" d="M544,47 L564,47"/><path class="a" d="M762,47 L782,47"/>
+  </svg></div>
+  <p>启动步骤：读取设置 → 绑定界面 → 读取模板 → 读取用量 → 清理回收站 → 加载对话 → 迁移旧数据 → 清理模拟数据 → 保存设置；任何一步超时/异常都被 <code>bootStep</code> 吞掉，最后一定渲染界面（<span class="src">main.ts:4311-4322</span>）。激活失败则直接 return，主界面不渲染。</p>
+
+  <h3>2.2 发送消息：RAG → Prompt → 流式 → 自动保存</h3>
+  <div class="flow"><svg viewBox="0 0 960 110" width="100%" role="img" aria-label="发送流程">
+    <rect class="n" x="4" y="28" width="132" height="50"/><text class="tx" x="12" y="48">composer.send</text><text class="tx" x="12" y="65">composer.ts:289</text>
+    <rect class="n" x="154" y="28" width="150" height="50"/><text class="tx" x="162" y="48">retrieveMemory()</text><text class="tx" x="162" y="65">memory.ts:182</text>
+    <rect class="n" x="322" y="28" width="184" height="50"/><text class="tx" x="330" y="48">buildMemorySystemPrompt</text><text class="tx" x="330" y="65">memory.ts:257</text>
+    <rect class="n" x="524" y="28" width="150" height="50"/><text class="tx" x="532" y="48">streamCompletion</text><text class="tx" x="532" y="65">api.ts:182</text>
+    <rect class="n" x="692" y="28" width="132" height="50"/><text class="tx" x="700" y="48">appendStreamChunk</text><text class="tx" x="700" y="65">chat-area.ts:95</text>
+    <rect class="n" x="842" y="28" width="112" height="50"/><text class="tx" x="850" y="48">putConversation</text><text class="tx" x="850" y="65">data.ts:260</text>
+    <path class="a" d="M136,53 L152,53"/><path class="a" d="M304,53 L320,53"/><path class="a" d="M506,53 L522,53"/><path class="a" d="M674,53 L690,53"/><path class="a" d="M824,53 L840,53"/>
+  </svg></div>
+  <p>检索阈值：<code>MIN_SPECIFIC_HITS=2</code>、<code>MIN_ABSOLUTE_WEIGHT=2</code>、<code>RELATIVE_SCORE_FLOOR=0.3</code>、<code>MAX_REFERENCES=4</code>（<span class="src">memory.ts:166-176</span>）。引用角标在 Markdown 渲染之后替换（<span class="src">citations.ts:11-48</span>）。回答结束自动入库并记录用量（<span class="src">main.ts:771</span>）。</p>
+
+  <h3>2.3 导入：JSON / ZIP / 扫码</h3>
+  <div class="flow"><svg viewBox="0 0 960 100" width="100%" role="img" aria-label="导入流程">
+    <rect class="n" x="4" y="22" width="150" height="50"/><text class="tx" x="12" y="42">main.importFile</text><text class="tx" x="12" y="59">main.ts:2532</text>
+    <rect class="n" x="172" y="22" width="184" height="50"/><text class="tx" x="180" y="42">importHistoryFile</text><text class="tx" x="180" y="59">import.ts:88</text>
+    <rect class="n" x="374" y="22" width="190" height="50"/><text class="tx" x="382" y="42">importDatasetFile</text><text class="tx" x="382" y="59">../dataset.ts（860）</text>
+    <rect class="n" x="582" y="22" width="176" height="50"/><text class="tx" x="590" y="42">mergeImported…</text><text class="tx" x="590" y="59">import.ts:33</text>
+    <rect class="n" x="776" y="22" width="178" height="50"/><text class="tx" x="784" y="42">putAttachment / 入库</text><text class="tx" x="784" y="59">import.ts:98 · data.ts:260</text>
+    <path class="a" d="M154,47 L170,47"/><path class="a" d="M356,47 L372,47"/><path class="a" d="M564,47 L580,47"/><path class="a" d="M758,47 L774,47"/>
+  </svg></div>
+  <p>稳定 id 规则：优先 <code>import:&lt;platform&gt;:&lt;sessionId&gt;</code>；无稳定 sessionId 时退化为 <code>createdAt + 标题哈希</code>，并在批内追加序号，避免「session-unknown」互相覆盖（<span class="src">import.ts:146-160</span>）。图片经 <code>onAttachment</code> 写入 IndexedDB（<span class="src">import.ts:98-109</span>）。</p>
+
+  <h3>2.4 导出（Markdown / JSON / ZIP / docx / 备份）</h3>
+  <div class="flow"><svg viewBox="0 0 940 92" width="100%" role="img" aria-label="导出流程">
+    <rect class="n" x="4" y="20" width="180" height="48"/><text class="tx" x="12" y="40">exportActiveConversation</text><text class="tx" x="12" y="57">main.ts:498</text>
+    <rect class="n" x="202" y="20" width="170" height="48"/><text class="tx" x="210" y="40">export.ts（19 导出）</text><text class="tx" x="210" y="57">export.ts:1-296</text>
+    <rect class="n" x="390" y="20" width="220" height="48"/><text class="tx" x="398" y="40">动态加载 docx / jszip / qrcode</text><text class="tx" x="398" y="57">按格式按需 import</text>
+    <rect class="n" x="628" y="20" width="310" height="48"/><text class="tx" x="636" y="40">native-storage.writeOutputZip / 浏览器下载</text><text class="tx" x="636" y="57">src/web/native-storage.ts:1-…</text>
+    <path class="a" d="M184,44 L200,44"/><path class="a" d="M372,44 L388,44"/><path class="a" d="M610,44 L626,44"/>
+  </svg></div>
+
+  <h3>2.5 手机同步与安卓备份</h3>
+  <div class="flow"><svg viewBox="0 0 960 96" width="100%" role="img" aria-label="同步流程">
+    <rect class="n" x="4" y="22" width="150" height="48"/><text class="tx" x="12" y="42">openLanSync</text><text class="tx" x="12" y="59">main.ts:2167</text>
+    <rect class="n" x="172" y="22" width="190" height="48"/><text class="tx" x="180" y="42">start_lan_sync</text><text class="tx" x="180" y="59">lib.rs:222</text>
+    <rect class="n" x="380" y="22" width="180" height="48"/><text class="tx" x="388" y="42">save_sync_json</text><text class="tx" x="388" y="59">lib.rs:399</text>
+    <rect class="n" x="578" y="22" width="196" height="48"/><text class="tx" x="586" y="42">Android bridge</text><text class="tx" x="586" y="59">android-bridge.ts:1-106</text>
+    <rect class="n" x="792" y="22" width="162" height="48"/><text class="tx" x="800" y="42">备份/恢复</text><text class="tx" x="800" y="59">main.ts:1977 / 2045</text>
+    <path class="a" d="M154,46 L170,46"/><path class="a" d="M362,46 L378,46"/><path class="a" d="M560,46 L576,46"/><path class="a" d="M774,46 L790,46"/>
+  </svg></div>
+  <p>LAN 同步在 <code>lib.rs</code> 内自带 token 限流与 CORS 处理（<span class="src">lib.rs:124-220</span>）；桌面/安卓差异由 <code>android-bridge.ts</code> 与 <code>isMobileLayout()</code> 分支吸收。</p>
+
+  <h3>2.6 双构建产物链</h3>
+  <div class="flow"><svg viewBox="0 0 940 128" width="100%" role="img" aria-label="构建链">
+    <rect class="s" x="4" y="40" width="160" height="48"/><text class="tx" x="12" y="60">src/web/index.html</text><text class="tx" x="12" y="77">+ v4/main.ts</text>
+    <rect class="n" x="190" y="8" width="240" height="44"/><text class="tx" x="198" y="27">vite.web.config.ts</text><text class="tx" x="198" y="43">singlefile → dist-web/index.html</text>
+    <rect class="n" x="190" y="76" width="240" height="44"/><text class="tx" x="198" y="95">vite.tauri.config.ts</text><text class="tx" x="198" y="111">多 chunk → dist-tauri</text>
+    <rect class="n" x="456" y="8" width="220" height="44"/><text class="tx" x="464" y="27">浏览器 / 静态托管</text><text class="tx" x="464" y="43">IndexedDB + localStorage</text>
+    <rect class="n" x="456" y="76" width="220" height="44"/><text class="tx" x="464" y="95">Tauri（Win/Android）</text><text class="tx" x="464" y="111">database.json + Rust 命令</text>
+    <rect class="box" x="700" y="40" width="232" height="48" fill="#fdf6e8" stroke="#f0dcb4"/><text class="tx" x="708" y="60">vite.config.ts（独立）</text><text class="tx" x="708" y="77">扩展 v1.13.0 → dist/chrome|firefox</text>
+    <path class="a" d="M164,58 L188,36"/><path class="a" d="M164,70 L188,94"/><path class="a" d="M430,30 L454,30"/><path class="a" d="M430,98 L454,98"/>
+  </svg></div>
+  <p>Tauri 构建前先执行 <code>npm run build:tauri-web</code>（<span class="src">tauri.conf.json:8</span>），产物是 <code>../dist-tauri</code>；网页产物由 <code>vite-plugin-singlefile</code> 内联（<span class="src">vite.web.config.ts:14</span>）。扩展产物不在 V4 运行时内，但仍是 <code>npm run build</code> 的一部分（<span class="src">package.json:14</span>）。</p>
+</section>
+
+<section id="modules">
+  <h2><span class="num">03</span>逐模块剖析</h2>
+  <table>
+    <thead><tr><th>模块</th><th>职责</th><th>接口 / 依赖</th><th>摩擦</th><th>测试</th></tr></thead>
+    <tbody>
+      <tr><td><code>v4/main.ts</code><br>4,332 行</td><td>应用状态、Tab、检索面板、洞察、设置、移动端、启动、全部事件绑定</td><td>无 export；183 次 <code>getElementById</code>、117 次 <code>addEventListener</code>；直接调用 data/api/license/import</td><td>单文件承载桌面 + 移动两套 UI；任何新功能都要改这里</td><td>无</td></tr>
+      <tr><td><code>components/sidebar.ts</code><br>628 行</td><td>历史列表、月份分组、选择模式、抽屉</td><td><code>SidebarHost</code> + <code>SidebarOptions</code>；直接 <code>getElementById</code> 21 次、<code>addEventListener</code> 17 次</td><td>并非「纯渲染」，与全局 DOM id 强耦合</td><td>无</td></tr>
+      <tr><td><code>components/chat-area.ts</code><br>518 行</td><td>消息渲染、流式追加、消息级操作、多选</td><td><code>ChatAreaHost</code>/<code>ChatAreaOptions</code>/<code>ChatAreaApi</code>；import <code>db.getAttachment</code></td><td>渲染层知道附件存储实现</td><td>无</td></tr>
+      <tr><td><code>components/composer.ts</code><br>486 行</td><td>输入框、模板、模型切换、发送编排</td><td><code>ComposerHost</code> 37 个能力；直接 import <code>data.putConversation</code>、<code>memory</code>、<code>api</code></td><td>视图层同时负责网络与持久化，测试面被拖进 DOM</td><td>无</td></tr>
+      <tr><td><code>components/insights-view.ts</code><br>413 行</td><td>统计卡、热力图、词云、来源分布</td><td><code>InsightsViewHost</code>；依赖 <code>../keywords</code>、<code>../stats</code></td><td>依赖 v3 时代模块（仍在使用）</td><td><code>insights-view.test.ts</code> 测数据层</td></tr>
+      <tr><td><code>data.ts</code><br>316 行 / 29 导出</td><td>会话/模板/设置/用量/回收站/附件统计；Tauri 文件 + localStorage 回退</td><td>module 级 <code>cache</code>；<code>isTauriRuntime()</code> 分支；import <code>db</code> 的附件函数</td><td>与 <code>db.ts</code> 的会话 API 重叠；缓存与 Tauri 写入需人工保持一致</td><td><code>web-trash.test.ts</code> 仅覆盖纯函数</td></tr>
+      <tr><td><code>db.ts</code><br>186 行 / 17 导出</td><td>IndexedDB：会话、模板、附件三 store</td><td>v4 仅用附件函数 + 迁移时动态 import</td><td>一半接口是「为迁移保留」的死面</td><td>无直接测试</td></tr>
+      <tr><td><code>api.ts</code><br>286 行</td><td>OpenAI 兼容流式/非流式、错误翻译、用量解析</td><td><code>streamCompletion</code>/<code>completeOnce</code>/<code>testConnection</code></td><td>固定 <code>temperature:0.7</code>，模型参数不可配置</td><td>无网络层测试</td></tr>
+      <tr><td><code>memory.ts</code><br>254 行</td><td>2/3-gram 分词、索引缓存、TF-IDF 排序、片段截取、System Prompt</td><td><code>retrieveMemory</code>、<code>buildMemorySystemPrompt</code>、<code>resetMemoryIndexCache</code></td><td>缓存上限 2,000,000 token，超限整表清空</td><td><code>web-memory.test.ts</code> 6 用例（含阈值契约）</td></tr>
+      <tr><td><code>import.ts</code> + <code>src/web/dataset.ts</code><br>172 + 860 行</td><td>格式嗅探、适配器、附件落库、稳定 id、合并</td><td><code>importDatasetFile</code>、<code>mergeImportedConversations</code></td><td>解析能力横跨 v4 与 v3 模块，入口分散</td><td><code>web-dataset</code> / <code>web-import-adapters</code> 等 4 文件</td></tr>
+      <tr><td><code>export.ts</code><br>296 行 / 19 导出</td><td>Markdown/JSON/ZIP/docx、批量、备份输出</td><td>动态加载重依赖；<code>native-storage</code></td><td>导出格式与 UI 菜单耦合在 main.ts</td><td><code>web-export</code> / <code>web-document-export</code> / <code>export-output</code></td></tr>
+      <tr><td><code>license.ts</code> + <code>license.rs</code><br>185 + 470 行</td><td>一机一码、激活、离线校验、本地签名记录</td><td>4 个 command；前端激活遮罩</td><td>授权服务是明文 HTTP + IP（<span class="src">license.rs:32</span>）；前端闸门可被绕过，真正校验在 Rust</td><td>无</td></tr>
+      <tr><td><code>storage.rs</code><br>886 行</td><td>数据目录、原子写、备份 ZIP、V4 三文件、旧数据迁移</td><td>22 个 command；<code>DB_LOCK</code> 串行化读改写</td><td>单文件承担目录选择、备份、迁移、AES 配置等多职责</td><td>无 Rust 测试</td></tr>
+      <tr><td><code>lib.rs</code><br>507 行</td><td>窗口创建、WebView 数据目录、LAN 同步、panic hook、命令注册</td><td>5 个 command；内嵌 HTTP 服务</td><td>平台启动细节与业务命令混在一起</td><td>无</td></tr>
+      <tr><td><code>styles.css</code><br>5,313 行</td><td>双主题 + 桌面/移动布局 + 组件样式</td><td>145 个 CSS 变量；断点 768/769/1024/hover</td><td>体量大但治理良好：<code>!important</code> 为 0</td><td>无（CSS lint 脚本）</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="friction">
+  <h2><span class="num">04</span>架构摩擦清单（全部有行号证据）</h2>
+  <table>
+    <thead><tr><th>#</th><th>摩擦</th><th>证据</th><th>影响</th><th>删除测试</th></tr></thead>
+    <tbody>
+      <tr><td>F1</td><td>编排层无接口：<code>main.ts</code> 是唯一状态与事件总线</td><td><span class="src">main.ts:117-143</span>（全局状态）、<span class="src">main.ts:2620-3120</span>（bindEvents）、<span class="src">main.ts:4258-4332</span>（boot）</td><td>理解一个交互要在 4,332 行里跳转；无法在不启动 DOM 的情况下测试编排</td><td>删除 main.ts 不可能——说明它是集中点而非浅模块，需要「深接口化」而非删除</td></tr>
+      <tr><td>F2</td><td>会话存储双实现</td><td><span class="src">data.ts:93-126</span>（Tauri/localStorage）、<span class="src">db.ts:63-109</span>（IndexedDB 会话）、<span class="src">main.ts:3121-3126</span>（仅迁移用动态 import）</td><td>同一概念两套 API；迁移后仍保留 6 个未使用导出</td><td>删除 <code>db.ts</code> 的会话/模板函数只影响迁移路径 → 复杂度集中，值得收敛</td></tr>
+      <tr><td>F3</td><td>视图组件越界持有网络与持久化</td><td><span class="src">composer.ts:8-10</span>（import data/api/memory）、<span class="src">composer.ts:327-375</span>（发送流程）</td><td>渲染层难以单测；发送行为改动会牵动 UI 文件</td><td>删除 composer 的发送逻辑会让复杂度回到 main.ts，不集中 → 应先建编排接口</td></tr>
+      <tr><td>F4</td><td>全局 DOM 契约：156 个 id + 183 次 getElementById</td><td><span class="src">src/web/index.html</span>（725 行、156 id）、<span class="src">main.ts:95-115</span>、<span class="src">sidebar.ts:63-67</span></td><td>改 id/结构会静默破坏多个模块；无法按组件拆分测试</td><td>删除某个 id 只会把错误推迟到运行时 → 需要把「面板查询」收进 host 接口</td></tr>
+      <tr><td>F5</td><td>桌面与移动 UI 同文件</td><td><span class="src">main.ts:3157-4234</span>（移动 shell / provider 卡 / 设置 / 扫码 / 返回键）</td><td>约 1,077 行移动逻辑与桌面逻辑共享状态，回归面大</td><td>删除移动段会让相关能力无处安放 → 应成为独立 module</td></tr>
+      <tr><td>F6</td><td>扩展链与 V4 主线并存</td><td><span class="src">vite.config.ts:1-65</span>（扩展 v1.13.0）、<span class="src">import.ts:2</span>（仍用 <code>src/web/dataset</code>）、tests 中 18 个文件测 <code>src/core</code>/<code>src/web</code> 旧模块</td><td>构建时间、测试噪音、导航歧义（两套「导出/导入」实现）</td><td>删除扩展链只影响 <code>npm run build</code> 与旧测试 → 集中；但 <code>dataset.ts</code> 不能删</td></tr>
+      <tr><td>F7</td><td><code>wasm-tfidf</code> 未接线</td><td><span class="src">package.json:23</span> 仅有构建脚本；v4/构建配置无 import</td><td>死 crate 增加认知负担</td><td>删除后无调用方受影响 → 纯删除收益</td></tr>
+      <tr><td>F8</td><td>授权服务明文 HTTP + 固定 IP</td><td><span class="src">license.rs:32</span>、<span class="src">license.rs:311-382</span></td><td>激活链路可被中间人观察；与 README「不经过中转」的边界需要区分说明</td><td>不适用（安全边界问题，不是模块深浅）</td></tr>
+      <tr><td>F9</td><td>CSS 单体</td><td><span class="src">styles.css</span> 5,313 行；<code>!important</code> = 0；145 变量；4 个断点</td><td>新增界面需在长文件中定位；但治理已优于常见项目</td><td>删除某段样式难以判断影响 → 先 token 化再拆</td></tr>
+      <tr><td>F10</td><td>测试覆盖与运行时错位</td><td>24 个测试文件中，v4 编排/组件/数据/网络/授权均无测试；多数覆盖扩展链</td><td>最易改的部分最不受保护</td><td>不适用（应补测试，不是删模块）</td></tr>
+    </tbody>
+  </table>
+  <div class="callout">术语按 <code>codebase-design</code> 使用：<b>module</b>（模块）、<b>interface</b>（接口）、<b>depth</b>（深度）、<b>seam</b>（接缝）、<b>adapter</b>（适配器）、<b>leverage</b>（杠杆）、<b>locality</b>（局部性）。</div>
+</section>
+
+<section id="candidates">
+  <h2><span class="num">05</span>深化候选（before / after）</h2>
+
+  <div class="cand">
+    <h3>C1 会话编排深模块 <span class="badge b-strong">Strong</span></h3>
+    <div class="files">Files: <code>src/web/v4/main.ts</code>（4,332 行）、<code>components/composer.ts</code>、<code>components/chat-area.ts</code></div>
+    <p><b>Problem：</b>标签、消息、流式、自动保存、事件绑定、桌面/移动分支都写在 main.ts。新增一个「发送前动作」要在 composer 与 main 之间来回改，且无法用测试锁定行为。</p>
+    <p><b>Solution：</b>抽出 <code>SessionController</code> 深接口：<code>start(tab)</code> / <code>send(tabId, text)</code> / <code>stop()</code> / <code>branch(messageIndex)</code> / <code>persist(conversation)</code>；DOM 渲染与事件绑定留在视图层，main.ts 只做装配与启动。</p>
+    <p><b>Benefits：</b>状态与流程获得 locality；测试可在无 DOM 的情况下驱动发送/停止/入库；组件不再直接 import <code>api</code>/<code>data</code>。</p>
+    <div class="ba">
+      <div class="box before"><b>Before</b>composer → api / memory / data<br>main.ts → 全部状态 + 全部 DOM + 全部事件</div>
+      <div class="arrow">→</div>
+      <div class="box after"><b>After</b>view → SessionController 接口<br>controller → domain + store（可测）</div>
+    </div>
+  </div>
+
+  <div class="cand">
+    <h3>C2 统一存储 seam <span class="badge b-strong">Strong</span> <span class="badge b-spec">C1 的先决基础</span></h3>
+    <div class="files">Files: <code>data.ts</code>（29 导出）、<code>db.ts</code>（17 导出）、<code>main.ts:3121-3126</code>、<code>import.ts:4</code>、<code>chat-area.ts:4</code></div>
+    <p><b>Problem：</b>同一套「会话/模板」概念有两个实现；附件只在 IndexedDB；调用方需要知道当前是不是 Tauri。删掉 <code>db.ts</code> 的会话函数只会影响迁移，说明这些接口没有承重。</p>
+    <p><b>Solution：</b>定义 <code>ConversationStore</code> 接口（<code>list/put/delete/attachments/settings/usage</code>），提供 Tauri 文件、IndexedDB、localStorage 三个 adapter；「两个 adapter 才是真 seam」，第三个只是回退。</p>
+    <p><b>Benefits：</b>把 <code>isTauriRuntime()</code> 分支收进 adapter；迁移逻辑变成一次性脚本；测试用内存 adapter 即可覆盖回收站/附件清理/用量。</p>
+    <div class="ba">
+      <div class="box before"><b>Before</b>main/composer → data.ts → Tauri / localStorage<br>chat-area/import → db.ts → IndexedDB</div>
+      <div class="arrow">→</div>
+      <div class="box after"><b>After</b>callers → ConversationStore 接口<br>adapter: Tauri · IndexedDB · localStorage</div>
+    </div>
+  </div>
+
+  <div class="cand">
+    <h3>C3 事件绑定归位组件 <span class="badge b-worth">Worth exploring</span></h3>
+    <div class="files">Files: <code>main.ts:2620-3120</code>（bindEvents）、<code>sidebar.ts:451-666</code>、<code>chat-area.ts:466</code>、<code>composer.ts:183-247</code></div>
+    <p><b>Problem：</b><code>IMPLEMENTATION.md</code> 决策 12 明确规定「组件只渲染，事件绑定留在 main.ts」。实际代码已经半途：sidebar 绑了 17 个监听、composer 绑了 4 个、chat-area 绑了 3 个，main.ts 仍有 117 个。契约与实现不一致，导致改动者无法判断事件该放哪。</p>
+    <p><b>Solution：</b>把「只属于组件内部」的交互（输入框自增高、列表滚动加载、消息操作委托）下沉到组件；跨模块协调（新建/切换/发送/入库）留在编排层。用 <code>data-action</code> 统一委托。</p>
+    <div class="callout">⚠ 与 <code>IMPLEMENTATION.md</code> 决策 12 冲突。建议重开该决策：冲突的根源是「组件只渲染」无法覆盖组件内部的局部交互，而现状已经部分违背。若决定维持原决策，应把已下沉的监听收回，避免两套规则并存。</div>
+    <p><b>Benefits：</b>locality 提升；main.ts 事件数量可降到「跨模块动作」数量级。</p>
+  </div>
+
+  <div class="cand">
+    <h3>C4 CSS 分层（token → 视图） <span class="badge b-worth">Worth exploring</span></h3>
+    <div class="files">Files: <code>src/web/v4/styles.css</code>（5,313 行、145 变量、0 <code>!important</code>）</div>
+    <p><b>Problem：</b>单文件同时承载 token、基础布局、桌面/移动组件与页面级样式；定位一个选择器依赖全文搜索。</p>
+    <p><b>Solution：</b>按 <code>tokens / base / layout / components / pages / mobile</code> 顺序拆分，保持级联顺序不变；先用脚本列出未使用变量与重复选择器，再动刀。</p>
+    <p><b>Benefits：</b>改动影响面可预测；与 <code>stitch/</code> 设计口径对齐更容易。注意本项目 <code>!important</code> 已清零，这不是拆分理由，拆分理由是可导航性。</p>
+  </div>
+
+  <div class="cand">
+    <h3>C5 遗留面收敛 <span class="badge b-strong">Strong（有前提）</span></h3>
+    <div class="files">Files: <code>vite.config.ts</code>（扩展）、<code>src/core</code>（2,087 行）、<code>src/content</code>（420）、<code>companion</code>（208）、<code>wasm-tfidf</code>（73）</div>
+    <p><b>Problem：</b>V4 README 明确「不启动旧 companion、不依赖扩展」，但扩展仍在构建、仍占 18 个测试文件；<code>wasm-tfidf</code> 完全未接线。导航时无法判断哪些代码还活着。</p>
+    <p><b>Solution：</b>（1）确认产品是否仍发布浏览器扩展：不发布 → 从 <code>package.json</code> 构建脚本与 CI 中移除，代码归档到分支或 <code>legacy/</code>；（2）删除 <code>wasm-tfidf</code> 与构建脚本；（3）保留 <code>src/web/dataset.ts</code> 与 <code>src/core/platform-adapters.ts</code>（仍被 V4 导入使用）。</p>
+    <p><b>Benefits：</b>删除后复杂度集中，测试噪音下降；构建链从 3 条变 2 条。</p>
+    <div class="callout risk">前提：这是产品取舍，不是纯技术判断。若扩展仍在分发，应改为「明确标注为独立产物」并把它从 V4 的测试心智中隔离。</div>
+  </div>
+
+  <div class="cand">
+    <h3>C6 导入管线深模块 <span class="badge b-worth">Worth exploring</span></h3>
+    <div class="files">Files: <code>import.ts</code>、<code>src/web/dataset.ts</code>（860 行）、<code>src/core/platform-adapters.ts</code>（15 KB）、<code>src/core/official-export.ts</code>、<code>src/core/zip-builder.ts</code>、<code>src/web/dedup.ts</code></div>
+    <p><b>Problem：</b>格式嗅探、平台适配、图片抽取、稳定 id、合并去重分布在 6 个模块；调用方需要知道「先 dataset 再 import 再 dedup」的顺序。</p>
+    <p><b>Solution：</b>暴露一个 <code>ImportPipeline.import(file) → { conversations, attachments, report }</code> 深接口，格式 adapter 放 seam 后面；错误分类与去重策略收进实现。</p>
+    <p><b>Benefits：</b>新增平台只写 adapter；导入回归测试可直接针对接口。</p>
+  </div>
+
+  <div class="cand">
+    <h3>C7 Rust 后端按能力分文件 <span class="badge b-spec">Speculative</span></h3>
+    <div class="files">Files: <code>src-tauri/src/lib.rs</code>（507 行）、<code>storage.rs</code>（886）、<code>license.rs</code>（470）</div>
+    <p><b>Problem：</b><code>lib.rs</code> 同时管窗口创建、WebView 目录、LAN 同步 HTTP、panic hook、命令注册；<code>storage.rs</code> 同时管目录、原子写、备份、迁移、配置加密。</p>
+    <p><b>Solution：</b>拆 <code>lan_sync.rs</code> / <code>window.rs</code> / <code>commands.rs</code>；<code>storage.rs</code> 内部再分 <code>paths</code> / <code>atomic</code> / <code>backup</code> / <code>migration</code>。保持 command 名不变。</p>
+    <p><b>Benefits：</b>Rust 侧目前规模不大，收益主要是导航与后续测试；优先级低于 C1/C2。</p>
+  </div>
+</section>
+
+<section id="top">
+  <h2><span class="num">06</span>Top 建议</h2>
+  <p class="lead"><b>顺序：C2 → C1 → C5。</b></p>
+  <ul class="tight">
+    <li><b>先 C2：</b>先造出可测的 <code>ConversationStore</code> seam（Tauri / IndexedDB / localStorage 三 adapter），把双轨存储与附件访问收口。没有这层，C1 的任何抽取都只能继续依赖 DOM 与全局状态。</li>
+    <li><b>再 C1：</b>在 store 之上抽 <code>SessionController</code>，把发送/停止/分支/入库从 composer 与 main.ts 移入可测流程；事件仍可暂时留在 main.ts（与 C3 解耦）。</li>
+    <li><b>顺手 C5：</b>每次改动都受遗留面干扰，先确认扩展是否仍发布；把 <code>wasm-tfidf</code> 这类零引用代码删掉，能让前两步的引用图干净。</li>
+  </ul>
+  <p>不建议先做 C4（CSS）或 C7（Rust 拆文件）：它们改善的是「读起来舒服」，而 C1/C2 改善的是「改得动、测得起来」。</p>
+</section>
+
+<section id="evidence">
+  <h2><span class="num">07</span>证据索引与健康证据</h2>
+  <h3>7.1 关键行号</h3>
+  <table>
+    <thead><tr><th>结论</th><th>证据位置</th></tr></thead>
+    <tbody>
+      <tr><td>启动与 8 秒单步超时</td><td><span class="src">src/web/v4/main.ts:4237-4332</span></td></tr>
+      <tr><td>全局状态定义</td><td><span class="src">src/web/v4/main.ts:117-143</span></td></tr>
+      <tr><td>事件绑定集中区</td><td><span class="src">src/web/v4/main.ts:2620-3120</span></td></tr>
+      <tr><td>移动端专属逻辑</td><td><span class="src">src/web/v4/main.ts:3157-4234</span></td></tr>
+      <tr><td>IndexedDB 仅用于迁移（动态 import）</td><td><span class="src">src/web/v4/main.ts:3121-3126</span></td></tr>
+      <tr><td>Tauri / localStorage 分支</td><td><span class="src">src/web/v4/data.ts:93-126</span></td></tr>
+      <tr><td>IndexedDB 三 store</td><td><span class="src">src/web/v4/db.ts:21-45</span></td></tr>
+      <tr><td>检索阈值</td><td><span class="src">src/web/v4/memory.ts:166-176、182-254</span></td></tr>
+      <tr><td>引用装饰</td><td><span class="src">src/web/v4/citations.ts:11-48</span></td></tr>
+      <tr><td>流式请求与 temperature</td><td><span class="src">src/web/v4/api.ts:182-208</span></td></tr>
+      <tr><td>导入稳定 id</td><td><span class="src">src/web/v4/import.ts:146-160</span></td></tr>
+      <tr><td>原子写（tmp→bak→rename）</td><td><span class="src">src-tauri/src/storage.rs:404-447</span></td></tr>
+      <tr><td>授权服务地址</td><td><span class="src">src-tauri/src/license.rs:32</span></td></tr>
+      <tr><td>扩展构建与 host 权限</td><td><span class="src">vite.config.ts:7-30</span></td></tr>
+      <tr><td>单文件产物配置</td><td><span class="src">vite.web.config.ts:11-25</span></td></tr>
+    </tbody>
+  </table>
+  <h3>7.2 本次实测</h3>
+  <ul class="tight">
+    <li><code>npm run typecheck</code> → <b>通过</b>（tsc --noEmit，无报错输出）。</li>
+    <li><code>npm test</code> → <b>24 个测试文件 / 166 个用例全部通过</b>，耗时 2.10s。</li>
+    <li>规模统计：<code>src/web/v4</code> 14,677 行；<code>src/web</code> 20,097 行；<code>src-tauri/src</code> 1,868 行；<code>tests</code> 3,147 行。</li>
+  </ul>
+  <h3>7.3 文档债</h3>
+  <ul class="tight">
+    <li><code>AGENTS.md</code> 声称「根 <code>GLOSSARY.md</code> + <code>docs/adr/</code>」，但两者都不存在（已用文件系统核实）。架构讨论缺少统一术语与决策记录，C3 这类与既有决策冲突的问题只能回溯到 <code>IMPLEMENTATION.md</code>。</li>
+    <li><code>docs/agents/project-memory.md</code> 是当前唯一可靠的操作记忆；本报告的构建/产物描述与之一致。</li>
+  </ul>
+</section>
+
+<footer>
+  源码剖析报告 · 生成于 2026-11-17 · 所有结论均可按文中 <code>file:line</code> 回读 · 单文件、无外部依赖
+</footer>
+
+</div>
+</body>
+</html>

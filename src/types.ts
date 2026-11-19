@@ -17,6 +17,12 @@ export interface MessageAttachment {
   path?: string;
   /** 已写入本地附件库的键；有值时前端可懒加载原图。 */
   key?: string;
+  /** MIME 类型；图片请求需要它拼 data URL。 */
+  mime?: string;
+  /** 附件类型白名单；缺失时按文件名回退。 */
+  kind?: "image" | "document";
+  /** 文档页数；仅 kind=document 有意义，非负整数。 */
+  pages?: number;
 }
 
 /** 支持导入的 AI 平台。 */

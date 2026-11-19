@@ -5,16 +5,57 @@ import { hardenCodeBlocks, renderMarkdown } from "../markdown";
 import { PLATFORM_ICONS } from "../platform-icons";
 import { localDateKey } from "../stats";
 import { PLATFORM_META, type ChatPlatform } from "../../types";
-import { ApiError, apiErrorText, testConnection, completeOnce, type ChatMessage } from "./api";
+import { ApiError, apiErrorText, testConnection, completeOnce, isDeepSeekEndpoint, modelSupportsThinking, modelSupportsVision, type ChatMessage } from "./api";
 import { createChatArea } from "./components/chat-area";
 import { createComposer } from "./components/composer";
 import { createInsightsView, type InsightsRange } from "./components/insights-view";
 import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
 import { messagePairRange, removeMessages } from "./message-ops";
-import { bindCitationJump, decorateCitations } from "./citations";
+import { stripBracketCitations } from "./citations";
+import { SEARCH_SUMMARY_SYSTEM_PROMPT, buildSearchSummaryContext } from "./search-summary";
+import {
+  MODEL_PARAMETER_HINTS,
+  MODEL_PARAMETER_INTRO,
+  hintFor,
+  rangeLabel,
+  type ModelParameterKey,
+} from "./model-param-hints";
+import { openExternalUrl } from "./external";
+import { imageGateReason, imageGateText } from "./image-gating";
+import { FetchPageError, fetchFallbackText, fetchPage, summarizePage } from "./fetch-page";
+import { mergeSearchHits, searchWeb, type MergedSearchHit, type SearchHit } from "./search";
 import { isTauri, resolveInitialShell, watchShell, type ShellKind } from "./platform";
 import { applyShell, carryChromeState, renderChrome } from "./shells";
+import { extractApiKeyVault, mergeApiKeysFromVault, stripApiKeysFromSettings, type ApiKeyVault } from "./settings-security";
+import {
+  buildPortableSettings,
+  formatPortableSettingsPreview,
+  mergePortableSettings,
+  parsePortableSettings,
+  previewPortableSettings,
+} from "./settings-transfer";
+import {
+  DEFAULT_SEARCH_FILTERS,
+  UNLABELED_MODEL,
+  UNCATEGORIZED_LABEL,
+  categoryOptions,
+  conversationCategory,
+  conversationModel,
+  filterConversations,
+  highlightSnippet,
+  modelOptions,
+  searchFilterCount,
+  searchFilterSignature,
+  type SearchFilterState,
+} from "./search-filters";
+import {
+  getCachedApiKeyVault,
+  isEncryptedVaultAvailable,
+  loadEncryptedApiKeyVault,
+  saveEncryptedApiKeyVault,
+} from "./key-vault";
+import type { SpeechPlayer } from "./tts";
 import {
   deleteConversation as deleteConversationDb,
   listConversations,
@@ -76,6 +117,9 @@ import {
 import {
   DEFAULT_API_CONFIG,
   DEFAULT_SETTINGS,
+  DEFAULT_APPEARANCE_SETTINGS,
+  DEFAULT_WALLPAPER_SETTINGS,
+  DEFAULT_MODEL_PARAMETERS,
   LEGACY_DEEPSEEK_MODELS,
   PROVIDER_PRESETS,
   type AppSettings,
@@ -84,6 +128,7 @@ import {
   type AppearanceSettings,
   type CornerStyle,
   type DensityMode,
+  type ModelParameters,
   type MotionMode,
   type PaperTexture,
   type PromptTemplate,
@@ -98,11 +143,27 @@ import {
   type VisualSystem,
   type WallpaperSettings,
   emptyUsageStats,
+  normalizeCapabilitySettings,
+  normalizeModelParameters,
 } from "./types";
-import { applyWallpaper, clearWallpaper, normalizeAppearanceSettings, normalizeWallpaperSettings, setWallpaperVeil } from "./wallpaper";
-import { wallpaperSettingsHtml } from "./components/wallpaper-settings";
-import { compressWallpaper, WallpaperImageError } from "./wallpaper-image";
-import { deleteWallpaper, readWallpaper, writeWallpaper } from "./wallpaper-store";
+import { applyNativeSurfaceAlpha, applyWallpaper, clearWallpaper, normalizeAppearanceSettings, normalizeWallpaperSettings, refreshWallpaperDialogTone, refreshWallpaperTone, setWallpaperEffects, setWallpaperVeil } from "./wallpaper";
+import { wallpaperSettingsHtml, type WallpaperThumbView } from "./components/wallpaper-settings";
+import { compressWallpaper, makeWallpaperThumb, WallpaperImageError } from "./wallpaper-image";
+import {
+  deleteWallpaper,
+  listWallpaperRecords,
+  listWallpaperThumbs,
+  writeWallpaper,
+  writeWallpaperThumb,
+} from "./wallpaper-store";
+import {
+  addQueueItem,
+  clampQueueIndex,
+  moveItem,
+  nextQueueIndex,
+  reindexAfterMove,
+  removeQueueItem,
+} from "./wallpaper-queue";
 
 const SETTINGS_KEY = "ai-memory-v4-settings";
 const SIDEBAR_COLLAPSED_KEY = "ai-memory-v4-sidebar-collapsed";
@@ -122,6 +183,10 @@ const providerAlias = document.getElementById("provider-alias") as HTMLInputElem
 const providerBase = document.getElementById("provider-base") as HTMLInputElement;
 const providerKey = document.getElementById("provider-key") as HTMLInputElement;
 const providerModel = document.getElementById("provider-model") as HTMLInputElement;
+const providerTemperature = document.getElementById("provider-temperature") as HTMLInputElement;
+const providerTopP = document.getElementById("provider-top-p") as HTMLInputElement;
+const providerMaxTokens = document.getElementById("provider-max-tokens") as HTMLInputElement;
+const providerContextTokens = document.getElementById("provider-context-tokens") as HTMLInputElement;
 const providerTestStatus = document.getElementById("provider-test-status") as HTMLElement;
 const settingsStorage = document.getElementById("settings-storage") as HTMLElement;
 const storagePath = document.getElementById("storage-path") as HTMLElement;
@@ -142,12 +207,24 @@ let templates: PromptTemplate[] = [];
 let settings = loadSettings();
 let usageStats: UsageStats = emptyUsageStats();
 let settingsSaveTimer = 0;
-let tabs: TabState[] = [
-  { id: DASHBOARD_TAB, kind: "dashboard", title: "全局洞察" },
-];
-let activeTabId = DASHBOARD_TAB;
+let tabs: TabState[] = [];
+let activeTabId = "";
 let activeAbort: AbortController | null = null;
 let streamingTabId: string | null = null;
+let speechPlayer: SpeechPlayer | null = null;
+let speechActive: { tabId: string; index: number } | null = null;
+let speechModulePromise: Promise<typeof import("./tts")> | null = null;
+let speechToken = 0;
+let speechAutoScroll = true;
+let speechScrollCleanup: (() => void) | null = null;
+type SpeechFailure = {
+  tabId: string;
+  index: number;
+  segments: string[];
+  cachePrefix: string;
+  failedIndex: number;
+};
+let speechFailure: SpeechFailure | null = null;
 let dragTabId: string | null = null;
 let toastTimer = 0;
 let undoTimer = 0;
@@ -176,6 +253,7 @@ function normalizeProvider(raw: Partial<ProviderConfig>, index: number): Provide
     ? LEGACY_DEEPSEEK_MODELS[rawModel]
     : (rawModel || fallback.model);
   const apiKey = raw.apiKey ?? "";
+  const modelParameters = normalizeModelParameters(raw);
   return {
     id: raw.id?.trim() || `provider-${Date.now()}-${index}`,
     preset,
@@ -183,6 +261,7 @@ function normalizeProvider(raw: Partial<ProviderConfig>, index: number): Provide
     baseUrl,
     apiKey,
     model,
+    ...modelParameters,
     status: raw.status === "ok" || raw.status === "error" ? raw.status : "unknown",
     lastTestedAt: typeof raw.lastTestedAt === "number" ? raw.lastTestedAt : undefined,
     enabled: raw.enabled !== false,
@@ -258,25 +337,46 @@ function normalizeSettings(raw: Partial<AppSettings> & { baseUrl?: string; apiKe
       baseUrl: (raw.baseUrl ?? "").trim() || PROVIDER_PRESETS.deepseek.baseUrl,
       apiKey: raw.apiKey ?? "",
       model: (raw.model ?? "").trim() || PROVIDER_PRESETS.deepseek.model,
+      ...DEFAULT_MODEL_PARAMETERS,
       status: "unknown",
       enabled: true,
     };
     providers = [migrated];
   }
   providers = providers.filter((provider) => !isLegacyMockProvider(provider));
-  const active = providers.some((provider) => provider.id === raw.activeProviderId)
-    ? (raw.activeProviderId as string)
-    : (providers[0]?.id ?? null);
+  // activeProviderId 只指向启用中的模型；否则会把已停用的模型记成“当前”，
+  // 而运行时的 activeProvider() 又会偷偷回退到第一个启用模型，状态不一致。
+  const active = providers.find((provider) => provider.id === raw.activeProviderId && provider.enabled)?.id
+    ?? providers.find((provider) => provider.enabled)?.id
+    ?? null;
   const theme = raw.theme === "dark" || raw.theme === "light" || raw.theme === "system" ? raw.theme : DEFAULT_SETTINGS.theme;
   const visual: VisualSystem = raw.visual === "legacy" ? "legacy" : "index";
-  return { providers, activeProviderId: active, theme, visual, appearance: normalizeAppearanceSettings(raw.appearance) };
+  return {
+    providers,
+    activeProviderId: active,
+    theme,
+    visual,
+    appearance: normalizeAppearanceSettings(raw.appearance),
+    capabilities: normalizeCapabilitySettings(raw.capabilities),
+  };
+}
+
+function readApiKeyVault(): ApiKeyVault {
+  // 密文仓在 boot「读取密钥仓」阶段异步加载；这里只读内存缓存。
+  return getCachedApiKeyVault();
+}
+
+function writeApiKeyVault(settings: AppSettings): void {
+  // 不等待磁盘：设置本身先保存，Key 密文随后落 IndexedDB；失败时内存态仍可用。
+  void saveEncryptedApiKeyVault(extractApiKeyVault(settings)).catch(() => undefined);
 }
 
 function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return normalizeSettings({});
-    return normalizeSettings(JSON.parse(raw) as Partial<AppSettings>);
+    const normalized = raw ? normalizeSettings(JSON.parse(raw) as Partial<AppSettings>) : normalizeSettings({});
+    // 原生配置由 Rust 解密后覆盖；Web 端从本机 IndexedDB 密文仓回填 Key。
+    return isTauriRuntime() ? normalized : mergeApiKeysFromVault(normalized, readApiKeyVault());
   } catch {
     return normalizeSettings({});
   }
@@ -300,7 +400,9 @@ function applyTheme(): void {
     button.classList.toggle("is-active", mode === settings.theme);
   });
   const badge = document.getElementById("mobile-settings-badge");
-  if (badge) badge.textContent = settings.visual === "index" ? (theme === "light" ? "INDEX" : "INDEX·D") : theme === "light" ? "LEGACY" : "LEGACY·D";
+  if (badge) badge.textContent = theme === "light" ? "LIGHT" : "DARK";
+  setWallpaperVeil(settings.appearance.wallpaper, theme);
+  applyNativeSurfaceAlpha();
 }
 
 /** 把视觉体系与五个外观维度写到 <html>，CSS 只认这些 data-*。 */
@@ -367,6 +469,7 @@ function applyVisual(): void {
     renderWallpaperSettings();
     return;
   }
+  syncWallpaperQueue();
   void applyWallpaperSettings();
 }
 
@@ -378,6 +481,21 @@ function setTheme(mode: AppSettings["theme"]): void {
   refreshDashboard();
 }
 
+/** 只重置外观：主题、视觉维度与壁纸；对话、模型与 Key 一律不动。 */
+function resetAppearance(): void {
+  settings.theme = "system";
+  settings.appearance = {
+    ...DEFAULT_APPEARANCE_SETTINGS,
+    wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS },
+  };
+  saveSettings();
+  applyTheme();
+  applyVisual();
+  renderWallpaperSettings();
+  refreshDashboard();
+  showToast("已恢复默认外观");
+}
+
 function activeProvider(): ProviderConfig | undefined {
   // 多模型池：只有 enabled 的模型参与运行
   const enabled = settings.providers.filter((provider) => provider.enabled);
@@ -386,9 +504,14 @@ function activeProvider(): ProviderConfig | undefined {
 
 function activeApiConfig(): ApiConfig {
   const provider = activeProvider();
-  return provider
-    ? { baseUrl: provider.baseUrl, apiKey: provider.apiKey, model: provider.model }
-    : { ...DEFAULT_API_CONFIG, apiKey: "" };
+  if (!provider) return { ...DEFAULT_API_CONFIG, apiKey: "" };
+  const parameters = normalizeModelParameters(provider);
+  return {
+    baseUrl: provider.baseUrl,
+    apiKey: provider.apiKey,
+    model: provider.model,
+    ...parameters,
+  };
 }
 
 function providerLabel(provider: ProviderConfig): string {
@@ -397,10 +520,11 @@ function providerLabel(provider: ProviderConfig): string {
 
 function saveSettings(): void {
   settings = normalizeSettings(settings);
-  // localStorage 始终镜像一份：网页版是唯一存储；桌面版启动首屏也靠它兜底。
-  // 桌面版仍以 config.json（原生设置）为准，原生写入成功后它会覆盖这份镜像。
+  // localStorage 始终镜像一份，但绝不落明文 Key：原生端 Key 由加密 config 提供，
+  // Web 端 Key 走 IndexedDB + Web Crypto 密文仓（旧 sessionStorage 会在启动时迁移）。
+  if (!isTauriRuntime()) writeApiKeyVault(settings);
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(stripApiKeysFromSettings(settings)));
   } catch (error) {
     if (!isTauriRuntime()) showSaveFailure(error);
   }
@@ -653,7 +777,8 @@ function conversationTitle(conversation: UniversalConversation): string {
 }
 
 function getActiveTab(): TabState {
-  return tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
+  // 启动早期（首个草稿还没建立）返回一个临时对话态，避免绑定阶段读 undefined。
+  return tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? { id: "", kind: "conversation", title: "新对话" };
 }
 
 function getConversation(tab: TabState): UniversalConversation | undefined {
@@ -685,6 +810,9 @@ const chatArea = createChatArea(
     onChangeVariant: (index, direction) => changeMessageVariant(getActiveTab().id, index, direction),
     onCopyMessages: (indexes) => copyMessagesAt(getActiveTab().id, indexes),
     onDeleteMessages: (indexes) => void deleteMessagesAt(getActiveTab().id, indexes),
+    onSpeak: (index) => void speakMessageAt(getActiveTab().id, index),
+    onStopSpeech: () => stopSpeech(),
+    onRetrySpeech: (index) => void retrySpeechAt(getActiveTab().id, index),
   },
 );
 
@@ -715,6 +843,7 @@ const composer = createComposer({
   formatDate: (timestamp) => formatDate(timestamp),
   beginStream: (tabId, index, model) => chatArea.beginStream(tabId, index, model),
   appendStreamChunk: (tabId, chunk) => chatArea.appendStreamChunk(tabId, chunk),
+  updateStreamSteps: (tabId, steps) => chatArea.updateStreamSteps(tabId, steps),
   finishStream: (tabId) => chatArea.finishStream(tabId),
   markStopped: (messageId) => chatArea.markStopped(messageId),
   scrollToBottom: (tabId) => chatArea.scrollToBottom(tabId),
@@ -723,15 +852,41 @@ const composer = createComposer({
   renderTabs: () => renderTabs(),
   renderSidebar: () => sidebar.renderList(),
   refreshDashboard: () => refreshDashboard(),
+  autoReadAssistant: (tabId, index) => {
+    if (!settings.capabilities.autoRead || tabId !== activeTabId) return;
+    const message = speechMessageAt(tabId, index);
+    if (!message || message.role !== "assistant" || !message.content.trim()) return;
+    void speakMessageAt(tabId, index);
+  },
+  stopSpeech: () => stopSpeech(),
   recordUsage: (provider, usage) => recordUsage(provider, usage),
   showToast: (message, kind) => showToast(message, kind),
   showSaveFailure: (error) => showSaveFailure(error),
   showApiError: (tabId, error) => showApiError(tabId, error),
   clearApiError: (tabId) => clearApiError(tabId),
   openSettings: () => openSettings(),
-  getTemplates: () => templates,
-  setTemplates: (value) => {
-    templates = value;
+  supportsWebSearch: () => isDeepSeekEndpoint(activeApiConfig().baseUrl),
+  supportsDeepThink: () => {
+    const config = activeApiConfig();
+    return isDeepSeekEndpoint(config.baseUrl) && modelSupportsThinking(config.model);
+  },
+  ocrGateReason: () => {
+    const config = activeApiConfig();
+    if (!isDeepSeekEndpoint(config.baseUrl)) return "provider";
+    return settings.capabilities.ocr === true ? "ok" : "capability";
+  },
+  asrGateReason: () => {
+    const config = activeApiConfig();
+    if (!isDeepSeekEndpoint(config.baseUrl)) return "provider";
+    return settings.capabilities.asr === true ? "ok" : "capability";
+  },
+  imageGateReason: () => {
+    const config = activeApiConfig();
+    return imageGateReason({
+      providerSupports: isDeepSeekEndpoint(config.baseUrl),
+      modelSupports: modelSupportsVision(config.model),
+      visionEnabled: settings.capabilities.vision === true,
+    });
   },
 });
 
@@ -832,6 +987,37 @@ function renderTabs(): void {
     )
     .join("");
   renderSideNav();
+  syncWallpaperHeaderToggle();
+}
+
+/** 标题区快捷开关：只有桌面壳、开启设置、壁纸未关闭时存在。 */
+function syncWallpaperHeaderToggle(): void {
+  const wallpaper = settings.appearance.wallpaper;
+  const shouldShow =
+    settings.visual !== "legacy" &&
+    wallpaper.headerQuickToggle &&
+    wallpaper.mode !== "off" &&
+    document.documentElement.dataset.shell !== "mobile";
+  const existing = tabsEl.querySelector<HTMLElement>(".wallpaper-quick-toggle");
+  document.documentElement.dataset.wallpaperQuickToggle = shouldShow ? "on" : "off";
+  if (!shouldShow) {
+    existing?.remove();
+    return;
+  }
+  const native = wallpaper.mode === "native";
+  if (existing) {
+    existing.setAttribute("aria-pressed", String(native));
+    existing.classList.toggle("is-on", native);
+    existing.textContent = "原生背景";
+    return;
+  }
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `wallpaper-quick-toggle${native ? " is-on" : ""}`;
+  button.dataset.wallpaperQuickToggle = "true";
+  button.setAttribute("aria-pressed", String(native));
+  button.textContent = "原生背景";
+  tabsEl.append(button);
 }
 
 /** 四视图导航只做入口，不新增 tab kind；当前视图高亮由这里统一刷。 */
@@ -890,6 +1076,8 @@ function setActiveTab(id: string): void {
   if (!tabs.some((tab) => tab.id === id)) return;
   const previous = getActiveTab();
   if (previous.id !== id) {
+    stopSpeech();
+    composer.cancelVoice("已切换会话，录音已取消");
     const previousPanel = panelState.get(previous.id)?.element;
     const previousScroller = previousPanel?.querySelector<HTMLElement>(".conv-scroll");
     if (previousScroller) previous.scrollTop = previousScroller.scrollTop;
@@ -908,9 +1096,8 @@ function setActiveTab(id: string): void {
   }
   const tab = getActiveTab();
   if (isMobileLayout()) {
-    setMobileView(
-      tab.kind === "dashboard" ? "insights" : tab.kind === "settings" ? "settings" : "conversation",
-    );
+    if (tab.kind === "dashboard") openMobileInsights();
+    else setMobileView(tab.kind === "settings" ? "settings" : "conversation");
   }
   if (tab.kind === "dashboard") ensureDashboardPanel();
   else if (tab.kind === "search") ensureSearchPanel(tab);
@@ -928,6 +1115,10 @@ function setActiveTab(id: string): void {
     }
   }
   updateFooterState();
+  // 新面板的卡片位置变了，原生轻底要按新区域重算一次（rAF 后才有真实 rect）。
+  if (settings.appearance.wallpaper.mode === "native") {
+    window.requestAnimationFrame(() => refreshWallpaperTone());
+  }
 }
 
 function updateFooterState(): void {
@@ -967,6 +1158,7 @@ function openConversation(conversationId: string): void {
       kind: "conversation",
       title: conversationTitle(conversation),
       conversationId,
+      webSearch: settings.capabilities.webSearch,
     };
     // 新对话标签插入到当前活动标签旁边，让用户感觉是"从这里分出去的"。
     const activeIdx = tabs.findIndex((item) => item.id === activeTabId);
@@ -988,6 +1180,175 @@ let searchRequestSeq = 0;
 let searchPendingQuery = "";
 /** 新查询开始时中断上一次请求，旧请求的结果与 token 都不再浪费。 */
 let searchAbortController: AbortController | null = null;
+let searchWebRequestSeq = 0;
+let searchWebPendingQuery = "";
+let searchWebAbortController: AbortController | null = null;
+/** 检索页筛选：只在本地数组上过滤，不发任何网络请求。 */
+const searchFilters: SearchFilterState = { ...DEFAULT_SEARCH_FILTERS };
+
+function searchWebEnabled(): boolean {
+  return isDeepSeekEndpoint(activeApiConfig().baseUrl) && settings.capabilities.webSearch === true;
+}
+
+function renderSearchWeb(
+  webEl: HTMLElement,
+  webCount: HTMLElement,
+  hits: SearchHit[],
+  error?: string,
+): void {
+  if (error) {
+    webCount.textContent = "请求失败";
+    webEl.innerHTML = `<p class="api-error-inline">${escapeHtml(error)}</p>`;
+    return;
+  }
+  webCount.textContent = `${hits.length} 条网页来源`;
+  if (!hits.length) {
+    webEl.innerHTML = `<div class="search-empty-block"><p>未检索到可靠来源。</p></div>`;
+    return;
+  }
+  const sorted = mergeSearchHits([], hits)
+    .filter((item): item is MergedSearchHit & { kind: "web" } => item.kind === "web")
+    .map((item) => item.hit);
+  webEl.innerHTML = sorted
+    .map((hit) => {
+      const site = hit.site || (() => {
+        try {
+          return new URL(hit.url).hostname.replace(/^www\./, "");
+        } catch {
+          return hit.url;
+        }
+      })();
+      const date = /^\d{4}-\d{2}-\d{2}/.exec(hit.publishedAt ?? "")?.[0] ?? "";
+      return `<button class="search-hit is-web" type="button" data-search-web-url="${escapeHtml(hit.url)}">
+        <span class="search-hit-index is-web" aria-hidden="true">WEB</span>
+        <div class="search-hit-head">
+          <strong>${escapeHtml(hit.title)}</strong>
+          <span class="search-hit-score">${hit.score.toFixed(2)}</span>
+        </div>
+        <span class="search-hit-snippet">${escapeHtml(hit.snippet || hit.summary || "打开原文查看正文")}</span>
+        <div class="search-hit-meta">
+          <span>${escapeHtml(site)}${date ? ` · ${escapeHtml(date)}` : ""}</span>
+          <span>打开原文 →</span>
+        </div>
+      </button>`;
+    })
+    .join("");
+}
+
+function loadSearchWeb(tab: TabState, query: string, webEl: HTMLElement, webCount: HTMLElement, webDetail: HTMLElement): void {
+  if (tab.searchWebQuery === query && tab.searchWebHits) {
+    renderSearchWeb(webEl, webCount, tab.searchWebHits);
+    return;
+  }
+  if (searchWebPendingQuery === query) return;
+  const seq = ++searchWebRequestSeq;
+  searchWebPendingQuery = query;
+  searchWebAbortController?.abort();
+  const controller = new AbortController();
+  searchWebAbortController = controller;
+  webDetail.hidden = true;
+  webCount.textContent = "正在检索…";
+  webEl.innerHTML = `<div class="search-loading"><span class="typing-dots"><i></i><i></i><i></i></span> 正在检索网页来源…</div>`;
+  void searchWeb(activeApiConfig(), query, controller.signal, 8)
+    .then((hits) => {
+      if (seq !== searchWebRequestSeq) return;
+      searchWebPendingQuery = "";
+      tab.searchWebQuery = query;
+      tab.searchWebHits = hits;
+      renderSearchWeb(webEl, webCount, hits);
+    })
+    .catch((error) => {
+      if (seq !== searchWebRequestSeq) return;
+      searchWebPendingQuery = "";
+      if (controller.signal.aborted) return;
+      renderSearchWeb(webEl, webCount, [], apiErrorText(error));
+    });
+}
+
+async function openSearchWebPreview(tabId: string, url: string): Promise<void> {
+  const panel = panelState.get(tabId)?.element;
+  const detail = panel?.querySelector<HTMLElement>("[data-search-web-detail]");
+  if (!detail) return;
+  detail.hidden = false;
+  detail.innerHTML = `<div class="search-loading"><span class="typing-dots"><i></i><i></i><i></i></span> 正在取回正文…</div>`;
+  try {
+    const page = await fetchPage(activeApiConfig(), url);
+    detail.innerHTML = `<div class="search-web-preview">
+      <h4>${escapeHtml(page.title)}</h4>
+      <p class="search-web-meta">${escapeHtml(page.site)} · <a href="${escapeHtml(page.url)}" data-external-url="${escapeHtml(page.url)}">${escapeHtml(page.url)}</a></p>
+      <p class="search-web-summary">${escapeHtml(summarizePage(page.content))}</p>
+      <button class="text-button" type="button" data-external-url="${escapeHtml(page.url)}">在浏览器打开原文</button>
+    </div>`;
+  } catch (error) {
+    const reason = error instanceof FetchPageError ? error.reason : "network";
+    const fallbackText = fetchFallbackText(reason);
+    showToast(fallbackText, "info");
+    const opened = await openExternalUrl(url);
+    detail.innerHTML = `<p class="search-web-fallback">${escapeHtml(fallbackText)}${opened ? "" : "（系统浏览器打开失败）"}</p>`;
+  }
+}
+
+function searchOption(value: string, label: string, selected: string): string {
+  const isSelected = value === selected ? " selected" : "";
+  return `<option value="${escapeHtml(value)}"${isSelected}>${escapeHtml(label)}</option>`;
+}
+
+/** 筛选控件每次刷新重建，事件由 section 上的委托统一接管。 */
+function searchFilterControlsHtml(): string {
+  const timeOptions = [
+    ["all", "全部时间"],
+    ["7d", "最近 7 天"],
+    ["30d", "最近 30 天"],
+    ["90d", "最近 90 天"],
+  ] as const;
+  const sourceOptions = [
+    ["all", "全部来源"],
+    ["api", "API 对话"],
+    ["import", "导入对话"],
+  ] as const;
+  const models = modelOptions(conversations);
+  if (searchFilters.model !== "all" && !models.includes(searchFilters.model)) models.unshift(searchFilters.model);
+  const categories = categoryOptions(conversations);
+  if (searchFilters.category !== "all" && !categories.includes(searchFilters.category)) {
+    categories.unshift(searchFilters.category);
+  }
+  const activeCount = searchFilterCount(searchFilters);
+  return `
+    <label class="search-filter">
+      <span>时间</span>
+      <select data-search-filter="time">${timeOptions.map(([value, label]) => searchOption(value, label, searchFilters.time)).join("")}</select>
+    </label>
+    <label class="search-filter">
+      <span>模型</span>
+      <select data-search-filter="model">
+        ${searchOption("all", "全部模型", searchFilters.model)}
+        ${models.map((model) => searchOption(model, model, searchFilters.model)).join("")}
+      </select>
+    </label>
+    <label class="search-filter">
+      <span>来源</span>
+      <select data-search-filter="source">${sourceOptions.map(([value, label]) => searchOption(value, label, searchFilters.source)).join("")}</select>
+    </label>
+    <label class="search-filter">
+      <span>标签</span>
+      <select data-search-filter="category">
+        ${searchOption("all", "全部标签", searchFilters.category)}
+        ${categories.map((category) => searchOption(category, category, searchFilters.category)).join("")}
+      </select>
+    </label>
+    <button class="search-filter-reset" type="button" data-search-reset${activeCount === 0 ? " disabled" : ""}>重置${activeCount > 0 ? `（${activeCount}）` : ""}</button>`;
+}
+
+function invalidateSearchSummary(tab: TabState): void {
+  tab.searchCachedQuery = undefined;
+  tab.searchCachedHtml = undefined;
+  tab.searchCachedKey = undefined;
+  // 筛选变了，正在飞的旧摘要立刻作废：既避免旧结果覆盖新筛选，也省一次无用的模型调用。
+  searchAbortController?.abort();
+  searchAbortController = null;
+  searchPendingQuery = "";
+  searchRequestSeq += 1;
+}
 
 function ensureSearchPanel(tab: TabState): HTMLElement {
   const existing = panelState.get(tab.id);
@@ -1005,22 +1366,57 @@ function ensureSearchPanel(tab: TabState): HTMLElement {
         <h1>AI 搜索结果</h1>
         <p data-search-query></p>
       </header>
+      <div class="search-filter-bar" data-search-filters role="group" aria-label="检索筛选"></div>
       <section class="search-result-block">
         <div class="search-block-head"><h3>本地记忆片段</h3><span data-search-count></span></div>
         <div class="search-local-list" data-search-local></div>
+      </section>
+      <section class="search-result-block" data-search-web-section hidden>
+        <div class="search-block-head"><h3>网页来源</h3><span data-search-web-count></span></div>
+        <div class="search-local-list" data-search-web></div>
+        <div class="search-web-detail" data-search-web-detail hidden></div>
       </section>
       <section class="search-result-block">
         <div class="search-block-head"><h3>AI 摘要</h3><span class="search-live">本地检索 + 当前模型</span></div>
         <div class="search-summary" data-search-summary></div>
       </section>
     </div>`;
+  section.addEventListener("change", (event) => {
+    const select = (event.target as HTMLElement).closest<HTMLSelectElement>("[data-search-filter]");
+    if (!select?.dataset.searchFilter) return;
+    (searchFilters as unknown as Record<string, string>)[select.dataset.searchFilter] = select.value;
+    invalidateSearchSummary(tab);
+    tab.searchSummaryDirty = true;
+    // 筛选是本地操作：只重排本地结果，不自动触发付费摘要。
+    searchAbortController?.abort();
+    searchAbortController = null;
+    searchPendingQuery = "";
+    refreshSearchPanel(tab, { skipSummary: true });
+  });
+  section.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement;
+    if (target.closest("[data-search-reset]")) {
+      Object.assign(searchFilters, DEFAULT_SEARCH_FILTERS);
+      invalidateSearchSummary(tab);
+      tab.searchSummaryDirty = true;
+      searchAbortController?.abort();
+      searchAbortController = null;
+      searchPendingQuery = "";
+      refreshSearchPanel(tab, { skipSummary: true });
+      return;
+    }
+    if (target.closest("[data-search-resummarize]")) {
+      tab.searchSummaryDirty = false;
+      refreshSearchPanel(tab);
+    }
+  });
   panelsEl.append(section);
   panelState.set(tab.id, { element: section });
   refreshSearchPanel(tab);
   return section;
 }
 
-function refreshSearchPanel(tab: TabState): void {
+function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = {}): void {
   const state = panelState.get(tab.id);
   if (!state) return;
   const query = tab.searchQuery?.trim() ?? "";
@@ -1028,21 +1424,39 @@ function refreshSearchPanel(tab: TabState): void {
   const countEl = state.element.querySelector<HTMLElement>("[data-search-count]");
   const localEl = state.element.querySelector<HTMLElement>("[data-search-local]");
   const summaryEl = state.element.querySelector<HTMLElement>("[data-search-summary]");
-  if (!queryEl || !countEl || !localEl || !summaryEl) return;
-  const refs = query ? retrieveMemory(query, conversations, undefined, 6) : [];
+  const webSection = state.element.querySelector<HTMLElement>("[data-search-web-section]");
+  const webEl = state.element.querySelector<HTMLElement>("[data-search-web]");
+  const webCount = state.element.querySelector<HTMLElement>("[data-search-web-count]");
+  const webDetail = state.element.querySelector<HTMLElement>("[data-search-web-detail]");
+  const filterEl = state.element.querySelector<HTMLElement>("[data-search-filters]");
+  if (!queryEl || !countEl || !localEl || !summaryEl || !webSection || !webEl || !webCount || !webDetail || !filterEl) return;
+  filterEl.innerHTML = searchFilterControlsHtml();
+  const filtered = filterConversations(conversations, searchFilters);
+  const refs = query ? retrieveMemory(query, filtered, undefined, 6) : [];
+  const filterCount = searchFilterCount(searchFilters);
+  const cacheKey = `${query}|${searchFilterSignature(searchFilters)}`;
   queryEl.textContent = query
-    ? `「${query}」· 先检索本地 ${conversations.length} 条记忆，再交给模型总结。`
+    ? filterCount > 0
+      ? `「${query}」· 本地筛选后 ${filtered.length}/${conversations.length} 条记忆，再交给模型总结。`
+      : `「${query}」· 先检索本地 ${conversations.length} 条记忆，再交给模型总结。本地筛选不产生额外费用。`
     : "在左上角搜索框输入关键词，回车开始检索；也可以直接点一条历史记录。";
-  countEl.textContent = query ? `${refs.length} 个片段` : "等待关键词";
+  countEl.textContent = query ? `${refs.length} 个片段${filterCount > 0 ? " · 已筛选" : ""}` : "等待关键词";
   localEl.innerHTML = refs.length
     ? refs
         .map((ref, refIndex) => {
           const conversation = conversations.find((item) => item.id === ref.conversationId);
-          const hitIndex = conversation?.messages.findIndex((message) =>
-            message.content.includes(ref.snippet.slice(0, 24)),
-          ) ?? -1;
+          // 旧索引没有 messageIndex 时才退回片段匹配；新索引由 memory.ts 精确给出。
+          const hitIndex =
+            ref.messageIndex ??
+            (conversation?.messages.findIndex((message) => message.content.includes(ref.snippet.slice(0, 24))) ??
+              -1);
           const platform = conversation ? platformLabel(conversation.platform) : "本地";
           const date = conversation ? formatDate(conversation.updatedAt) : "";
+          const model = conversation ? conversationModel(conversation) : "";
+          const category = conversation ? conversationCategory(conversation) : "";
+          const meta = [platform, model || UNLABELED_MODEL, category || UNCATEGORIZED_LABEL]
+            .filter(Boolean)
+            .join(" · ");
           // data-cite-index 与 AI 正文里的 [n] 角标一一对应。
           return `<button class="search-hit" type="button" data-cite-index="${refIndex + 1}" data-search-conversation="${escapeHtml(ref.conversationId)}" data-search-message="${hitIndex}">
             <span class="search-hit-index" aria-hidden="true">${String(refIndex + 1).padStart(2, "0")}</span>
@@ -1050,9 +1464,9 @@ function refreshSearchPanel(tab: TabState): void {
               <strong><span class="search-hit-bracket">[${refIndex + 1}]</span>${escapeHtml(ref.title)}</strong>
               <span class="search-hit-score">${ref.score.toFixed(2)}</span>
             </div>
-            <span class="search-hit-snippet">${escapeHtml(ref.snippet)}</span>
+            <span class="search-hit-snippet">${highlightSnippet(ref.snippet, query)}</span>
             <div class="search-hit-meta">
-              <span>${escapeHtml(platform)}</span>
+              <span>本地对话/记忆 · ${escapeHtml(meta)}</span>
               <span>${escapeHtml(date)}</span>
               <svg class="search-hit-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
             </div>
@@ -1060,22 +1474,41 @@ function refreshSearchPanel(tab: TabState): void {
         })
         .join("")
     : `<div class="search-empty-block">
-        <p>本地记忆里没有匹配片段。</p>
+        <p>${filterCount > 0 ? "当前筛选下没有匹配片段。" : "本地记忆里没有匹配片段。"}</p>
         <button class="button primary" type="button" data-action="ask-model">直接问模型</button>
       </div>`;
   if (!query) {
+    webSection.hidden = true;
+    webEl.innerHTML = "";
+    webDetail.hidden = true;
     summaryEl.innerHTML = `<p class="search-empty">输入一个较长的问题，自动触发本地检索与 AI 总结。</p>`;
     return;
+  }
+  // 网页来源是独立检索：非官方地址或能力未开时不显示入口，本地召回不受影响。
+  if (!searchWebEnabled() || !activeProvider()?.apiKey.trim()) {
+    webSection.hidden = true;
+    webEl.innerHTML = "";
+    webDetail.hidden = true;
+  } else {
+    webSection.hidden = false;
+    loadSearchWeb(tab, query, webEl, webCount, webDetail);
   }
   if (!activeProvider()?.apiKey.trim()) {
     summaryEl.innerHTML = `<p class="search-empty">配置模型 API 后，会在这里生成基于本地片段的总结。</p>`;
     return;
   }
-  // 同一 query 复用上次摘要：切回标签/重复刷新都不再发起付费请求。
-  if (tab.searchCachedQuery === query && tab.searchCachedHtml) {
+  // 筛选变化不自动重跑摘要：先展示提示，用户点按钮才产生模型费用。
+  if (options.skipSummary || tab.searchSummaryDirty) {
+    summaryEl.innerHTML = `<div class="search-empty-block search-summary-stale">
+      <p>筛选已更新。本地结果已重排，旧摘要不再对应当前筛选。</p>
+      <button class="button" type="button" data-search-resummarize>按当前筛选重新总结</button>
+    </div>`;
+    return;
+  }
+  // 同一 query + 同一筛选复用上次摘要：切回标签/重复刷新都不再发起付费请求。
+  if (tab.searchCachedKey === cacheKey && tab.searchCachedHtml) {
     summaryEl.innerHTML = tab.searchCachedHtml;
     hardenCodeBlocks(summaryEl);
-    bindCitationJump(summaryEl);
     return;
   }
   if (searchPendingQuery === query) return;
@@ -1086,34 +1519,28 @@ function refreshSearchPanel(tab: TabState): void {
   searchAbortController = controller;
   searchPendingQuery = query;
   summaryEl.innerHTML = `<div class="search-loading"><span class="typing-dots"><i></i><i></i><i></i></span> 正在阅读本地记忆并总结…</div>`;
-  const context = refs
-    .map((ref, index) => `[${index + 1}]《${ref.title}》\n${ref.snippet}`)
-    .join("\n\n");
   void completeOnce(
     activeApiConfig(),
     [
-      {
-        role: "system",
-        content:
-          "你是一个本地记忆搜索助手。请只依据用户提供的本地记忆片段回答搜索意图；如果片段不足，要明确说明，不要编造。" +
-          "只要用到了某条片段，就在对应句子末尾用 [1]、[2] 这样的编号标注出处，编号必须与片段编号一一对应；没用到的片段不要标注。" +
-          "输出简洁、可执行的中文总结。",
-      },
-      { role: "user", content: `搜索意图：${query}\n\n本地记忆：\n${context || "（无匹配）"}` },
+      { role: "system", content: SEARCH_SUMMARY_SYSTEM_PROMPT },
+      { role: "user", content: buildSearchSummaryContext(query, refs) },
     ],
     controller.signal,
   )
     .then((answer) => {
       if (seq !== searchRequestSeq) return;
       searchPendingQuery = "";
-      const html = answer.trim()
-        ? decorateCitations(renderMarkdown(answer), refs.length)
+      // 正文不出现 [1][2]：模型自己写进来的角标也在这里兜底删掉。
+      const clean = stripBracketCitations(answer).trim();
+      const html = clean
+        ? renderMarkdown(clean)
         : `<p class="search-empty">模型没有返回内容。</p>`;
       summaryEl.innerHTML = html;
       hardenCodeBlocks(summaryEl);
-      bindCitationJump(summaryEl);
       tab.searchCachedQuery = query;
+      tab.searchCachedKey = cacheKey;
       tab.searchCachedHtml = html;
+      tab.searchSummaryDirty = false;
     })
     .catch((error) => {
       if (seq !== searchRequestSeq) return;
@@ -1133,8 +1560,10 @@ function openIntentSearch(query: string): void {
   } else if (tab.searchQuery !== text) {
     // query 变了才作废缓存；同一 query 切回标签直接复用结果，不再付费请求。
     tab.searchCachedQuery = undefined;
+    tab.searchCachedKey = undefined;
     tab.searchCachedHtml = undefined;
     tab.searchQuery = text;
+    tab.searchSummaryDirty = false;
   }
   setActiveTab(tab.id);
 }
@@ -1153,6 +1582,7 @@ function createDraftTab(): void {
     title: "新对话",
     draft: true,
     inputDraft: "",
+    webSearch: settings.capabilities.webSearch,
   };
   tabs.push(tab);
   setActiveTab(tab.id);
@@ -1513,7 +1943,6 @@ function refreshConversationPanel(tab: TabState): void {
   const titleEl = state.element.querySelector<HTMLElement>("[data-conv-title]");
   const metaEl = state.element.querySelector<HTMLElement>("[data-conv-meta]");
   const hintEl = state.element.querySelector<HTMLElement>("[data-context-hint]");
-  const contextStatus = state.element.querySelector<HTMLElement>("[data-context-status]");
   const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
   if (!titleEl || !metaEl || !hintEl || !badgeEl) return;
   const inheritWarning = state.element.querySelector<HTMLElement>("[data-inherit-warning]");
@@ -1539,15 +1968,6 @@ function refreshConversationPanel(tab: TabState): void {
   renderConversationOutline(tab, conversation, state.element);
 
   const chars = conversation ? totalChars(conversation) : 0;
-  const hasContext = Boolean(conversation && conversation.messages.length > 0);
-  if (contextStatus) {
-    contextStatus.hidden = !hasContext;
-    contextStatus.innerHTML = hasContext
-      ? `<span class="context-status-dot"></span>上下文已连接（最近 ${Math.min(10, conversation!.messages.length)} 条）${
-          summaryMode.has(tab.id) ? `<span class="context-status-mode">摘要模式</span>` : ""
-        }`
-      : "";
-  }
   hintEl.hidden = chars <= 8000 || summaryMode.has(tab.id);
   const status = state.element.querySelector<HTMLElement>("[data-stream-status]");
   if (status && streamingTabId !== tab.id) {
@@ -1631,7 +2051,9 @@ async function deleteCurrentConversation(tabId: string): Promise<void> {
   await reloadConversations(false);
   sidebar.renderList();
   refreshDashboard();
-  setActiveTab(DASHBOARD_TAB);
+  const remaining = tabs.find((item) => item.kind === "conversation");
+  if (remaining) setActiveTab(remaining.id);
+  else openView("dashboard");
   renderTabs();
   void updateTrashCount();
   refreshMobileTrashCount();
@@ -1740,6 +2162,230 @@ function copyMessageAt(tabId: string, index: number): void {
     () => showToast("已复制到剪贴板"),
     () => showToast("复制失败", "error"),
   );
+}
+
+/** 朗读只支持助手消息；状态在 main，操作栏只负责渲染按钮。 */
+function speechMessageElement(tabId: string, index: number): HTMLElement | undefined {
+  return panelState
+    .get(tabId)
+    ?.element.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`) ?? undefined;
+}
+
+function clearSpeechScrollGuard(): void {
+  speechScrollCleanup?.();
+  speechScrollCleanup = null;
+}
+
+function armSpeechScrollGuard(tabId: string): void {
+  clearSpeechScrollGuard();
+  const scroller = panelState.get(tabId)?.element.querySelector<HTMLElement>(".conv-scroll");
+  if (!scroller) return;
+  const markScrolled = (): void => {
+    speechAutoScroll = false;
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    if (["PageUp", "PageDown", "ArrowUp", "ArrowDown", "Home", "End", " "].includes(event.key)) {
+      markScrolled();
+    }
+  };
+  scroller.addEventListener("wheel", markScrolled, { passive: true });
+  scroller.addEventListener("touchmove", markScrolled, { passive: true });
+  scroller.addEventListener("keydown", onKey);
+  speechScrollCleanup = () => {
+    scroller.removeEventListener("wheel", markScrolled);
+    scroller.removeEventListener("touchmove", markScrolled);
+    scroller.removeEventListener("keydown", onKey);
+  };
+}
+
+function syncSpeechUi(): void {
+  const state = speechPlayer?.playbackState ?? "idle";
+  document.querySelectorAll<HTMLElement>(".message-actions .speech-stop").forEach((button) => {
+    button.hidden = true;
+  });
+  document.querySelectorAll<HTMLElement>(".message-actions .speech-retry").forEach((button) => {
+    button.hidden = true;
+  });
+  document.querySelectorAll<HTMLElement>(".message.is-speaking").forEach((message) => {
+    message.classList.remove("is-speaking");
+  });
+  document.querySelectorAll<HTMLElement>('[data-action="speak-message"]').forEach((button) => {
+    button.setAttribute("aria-pressed", "false");
+    button.title = "朗读这条回复";
+  });
+
+  const active = speechActive;
+  if (active && state !== "idle") {
+    const message = speechMessageElement(active.tabId, active.index);
+    if (message) {
+      message.classList.add("is-speaking");
+      const stopButton = message.querySelector<HTMLElement>(".speech-stop");
+      if (stopButton) stopButton.hidden = false;
+      const speakButton = message.querySelector<HTMLElement>('[data-action="speak-message"]');
+      if (speakButton) {
+        speakButton.setAttribute("aria-pressed", state === "playing" ? "true" : "false");
+        speakButton.title = state === "paused" ? "继续朗读" : "暂停朗读";
+      }
+    }
+  } else {
+    chatArea.clearSpeechHighlight();
+  }
+
+  if (speechFailure) {
+    const message = speechMessageElement(speechFailure.tabId, speechFailure.index);
+    const retryButton = message?.querySelector<HTMLElement>(".speech-retry");
+    if (retryButton) retryButton.hidden = false;
+  }
+}
+
+function stopSpeech(): void {
+  speechToken += 1;
+  speechPlayer?.stop();
+  speechActive = null;
+  speechFailure = null;
+  clearSpeechScrollGuard();
+  chatArea.clearSpeechHighlight();
+  syncSpeechUi();
+}
+
+function speechMessageAt(tabId: string, index: number): UniversalMessage | undefined {
+  const tab = tabs.find((item) => item.id === tabId);
+  return tab ? getConversation(tab)?.messages[index] : undefined;
+}
+
+async function runSpeechPlayback(
+  player: SpeechPlayer,
+  tabId: string,
+  index: number,
+  segments: string[],
+  cachePrefix: string,
+  startIndex: number,
+  token: number,
+): Promise<void> {
+  speechAutoScroll = true;
+  speechFailure = null;
+  speechActive = { tabId, index };
+  armSpeechScrollGuard(tabId);
+  syncSpeechUi();
+  try {
+    await player.play(
+      segments,
+      cachePrefix,
+      {
+        onState: (state) => {
+          if (speechToken !== token) return;
+          if (state === "idle") {
+            speechActive = null;
+            clearSpeechScrollGuard();
+            chatArea.clearSpeechHighlight();
+          }
+          syncSpeechUi();
+        },
+        onSegment: (segmentIndex) => {
+          if (speechToken !== token) return;
+          chatArea.highlightSpeechSegment(
+            tabId,
+            index,
+            segments[segmentIndex] ?? "",
+            speechAutoScroll,
+          );
+        },
+        onError: (error, failedIndex) => {
+          if (speechToken !== token) return;
+          speechFailure = { tabId, index, segments, cachePrefix, failedIndex };
+        },
+      },
+      startIndex,
+    );
+  } catch (error) {
+    if (speechToken !== token) return;
+    speechActive = null;
+    clearSpeechScrollGuard();
+    chatArea.clearSpeechHighlight();
+    speechPlayer?.stop();
+    syncSpeechUi();
+    const failed = speechFailure as SpeechFailure | null;
+    const suffix = failed
+      ? `；已停在第 ${failed.failedIndex + 1} 段，可点重试`
+      : "";
+    showToast(`${apiErrorText(error)}${suffix}`, "error");
+  }
+}
+
+async function speakMessageAt(tabId: string, index: number): Promise<void> {
+  if (speechActive?.tabId === tabId && speechActive.index === index && speechPlayer) {
+    const state = speechPlayer.playbackState;
+    if (state === "playing") {
+      speechPlayer.pause();
+      syncSpeechUi();
+      return;
+    }
+    if (state === "paused") {
+      speechPlayer.resume();
+      syncSpeechUi();
+      return;
+    }
+  }
+  stopSpeech();
+  const token = speechToken;
+
+  const message = speechMessageAt(tabId, index);
+  if (!message || message.role !== "assistant") {
+    showToast("只有助手回复可以朗读", "error");
+    return;
+  }
+  const text = message.content.trim();
+  if (!text) {
+    showToast("这条回复没有可朗读的文本", "error");
+    return;
+  }
+  const config = activeApiConfig();
+  if (!config.apiKey.trim()) {
+    showToast("请先在设置中填写 API Key", "error");
+    openSettings();
+    return;
+  }
+
+  try {
+    speechModulePromise ??= import("./tts");
+    const tts = await speechModulePromise;
+    const segments = tts.splitSpeechSegments(text);
+    if (segments.length === 0) {
+      showToast("这条回复没有可朗读的文本", "error");
+      return;
+    }
+    const voice = settings.capabilities.voiceId;
+    if (speechToken !== token) return;
+    const player = speechPlayer ?? new tts.SpeechPlayer((segmentText, signal) =>
+      tts.synthesizeSpeech(activeApiConfig(), segmentText, settings.capabilities.voiceId, signal),
+    );
+    speechPlayer = player;
+    await runSpeechPlayback(
+      player,
+      tabId,
+      index,
+      segments,
+      `${tabId}:${message.id}:${voice}`,
+      0,
+      token,
+    );
+  } catch (error) {
+    if (speechToken !== token) return;
+    stopSpeech();
+    showToast(apiErrorText(error), "error");
+  }
+}
+
+async function retrySpeechAt(tabId: string, index: number): Promise<void> {
+  const failure = speechFailure;
+  if (!failure || failure.tabId !== tabId || failure.index !== index || !speechPlayer) return;
+  const player = speechPlayer;
+  const segments = failure.segments;
+  const cachePrefix = failure.cachePrefix;
+  const startIndex = failure.failedIndex;
+  stopSpeech();
+  const token = speechToken;
+  await runSpeechPlayback(player, tabId, index, segments, cachePrefix, startIndex, token);
 }
 
 /** 消息级多选：按索引拼接选中消息的正文并复制。 */
@@ -1913,6 +2559,7 @@ function renderProviderList(): void {
             ${provider.id === activeId ? `<span class="provider-active-badge">当前使用</span>` : ""}
           </div>
           <span class="provider-meta">${escapeHtml(presetInfo(provider.preset).label)} · ${escapeHtml(provider.model)}</span>
+          <span class="provider-params">温度 ${provider.temperature} · Top P ${provider.topP} · 输出 ${provider.maxTokens || "默认"} · 上下文 ${provider.contextTokens || "默认"}</span>
           <span class="provider-url">${escapeHtml(provider.baseUrl)}</span>
         </div>
         <div class="provider-actions">
@@ -1928,6 +2575,26 @@ function switchProvider(id: string, notify = true): void {
   const provider = settings.providers.find((item) => item.id === id);
   if (!provider) return;
   settings.activeProviderId = id;
+  // 切到不支持思考的模型时清掉会话级开启状态，避免入口灰显却仍记录为开。
+  if (!(isDeepSeekEndpoint(provider.baseUrl) && modelSupportsThinking(provider.model))) {
+    for (const tab of tabs) tab.thinking = false;
+  }
+  // 切到不支持图像的模型/服务商时清空已选图，并说明原因；切回支持模型入口立即恢复。
+  const gate = imageGateReason({
+    providerSupports: isDeepSeekEndpoint(provider.baseUrl),
+    modelSupports: modelSupportsVision(provider.model),
+    visionEnabled: settings.capabilities.vision === true,
+  });
+  if (gate !== "ok") {
+    let cleared = false;
+    for (const tab of tabs) {
+      if (tab.pendingImages?.length) {
+        tab.pendingImages = [];
+        cleared = true;
+      }
+    }
+    if (cleared && notify) showToast(imageGateText(gate), "info");
+  }
   saveSettings();
   renderProviderList();
   refreshAllConversationPanels();
@@ -1942,6 +2609,59 @@ function applyPresetDefaults(preset: ProviderPreset): void {
   if (!providerAlias.value.trim()) providerAlias.value = info.label;
 }
 
+function fillModelParameterInputs(parameters: ModelParameters): void {
+  providerTemperature.value = String(parameters.temperature);
+  providerTopP.value = String(parameters.topP);
+  providerMaxTokens.value = String(parameters.maxTokens);
+  providerContextTokens.value = String(parameters.contextTokens);
+}
+
+function readModelParameterInputs(): ModelParameters {
+  return normalizeModelParameters({
+    temperature: providerTemperature.value,
+    topP: providerTopP.value,
+    maxTokens: providerMaxTokens.value,
+    contextTokens: providerContextTokens.value,
+  });
+}
+
+function updateModelParamsSummary(details: HTMLDetailsElement): void {
+  const summary = details.querySelector<HTMLElement>("[data-model-params-summary]");
+  if (!summary) return;
+  const parameters = readModelParameterInputs();
+  const output = parameters.maxTokens > 0 ? String(parameters.maxTokens) : "服务端默认";
+  const context = parameters.contextTokens > 0 ? String(parameters.contextTokens) : "不裁剪";
+  summary.textContent = `温度 ${parameters.temperature} · Top P ${parameters.topP} · 输出 ${output} · 上下文 ${context}`;
+  summary.title = summary.textContent;
+}
+
+/**
+ * 参数解释只渲染一次：桌面与移动共用同一份文案模块，
+ * 避免两套弹窗各写一段、改口径时漏掉一处。
+ */
+function renderModelParamHints(): void {
+  document.querySelectorAll<HTMLElement>("[data-model-params-intro]").forEach((element) => {
+    element.textContent = MODEL_PARAMETER_INTRO;
+  });
+  document.querySelectorAll<HTMLElement>("[data-model-param-hint]").forEach((element) => {
+    const key = element.dataset.modelParamHint as ModelParameterKey | undefined;
+    if (!key) return;
+    element.textContent = hintFor(key).summary;
+  });
+  document.querySelectorAll<HTMLElement>("[data-model-param-range]").forEach((element) => {
+    const key = element.dataset.modelParamRange as ModelParameterKey | undefined;
+    if (!key) return;
+    element.textContent = `（${rangeLabel(key)}）`;
+  });
+  const details = document.querySelector<HTMLElement>("[data-model-param-details]");
+  if (details) {
+    details.innerHTML = MODEL_PARAMETER_HINTS.map(
+      (hint) =>
+        `<li><strong>${escapeHtml(hint.label)}</strong>（${rangeLabel(hint.key)}）：${escapeHtml(hint.summary)}${escapeHtml(hint.detail)}${hint.zeroMeaning ? `${escapeHtml(hint.zeroMeaning)}。` : ""}</li>`,
+    ).join("");
+  }
+}
+
 function openProviderEditor(providerId?: string): void {
   editingProviderId = providerId ?? null;
   const provider = providerId ? settings.providers.find((item) => item.id === providerId) : undefined;
@@ -1951,9 +2671,16 @@ function openProviderEditor(providerId?: string): void {
   providerBase.value = provider?.baseUrl ?? PROVIDER_PRESETS.deepseek.baseUrl;
   providerKey.value = provider?.apiKey ?? "";
   providerModel.value = provider?.model ?? PROVIDER_PRESETS.deepseek.model;
+  fillModelParameterInputs(normalizeModelParameters(provider ?? DEFAULT_MODEL_PARAMETERS));
   providerTestStatus.textContent = "";
   providerTestStatus.className = "settings-status";
   (document.getElementById("provider-modal-title") as HTMLElement).textContent = provider ? "编辑模型提供商" : "添加模型提供商";
+  const paramsDetails = providerModal.querySelector<HTMLDetailsElement>("details[data-model-params]");
+  if (paramsDetails) {
+    paramsDetails.open = window.innerHeight >= 860;
+    updateModelParamsSummary(paramsDetails);
+    paramsDetails.ontoggle = () => updateModelParamsSummary(paramsDetails);
+  }
   providerModal.classList.remove("hidden");
   window.setTimeout(() => providerAlias.focus(), 40);
 }
@@ -1980,6 +2707,7 @@ function readProviderDraft(): ProviderConfig | null {
     baseUrl,
     apiKey,
     model,
+    ...readModelParameterInputs(),
     enabled: true,
     status: providerDraftStatus,
     lastTestedAt: providerDraftStatus === "unknown" ? undefined : Date.now(),
@@ -2028,10 +2756,23 @@ async function deleteProvider(providerId: string): Promise<void> {
     return;
   }
   settings.providers = settings.providers.filter((item) => item.id !== providerId);
-  if (settings.activeProviderId === providerId) settings.activeProviderId = settings.providers[0]?.id ?? null;
-  saveSettings();
-  renderProviderList();
-  refreshAllConversationPanels();
+  const deletedActive = settings.activeProviderId === providerId;
+  if (deletedActive) {
+    settings.activeProviderId = null;
+    const next = settings.providers.find((item) => item.enabled)?.id;
+    // 走 switchProvider，让思考开关与图片门控跟着新模型一起收敛；
+    // 直接改 activeProviderId 会把上一个模型的能力状态留在会话里。
+    if (next) switchProvider(next, false);
+    else {
+      saveSettings();
+      renderProviderList();
+      refreshAllConversationPanels();
+    }
+  } else {
+    saveSettings();
+    renderProviderList();
+    refreshAllConversationPanels();
+  }
   showToast(`已删除 ${providerLabel(provider)}`);
 }
 
@@ -2132,7 +2873,8 @@ function switchShell(kind: ShellKind): void {
   if (kind === "mobile") {
     const insightsPage = document.getElementById("mobile-insights");
     if (insightsPage) insights.mountMobile(insightsPage);
-    setMobileView(activeTabId === DASHBOARD_TAB ? "chats" : "conversation");
+    if (activeTabId === DASHBOARD_TAB) openMobileInsights();
+    else setMobileView("conversation");
     renderMobileHome();
   } else {
     // 桌面壳不保留移动空态节点，避免脱离 data-shell 作用域后裸奔。
@@ -2265,6 +3007,60 @@ async function doExportBackup(): Promise<void> {
     showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, "error");
   }
 }
+
+async function exportSettingsFile(): Promise<void> {
+  try {
+    const now = new Date();
+    const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, "0")}${String(now.getDate()).padStart(2, "0")}_${String(now.getHours()).padStart(2, "0")}${String(now.getMinutes()).padStart(2, "0")}`;
+    const name = `AIMemory_Settings_${stamp}.json`;
+    const json = JSON.stringify(buildPortableSettings(settings, now), null, 2);
+    if (isTauriRuntime()) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const { writeTextFile } = await import("@tauri-apps/plugin-fs");
+      const path = await save({ defaultPath: name, filters: [{ name: "设置文件", extensions: ["json"] }] });
+      if (!path) return;
+      await writeTextFile(path, json);
+      showToast(`设置已导出到：${path}`);
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = name;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("设置已导出（不含 API Key）");
+  } catch (error) {
+    showToast(`导出设置失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+async function importSettingsFile(file: File): Promise<void> {
+  try {
+    const parsed = parsePortableSettings(await file.text());
+    const importedCount = parsed.settings.providers.length;
+    const preview = previewPortableSettings(settings, parsed);
+    const confirmed = await confirmAction({
+      title: "导入设置",
+      message: `${formatPortableSettingsPreview(preview)}\n确定继续？`,
+      confirmLabel: "导入设置",
+    });
+    if (!confirmed) return;
+    settings = normalizeSettings(mergePortableSettings(settings, parsed));
+    saveSettings();
+    applyTheme();
+    applyVisualAttributes();
+    renderProviderList();
+    refreshMobileProviderList?.();
+    renderCapabilitySettings();
+    updateModelBadge();
+    updateProviderSelects();
+    showToast(`已导入 ${importedCount} 个模型；请检查 Key 是否已填写`, "success");
+  } catch (error) {
+    showToast(`导入设置失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
 
 async function exportAllMemories(format: ExportFormat): Promise<void> {
   if (conversations.length === 0) {
@@ -2452,16 +3248,33 @@ async function closeLanSync(): Promise<void> {
   document.getElementById("lan-sync-modal")?.classList.add("hidden");
 }
 
-let settingsGroup: "account" | "data" | "access" | "appearance" = "account";
+let settingsGroup: "account" | "model" | "data" | "appearance" = "appearance";
 
 function setSettingsGroup(group: string): void {
-  settingsGroup = (["account", "data", "access", "appearance"].includes(group) ? group : "account") as typeof settingsGroup;
+  settingsGroup = (["account", "model", "data", "appearance"].includes(group) ? group : "appearance") as typeof settingsGroup;
   document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
     button.classList.toggle("is-active", button.dataset.settingsGroup === settingsGroup);
   });
   document.querySelectorAll<HTMLElement>("[data-settings-section]").forEach((section) => {
     section.hidden = section.dataset.settingsSection !== settingsGroup;
   });
+  document.querySelectorAll<HTMLElement>("[data-mobile-settings-group]").forEach((section) => {
+    section.hidden = section.dataset.mobileSettingsGroup !== settingsGroup;
+  });
+  document.querySelectorAll<HTMLElement>("[data-mobile-settings-group-target]").forEach((button) => {
+    const active = button.dataset.mobileSettingsGroupTarget === settingsGroup;
+    button.classList.toggle("is-active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  // 手机设置页是一整页滚动容器；切分组后必须回到顶部，否则会停在上一个分组的中段。
+  // 桌面设置面板同理，长分组滚到底后切组会看不到新分组标题。
+  if (isMobileLayout()) {
+    const page = document.getElementById("mobile-settings");
+    if (page && !page.hidden) page.scrollTop = 0;
+  } else {
+    const panel = document.querySelector<HTMLElement>(".settings-panel");
+    if (panel) panel.scrollTop = 0;
+  }
 }
 
 function renderSettingsUsage(): void {
@@ -2488,6 +3301,38 @@ function renderSettingsUsage(): void {
         )
         .join("")}
     </div>`;
+}
+
+/** 语音能力卡：自动朗读默认关闭；音色只影响后续新合成。 */
+function renderCapabilitySettings(): void {
+  const autoRead = settings.capabilities.autoRead;
+  document.querySelectorAll<HTMLButtonElement>('[data-action="toggle-auto-read"]').forEach((button) => {
+    button.classList.toggle("is-on", autoRead);
+    button.setAttribute("aria-checked", String(autoRead));
+    const label = button.querySelector<HTMLElement>("[data-auto-read-label]");
+    if (label) label.textContent = autoRead ? "开启" : "关闭";
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-action="toggle-capability"]').forEach((button) => {
+    const key = button.dataset.capability;
+    const on =
+      key === "webSearch"
+        ? settings.capabilities.webSearch
+        : key === "vision"
+          ? settings.capabilities.vision
+          : key === "ocr"
+            ? settings.capabilities.ocr
+            : key === "asr"
+              ? settings.capabilities.asr
+              : false;
+    const known = key === "webSearch" || key === "vision" || key === "ocr" || key === "asr";
+    button.classList.toggle("is-on", known && on);
+    button.setAttribute("aria-checked", String(known && on));
+    const label = button.querySelector<HTMLElement>("[data-capability-label]");
+    if (label) label.textContent = known && on ? "开启" : "关闭";
+  });
+  document.querySelectorAll<HTMLSelectElement>("[data-voice-id]").forEach((select) => {
+    select.value = settings.capabilities.voiceId;
+  });
 }
 
 async function refreshSettingsLicense(): Promise<void> {
@@ -2629,34 +3474,73 @@ function openSettingsTab(): void {
     tab = { id: "settings", kind: "settings", title: "设置" };
     tabs.push(tab);
   }
+  renderCapabilitySettings();
   setActiveTab(tab.id);
 }
 
-let wallpaperPreviewUrl: string | null = null;
+let wallpaperTab: "builtin" | "upload" = "builtin";
+let wallpaperLibrary: WallpaperThumbView[] = [];
+let wallpaperThumbUrls: string[] = [];
 let wallpaperNotice = "";
+let wallpaperBusy = false;
+let wallpaperQueueTimer = 0;
+let wallpaperQueueDeadline = 0;
+let wallpaperQueueRemaining = 0;
+let wallpaperDrag: { id: string; from: number; to: number; pointerId: number } | null = null;
+let suppressWallpaperQueueClickUntil = 0;
+
+function wallpaperSummaryText(wallpaper: WallpaperSettings): string {
+  if (wallpaper.mode === "off") return "已关闭，不显示壁纸";
+  const mode = wallpaper.mode === "native" ? "原生" : "轻透";
+  return `当前：${mode} · 浅色雾层 ${wallpaper.veilLight}% · 深色遮罩 ${wallpaper.veilDark}%`;
+}
 
 function renderWallpaperSettings(): void {
   const legacy = document.documentElement.dataset.visual === "legacy";
+  const wallpaper = settings.appearance.wallpaper;
   for (const host of document.querySelectorAll<HTMLElement>("[data-wallpaper-settings]")) {
     host.innerHTML = wallpaperSettingsHtml({
-      settings: settings.appearance.wallpaper,
-      previewUrl: wallpaperPreviewUrl,
+      settings: wallpaper,
+      tab: wallpaperTab,
+      library: wallpaperLibrary,
+      activeImageId: wallpaper.source === "upload" ? wallpaper.imageId : undefined,
       message: legacy ? "旧视觉不支持壁纸" : wallpaperNotice,
       disabled: legacy,
+      busy: wallpaperBusy,
     });
   }
+  syncWallpaperHeaderToggle();
 }
 
-async function refreshWallpaperPreview(): Promise<void> {
-  const wallpaper = settings.appearance.wallpaper;
-  let nextUrl: string | null = null;
-  if (wallpaper.source === "upload" && wallpaper.imageId) {
-    const record = await readWallpaper();
-    if (record && record.id === wallpaper.imageId) nextUrl = URL.createObjectURL(record.blob);
+async function refreshWallpaperLibrary(): Promise<void> {
+  let thumbs = await listWallpaperThumbs();
+  if (thumbs.length === 0) {
+    // v1 -> v2 迁移：旧记录只有全图，没有 thumbs；首次进入设置页补生成。
+    const records = await listWallpaperRecords();
+    for (const record of records) {
+      try {
+        const thumbBlob = record.thumb ?? (await makeWallpaperThumb(record.blob));
+        await writeWallpaperThumb({
+          id: record.id,
+          name: record.name,
+          width: record.width,
+          height: record.height,
+          createdAt: record.createdAt,
+          blob: thumbBlob,
+        });
+      } catch {
+        /* 单张补图失败不阻塞其余图片。 */
+      }
+    }
+    thumbs = await listWallpaperThumbs();
   }
-  const oldUrl = wallpaperPreviewUrl;
-  wallpaperPreviewUrl = nextUrl;
-  if (oldUrl) window.setTimeout(() => URL.revokeObjectURL(oldUrl), 100);
+  for (const url of wallpaperThumbUrls) window.setTimeout(() => URL.revokeObjectURL(url), 100);
+  wallpaperThumbUrls = [];
+  wallpaperLibrary = thumbs.map((thumb) => {
+    const url = URL.createObjectURL(thumb.blob);
+    wallpaperThumbUrls.push(url);
+    return { id: thumb.id, name: thumb.name, url };
+  });
   renderWallpaperSettings();
 }
 
@@ -2668,67 +3552,296 @@ async function applyWallpaperSettings(): Promise<void> {
   }
   const result = await applyWallpaper(settings.appearance.wallpaper).catch(() => null);
   if (result?.fallback) {
-    wallpaperNotice = "自定义壁纸丢失或壁纸库不可用，已回退内置纹理";
+    wallpaperNotice = "自定义壁纸丢失或壁纸库不可用，已回退到内置壁纸";
   }
   renderWallpaperSettings();
 }
 
 function updateWallpaper(patch: Partial<WallpaperSettings>): void {
-  const next = normalizeWallpaperSettings({ ...settings.appearance.wallpaper, ...patch });
-  settings.appearance.wallpaper = next;
+  settings.appearance.wallpaper = normalizeWallpaperSettings({ ...settings.appearance.wallpaper, ...patch });
   wallpaperNotice = "";
   saveSettings();
+  syncWallpaperQueue();
   void applyWallpaperSettings();
-  void refreshWallpaperPreview();
 }
 
-async function handleWallpaperUpload(file: File): Promise<void> {
+function wallpaperQueueShouldRun(): boolean {
+  const wallpaper = settings.appearance.wallpaper;
+  return (
+    wallpaper.mode !== "off" &&
+    wallpaper.source === "upload" &&
+    wallpaper.queueEnabled &&
+    wallpaper.queue.length > 1
+  );
+}
+
+function syncWallpaperQueue(): void {
+  if (wallpaperQueueTimer) {
+    window.clearTimeout(wallpaperQueueTimer);
+    wallpaperQueueTimer = 0;
+  }
+  const wallpaper = settings.appearance.wallpaper;
+  if (!wallpaperQueueShouldRun()) {
+    wallpaperQueueRemaining = 0;
+    return;
+  }
+  const currentIndex = wallpaper.imageId ? wallpaper.queue.indexOf(wallpaper.imageId) : -1;
+  if (currentIndex >= 0 && currentIndex !== wallpaper.queueIndex) {
+    settings.appearance.wallpaper.queueIndex = currentIndex;
+    saveSettings();
+  }
+  scheduleWallpaperQueue(wallpaper.queueDurationMin * 60_000);
+}
+
+function scheduleWallpaperQueue(delayMs: number): void {
+  if (wallpaperQueueTimer) window.clearTimeout(wallpaperQueueTimer);
+  const delay = Math.max(0, delayMs);
+  wallpaperQueueDeadline = Date.now() + delay;
+  wallpaperQueueRemaining = 0;
+  wallpaperQueueTimer = window.setTimeout(() => {
+    wallpaperQueueTimer = 0;
+    advanceWallpaperQueue();
+  }, delay);
+}
+
+function pauseWallpaperQueue(): void {
+  if (!wallpaperQueueTimer) return;
+  wallpaperQueueRemaining = Math.max(0, wallpaperQueueDeadline - Date.now());
+  window.clearTimeout(wallpaperQueueTimer);
+  wallpaperQueueTimer = 0;
+}
+
+function resumeWallpaperQueue(): void {
+  if (!wallpaperQueueShouldRun() || wallpaperQueueTimer) return;
+  if (wallpaperQueueRemaining > 0) {
+    scheduleWallpaperQueue(wallpaperQueueRemaining);
+  } else {
+    advanceWallpaperQueue();
+  }
+}
+
+function applyWallpaperQueueIndex(index: number): void {
+  const wallpaper = settings.appearance.wallpaper;
+  const id = wallpaper.queue[index];
+  if (!id) return;
+  settings.appearance.wallpaper = normalizeWallpaperSettings({
+    ...wallpaper,
+    source: "upload",
+    imageId: id,
+    queueIndex: index,
+    mode: wallpaper.mode === "off" ? "soft" : wallpaper.mode,
+  });
+  saveSettings();
+  void applyWallpaperSettings();
+}
+
+function advanceWallpaperQueue(): void {
+  const wallpaper = settings.appearance.wallpaper;
+  if (!wallpaper.queueEnabled || wallpaper.queue.length <= 1) return;
+  applyWallpaperQueueIndex(nextQueueIndex(wallpaper.queueIndex, wallpaper.queue.length));
+  scheduleWallpaperQueue(wallpaper.queueDurationMin * 60_000);
+}
+
+function startWallpaperQueuePlayback(): void {
+  const wallpaper = settings.appearance.wallpaper;
+  if (wallpaper.queueEnabled && wallpaper.queue.length > 0 && wallpaper.mode !== "off") {
+    const currentIndex = wallpaper.imageId ? wallpaper.queue.indexOf(wallpaper.imageId) : -1;
+    const start = currentIndex >= 0 ? currentIndex : clampQueueIndex(wallpaper.queueIndex, wallpaper.queue.length);
+    if (currentIndex < 0) applyWallpaperQueueIndex(start);
+  }
+  syncWallpaperQueue();
+}
+
+/** 只重置壁纸设置，不删除用户图库。 */
+function resetWallpaperEffects(): void {
+  settings.appearance.wallpaper = { ...DEFAULT_WALLPAPER_SETTINGS };
   wallpaperNotice = "";
+  saveSettings();
+  syncWallpaperQueue();
+  void applyWallpaperSettings();
+}
+
+async function handleWallpaperUploads(files: File[]): Promise<void> {
+  if (files.length === 0) return;
+  wallpaperNotice = "";
+  wallpaperBusy = true;
+  wallpaperTab = "upload";
   renderWallpaperSettings();
+  let lastImageId: string | null = null;
+  let added = 0;
   try {
-    const compressed = await compressWallpaper(file);
-    await writeWallpaper({
-      id: compressed.id,
-      name: compressed.name,
-      mime: compressed.mime,
-      width: compressed.width,
-      height: compressed.height,
-      createdAt: Date.now(),
-      blob: compressed.blob,
-    });
-    updateWallpaper({
-      source: "upload",
-      imageId: compressed.id,
-      mode: settings.appearance.wallpaper.mode === "off" ? "soft" : settings.appearance.wallpaper.mode,
-    });
-  } catch (error) {
-    wallpaperNotice =
-      error instanceof WallpaperImageError
-        ? error.message
-        : error instanceof Error
-          ? error.message
-          : "壁纸保存失败，请重试";
+    for (const file of files) {
+      try {
+        const compressed = await compressWallpaper(file);
+        await writeWallpaper({
+          id: compressed.id,
+          name: compressed.name,
+          mime: compressed.mime,
+          width: compressed.width,
+          height: compressed.height,
+          createdAt: Date.now(),
+          blob: compressed.blob,
+          thumb: compressed.thumbBlob,
+        });
+        const wallpaper = settings.appearance.wallpaper;
+        settings.appearance.wallpaper = normalizeWallpaperSettings({
+          ...wallpaper,
+          queue: addQueueItem(wallpaper.queue, compressed.id),
+          queueIndex: wallpaper.queue.length,
+          source: "upload",
+          imageId: compressed.id,
+          mode: wallpaper.mode === "off" ? "soft" : wallpaper.mode,
+        });
+        lastImageId = compressed.id;
+        added += 1;
+      } catch (error) {
+        wallpaperNotice =
+          error instanceof WallpaperImageError
+            ? error.message
+            : error instanceof Error
+              ? error.message
+              : "壁纸保存失败，请重试";
+      }
+    }
+    if (added > 0) {
+      const wallpaper = settings.appearance.wallpaper;
+      const index = lastImageId ? wallpaper.queue.indexOf(lastImageId) : -1;
+      settings.appearance.wallpaper = normalizeWallpaperSettings({
+        ...wallpaper,
+        queueIndex: index >= 0 ? index : wallpaper.queueIndex,
+      });
+      saveSettings();
+      await refreshWallpaperLibrary();
+      void applyWallpaperSettings();
+      syncWallpaperQueue();
+      wallpaperNotice = `已添加 ${added} 张自定义壁纸。`;
+    }
+  } finally {
+    wallpaperBusy = false;
     renderWallpaperSettings();
   }
 }
 
-async function removeWallpaper(): Promise<void> {
-  const current = settings.appearance.wallpaper;
+async function removeWallpaperImage(id: string): Promise<void> {
+  const wallpaper = settings.appearance.wallpaper;
+  const index = wallpaper.queue.indexOf(id);
   try {
-    await deleteWallpaper();
+    await deleteWallpaper(id);
   } catch {
-    /* 删除失败不阻塞设置回退；下次写入会按单条约束清理。 */
+    wallpaperNotice = "删除失败，请稍后重试";
+    renderWallpaperSettings();
+    return;
   }
-  updateWallpaper({ source: "builtin", imageId: undefined, builtinId: current.builtinId ?? "paper" });
+  let nextQueue = wallpaper.queue;
+  let nextIndex = wallpaper.queueIndex;
+  if (index >= 0) {
+    const removed = removeQueueItem(wallpaper.queue, index, wallpaper.queueIndex);
+    nextQueue = removed.queue;
+    nextIndex = removed.index;
+  }
+  const removedCurrent = wallpaper.imageId === id;
+  if (removedCurrent && nextQueue.length > 0) {
+    settings.appearance.wallpaper = normalizeWallpaperSettings({
+      ...wallpaper,
+      queue: nextQueue,
+      queueIndex: nextIndex,
+      imageId: nextQueue[nextIndex],
+      source: "upload",
+    });
+  } else if (removedCurrent) {
+    settings.appearance.wallpaper = normalizeWallpaperSettings({
+      ...wallpaper,
+      queue: nextQueue,
+      queueIndex: nextIndex,
+      source: "builtin",
+      imageId: undefined,
+      queueEnabled: false,
+    });
+  } else {
+    settings.appearance.wallpaper = normalizeWallpaperSettings({
+      ...wallpaper,
+      queue: nextQueue,
+      queueIndex: nextIndex,
+    });
+  }
+  saveSettings();
+  await refreshWallpaperLibrary();
+  syncWallpaperQueue();
+  void applyWallpaperSettings();
+}
+
+function selectWallpaperImage(id: string): void {
+  const wallpaper = settings.appearance.wallpaper;
+  const index = wallpaper.queue.indexOf(id);
+  settings.appearance.wallpaper = normalizeWallpaperSettings({
+    ...wallpaper,
+    source: "upload",
+    imageId: id,
+    queueIndex: index >= 0 ? index : wallpaper.queueIndex,
+    mode: wallpaper.mode === "off" ? "soft" : wallpaper.mode,
+  });
+  saveSettings();
+  syncWallpaperQueue();
+  void applyWallpaperSettings();
+}
+
+function removeWallpaperQueueItem(id: string): void {
+  const wallpaper = settings.appearance.wallpaper;
+  const index = wallpaper.queue.indexOf(id);
+  if (index < 0) return;
+  const removed = removeQueueItem(wallpaper.queue, index, wallpaper.queueIndex);
+  const isCurrent = wallpaper.imageId === id;
+  settings.appearance.wallpaper = normalizeWallpaperSettings({
+    ...wallpaper,
+    queue: removed.queue,
+    queueIndex: removed.index,
+    queueEnabled: removed.queue.length > 0 ? wallpaper.queueEnabled : false,
+    ...(isCurrent && removed.queue.length > 0 ? { imageId: removed.queue[removed.index] } : {}),
+  });
+  saveSettings();
+  syncWallpaperQueue();
+  if (isCurrent && removed.queue.length > 0) void applyWallpaperSettings();
+  else renderWallpaperSettings();
+}
+
+function clearWallpaperQueue(): void {
+  const wallpaper = settings.appearance.wallpaper;
+  settings.appearance.wallpaper = normalizeWallpaperSettings({
+    ...wallpaper,
+    queue: [],
+    queueIndex: 0,
+    queueEnabled: false,
+  });
+  saveSettings();
+  syncWallpaperQueue();
+  renderWallpaperSettings();
+}
+
+function reorderWallpaperQueue(from: number, to: number): void {
+  const wallpaper = settings.appearance.wallpaper;
+  const queue = moveItem(wallpaper.queue, from, to);
+  const queueIndex = reindexAfterMove(wallpaper.queueIndex, from, to, wallpaper.queue.length);
+  settings.appearance.wallpaper = normalizeWallpaperSettings({ ...wallpaper, queue, queueIndex });
+  saveSettings();
+  syncWallpaperQueue();
+  renderWallpaperSettings();
 }
 
 function openSettings(): void {
+  // 手机端设置是独立页面，不是桌面设置弹窗；空弹窗会整屏盖住设置页，必须直接走移动入口。
+  if (isMobileLayout()) {
+    openMobileSettings();
+    return;
+  }
   renderProviderList();
   applyTheme();
+  renderCapabilitySettings();
   setSettingsGroup(settingsGroup);
   renderSettingsUsage();
+  wallpaperTab = settings.appearance.wallpaper.source === "upload" ? "upload" : "builtin";
   renderWallpaperSettings();
-  void refreshWallpaperPreview();
+  void refreshWallpaperLibrary();
+  window.requestAnimationFrame(() => refreshWallpaperDialogTone());
   void refreshSettingsLicense();
   settingsStorage.textContent = isTauriRuntime()
     ? `${conversations.length} 条对话 · database.json · 本机`
@@ -2736,11 +3849,6 @@ function openSettings(): void {
   void refreshStorageInfo();
   void updateTrashCount();
   void refreshAttachmentStats();
-  if (isMobileLayout()) {
-    setMobileView("settings");
-    settingsModal.classList.remove("hidden");
-    return;
-  }
   openSettingsTab();
 }
 
@@ -2948,6 +4056,8 @@ function updateTabTitles(): void {
 /* ------------------------------------------------------------------ */
 
 function bindEvents(): void {
+  // 参数解释与平台无关，桌面/移动都会执行这里，统一渲染一次。
+  renderModelParamHints();
   document.getElementById("tab-settings")?.addEventListener("click", openSettings);
   document.getElementById("lan-sync-close")?.addEventListener("click", () => void closeLanSync());
   document.getElementById("lan-sync-close-2")?.addEventListener("click", () => void closeLanSync());
@@ -2960,7 +4070,10 @@ function bindEvents(): void {
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
   document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
-    button.addEventListener("click", () => setSettingsGroup(button.dataset.settingsGroup ?? "account"));
+    button.addEventListener("click", () => setSettingsGroup(button.dataset.settingsGroup ?? "appearance"));
+  });
+  document.querySelectorAll<HTMLElement>("[data-mobile-settings-group-target]").forEach((button) => {
+    button.addEventListener("click", () => setSettingsGroup(button.dataset.mobileSettingsGroupTarget ?? "appearance"));
   });
   providerList.addEventListener("click", (event) => {
     if ((event.target as HTMLElement).closest("[data-provider-add]")) openProviderEditor();
@@ -3004,6 +4117,17 @@ function bindEvents(): void {
   document.getElementById("btn-backup-now")?.addEventListener("click", () => void doBackupNow());
   document.getElementById("btn-backup-export")?.addEventListener("click", () => void doExportBackup());
   document.getElementById("btn-backup-restore")?.addEventListener("click", () => void doRestoreBackup());
+  const settingsImportInput = document.getElementById("settings-import-file") as HTMLInputElement | null;
+  const pickSettingsFile = () => settingsImportInput?.click();
+  document.getElementById("settings-export-json")?.addEventListener("click", () => void exportSettingsFile());
+  document.getElementById("settings-import-json")?.addEventListener("click", pickSettingsFile);
+  document.getElementById("mobile-settings-export-json")?.addEventListener("click", () => void exportSettingsFile());
+  document.getElementById("mobile-settings-import-json")?.addEventListener("click", pickSettingsFile);
+  settingsImportInput?.addEventListener("change", () => {
+    const file = settingsImportInput.files?.[0];
+    settingsImportInput.value = "";
+    if (file) void importSettingsFile(file);
+  });
   // 回收站
   document.getElementById("open-trash")?.addEventListener("click", () => void openTrash());
   document.getElementById("cleanup-attachments")?.addEventListener("click", () => void cleanupUnreferencedAttachments());
@@ -3150,6 +4274,13 @@ function bindEvents(): void {
     if (card?.dataset.providerId) switchProvider(card.dataset.providerId);
   });
   providerModal.addEventListener("click", (event) => {
+    const reset = (event.target as HTMLElement).closest("[data-model-params-reset]");
+    if (reset) {
+      fillModelParameterInputs(DEFAULT_MODEL_PARAMETERS);
+      const paramsDetails = providerModal.querySelector<HTMLDetailsElement>("details[data-model-params]");
+      if (paramsDetails) updateModelParamsSummary(paramsDetails);
+      return;
+    }
     if (event.target === providerModal) closeProviderEditor();
   });
   panelsEl.addEventListener("change", (event) => {
@@ -3160,7 +4291,7 @@ function bindEvents(): void {
     }
   });
   document.getElementById("settings-info")?.addEventListener("click", () =>
-    showToast(isTauriRuntime() ? "数据保存在 database.json；API Key 加密保存在 config.json，不经过任何中转服务。" : "数据只保存在本机浏览器存储；API Key 仅保存在本机，不经过任何中转服务。"),
+    showToast(isTauriRuntime() ? "数据保存在 database.json；API Key 加密保存在 config.json，不经过任何中转服务。" : "数据只保存在本机浏览器存储；API Key 加密保存在本机密文仓，不经过任何中转服务。"),
   );
   document.getElementById("import-button")?.addEventListener("click", () => fileInput.click());
   document.getElementById("settings-import")?.addEventListener("click", () => fileInput.click());
@@ -3183,6 +4314,64 @@ function bindEvents(): void {
     if (!button) return;
     const value = button.dataset.themeMode ?? button.dataset.themeSet;
     if (value === "dark" || value === "light" || value === "system") setTheme(value);
+  });
+
+  // 能力开关与自动朗读：桌面设置页在 panels 内，手机设置页/设置弹窗在 panels 外，
+  // 所以必须挂在 document 上，否则移动端点了没有反应。
+  document.addEventListener("click", (event) => {
+    const button = (event.target as HTMLElement | null)?.closest<HTMLElement>(
+      '[data-action="toggle-capability"], [data-action="toggle-auto-read"]',
+    );
+    if (!button) return;
+    const action = button.dataset.action;
+    if (action === "toggle-capability") {
+      const capability = button.dataset.capability;
+      if (capability === "webSearch") {
+        settings.capabilities.webSearch = !settings.capabilities.webSearch;
+        saveSettings();
+        renderCapabilitySettings();
+        const activeSearch = tabs.find((tab) => tab.kind === "search");
+        if (activeSearch) {
+          activeSearch.searchWebQuery = "";
+          activeSearch.searchWebHits = undefined;
+          refreshSearchPanel(activeSearch);
+        }
+        showToast(settings.capabilities.webSearch ? "已开启官方网页检索" : "已关闭官方网页检索", "info");
+      }
+      if (capability === "vision") {
+        settings.capabilities.vision = !settings.capabilities.vision;
+        saveSettings();
+        renderCapabilitySettings();
+        if (!settings.capabilities.vision) {
+          for (const tab of tabs) {
+            if (tab.pendingImages?.length) {
+              tab.pendingImages = [];
+              showToast("图像能力已关闭，已清空待发送图片", "info");
+            }
+            refreshConversationPanel(tab);
+          }
+        }
+      }
+      if (capability === "ocr") {
+        settings.capabilities.ocr = !settings.capabilities.ocr;
+        saveSettings();
+        renderCapabilitySettings();
+        showToast(settings.capabilities.ocr ? "已开启文档 OCR" : "已关闭文档 OCR", "info");
+      }
+      if (capability === "asr") {
+        settings.capabilities.asr = !settings.capabilities.asr;
+        saveSettings();
+        renderCapabilitySettings();
+        showToast(settings.capabilities.asr ? "已开启语音输入" : "已关闭语音输入", "info");
+      }
+    }
+    if (action === "toggle-auto-read") {
+      settings.capabilities.autoRead = !settings.capabilities.autoRead;
+      if (!settings.capabilities.autoRead) stopSpeech();
+      saveSettings();
+      renderCapabilitySettings();
+      showToast(settings.capabilities.autoRead ? "已开启自动朗读" : "已关闭自动朗读", "info");
+    }
   });
 
   // 视觉体系与外观维度：桌面设置页、手机设置页共用同一套 data-* 控件。
@@ -3214,55 +4403,271 @@ function bindEvents(): void {
   // 壁纸：同一套委托同时服务桌面设置与移动设置，控件 HTML 由组件共用。
   document.addEventListener("click", (event) => {
     const target = event.target as HTMLElement | null;
-    const mode = target?.closest<HTMLElement>("[data-wallpaper-mode]");
-    if (mode?.dataset.wallpaperMode) {
-      const value = mode.dataset.wallpaperMode;
-      if (value === "off" || value === "soft" || value === "native") updateWallpaper({ mode: value });
+
+    if (target?.closest(".wallpaper-quick-toggle")) {
+      updateWallpaper({ mode: settings.appearance.wallpaper.mode === "native" ? "soft" : "native" });
       return;
     }
+
+    const enabled = target?.closest<HTMLElement>("[data-wallpaper-enabled]");
+    if (enabled) {
+      updateWallpaper({ mode: settings.appearance.wallpaper.mode === "off" ? "soft" : "off" });
+      return;
+    }
+
+    const tab = target?.closest<HTMLElement>("[data-wallpaper-tab]");
+    if (tab?.dataset.wallpaperTab === "builtin" || tab?.dataset.wallpaperTab === "upload") {
+      wallpaperTab = tab.dataset.wallpaperTab;
+      renderWallpaperSettings();
+      return;
+    }
+
     const builtin = target?.closest<HTMLElement>("[data-wallpaper-builtin]");
-    if (builtin?.dataset.wallpaperBuiltin) {
-      const id = builtin.dataset.wallpaperBuiltin;
-      if (id === "paper" || id === "grid" || id === "grain") {
-        updateWallpaper({
-          source: "builtin",
-          builtinId: id,
-          mode: settings.appearance.wallpaper.mode === "off" ? "soft" : settings.appearance.wallpaper.mode,
-        });
-      }
+    if (builtin?.dataset.wallpaperBuiltin && /^builtin-\d+$/.test(builtin.dataset.wallpaperBuiltin)) {
+      updateWallpaper({
+        source: "builtin",
+        builtinId: builtin.dataset.wallpaperBuiltin as WallpaperSettings["builtinId"],
+        mode: settings.appearance.wallpaper.mode === "off" ? "soft" : settings.appearance.wallpaper.mode,
+      });
       return;
     }
+
+    if (target?.closest("[data-wallpaper-native]")) {
+      updateWallpaper({ mode: settings.appearance.wallpaper.mode === "native" ? "soft" : "native" });
+      return;
+    }
+
+    if (target?.closest("[data-wallpaper-header-toggle]")) {
+      updateWallpaper({ headerQuickToggle: !settings.appearance.wallpaper.headerQuickToggle });
+      return;
+    }
+
+    if (target?.closest("[data-wallpaper-reset-effects]")) {
+      resetWallpaperEffects();
+      return;
+    }
+
     if (target?.closest("[data-wallpaper-upload]")) {
       document.getElementById("wallpaper-file-input")?.click();
       return;
     }
-    if (target?.closest("[data-wallpaper-delete]")) {
-      void removeWallpaper();
+
+    const queueAdd = target?.closest<HTMLElement>("[data-queue-add]");
+    if (queueAdd?.dataset.queueAdd) {
+      const wallpaper = settings.appearance.wallpaper;
+      const nextQueue = addQueueItem(wallpaper.queue, queueAdd.dataset.queueAdd);
+      if (nextQueue.length === wallpaper.queue.length) return;
+      const wasEmpty = wallpaper.queue.length === 0;
+      updateWallpaper({
+        queue: nextQueue,
+        queueEnabled: true,
+        queueIndex: wasEmpty ? 0 : wallpaper.queueIndex,
+        ...(wasEmpty
+          ? {
+              source: "upload" as const,
+              imageId: queueAdd.dataset.queueAdd,
+              mode: wallpaper.mode === "off" ? ("soft" as const) : wallpaper.mode,
+            }
+          : {}),
+      });
+      return;
+    }
+
+    const queueRemove = target?.closest<HTMLElement>("[data-queue-remove]");
+    if (queueRemove?.dataset.queueRemove) {
+      removeWallpaperQueueItem(queueRemove.dataset.queueRemove);
+      return;
+    }
+
+    if (target?.closest("[data-queue-clear]")) {
+      clearWallpaperQueue();
+      return;
+    }
+
+    const queueItem = target?.closest<HTMLElement>("[data-queue-item]");
+    if (queueItem?.dataset.queueItem) {
+      if (Date.now() < suppressWallpaperQueueClickUntil) return;
+      selectWallpaperImage(queueItem.dataset.queueItem);
+      return;
+    }
+
+    const galleryRemove = target?.closest<HTMLElement>("[data-wallpaper-delete-image]");
+    if (galleryRemove?.dataset.wallpaperDeleteImage) {
+      const id = galleryRemove.dataset.wallpaperDeleteImage;
+      if (window.confirm("删除这张自定义壁纸？它会同时从播放队列移除。")) {
+        void removeWallpaperImage(id);
+      }
+      return;
+    }
+
+    const galleryItem = target?.closest<HTMLElement>("[data-wallpaper-image]");
+    if (galleryItem?.dataset.wallpaperImage) {
+      selectWallpaperImage(galleryItem.dataset.wallpaperImage);
+    }
+  });
+
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target as HTMLElement | null;
+    const handle = target?.closest<HTMLElement>("[data-queue-handle]");
+    const item = handle?.closest<HTMLElement>("[data-queue-item]");
+    if (!handle || !item?.dataset.queueItem || event.button !== 0) return;
+    event.preventDefault();
+    const from = Number(item.dataset.queueIndex ?? "0");
+    wallpaperDrag = { id: item.dataset.queueItem, from, to: from, pointerId: event.pointerId };
+    item.classList.add("is-dragging");
+    document.documentElement.dataset.wallpaperDragging = "on";
+    try {
+      handle.setPointerCapture(event.pointerId);
+    } catch {
+      /* 触控板/旧浏览器可能不支持指针捕获。 */
+    }
+  });
+
+  document.addEventListener("pointermove", (event) => {
+    if (!wallpaperDrag || event.pointerId !== wallpaperDrag.pointerId) return;
+    event.preventDefault();
+    const element = document.elementFromPoint(event.clientX, event.clientY);
+    const item = element?.closest<HTMLElement>("[data-queue-item]");
+    if (!item || item.dataset.queueItem === wallpaperDrag.id) return;
+    document.querySelectorAll<HTMLElement>("[data-queue-item].is-drop-target").forEach((node) => {
+      node.classList.remove("is-drop-target");
+    });
+    item.classList.add("is-drop-target");
+    wallpaperDrag.to = Number(item.dataset.queueIndex ?? String(wallpaperDrag.to));
+  });
+
+  const endWallpaperDrag = (event: PointerEvent): void => {
+    if (!wallpaperDrag || event.pointerId !== wallpaperDrag.pointerId) return;
+    const drag = wallpaperDrag;
+    wallpaperDrag = null;
+    document.querySelectorAll<HTMLElement>("[data-queue-item]").forEach((node) => {
+      node.classList.remove("is-dragging", "is-drop-target");
+    });
+    delete document.documentElement.dataset.wallpaperDragging;
+    if (drag.to !== drag.from) {
+      suppressWallpaperQueueClickUntil = Date.now() + 400;
+      reorderWallpaperQueue(drag.from, drag.to);
+    }
+  };
+  document.addEventListener("pointerup", endWallpaperDrag);
+  document.addEventListener("pointercancel", endWallpaperDrag);
+
+  document.addEventListener("keydown", (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || target.closest("input, textarea, [contenteditable='true']")) return;
+    const queueItem = target.closest<HTMLElement>("[data-queue-item]");
+    if (queueItem?.dataset.queueItem && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      selectWallpaperImage(queueItem.dataset.queueItem);
+      return;
+    }
+    if (queueItem?.dataset.queueItem && event.altKey && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      const from = Number(queueItem.dataset.queueIndex ?? "0");
+      reorderWallpaperQueue(from, from + (event.key === "ArrowLeft" ? -1 : 1));
     }
   });
 
   document.addEventListener("input", (event) => {
-    const range = (event.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-wallpaper-veil]");
+    const range = (event.target as HTMLElement | null)?.closest<HTMLInputElement>(
+      "[data-wallpaper-veil-light], [data-wallpaper-veil-dark]",
+    );
     if (!range) return;
-    const value = Math.min(60, Math.max(0, Number(range.value)));
-    settings.appearance.wallpaper.veil = value;
-    setWallpaperVeil(value);
-    document.querySelectorAll<HTMLElement>("[data-wallpaper-veil-value]").forEach((label) => {
-      label.textContent = `${value}%`;
+    const key = range.hasAttribute("data-wallpaper-veil-light") ? "veilLight" : "veilDark";
+    const next = normalizeWallpaperSettings({
+      ...settings.appearance.wallpaper,
+      [key]: Number(range.value),
+    });
+    settings.appearance.wallpaper = next;
+    setWallpaperVeil(next);
+    const labelKey = key === "veilLight" ? "data-wallpaper-veil-light-value" : "data-wallpaper-veil-dark-value";
+    document.querySelectorAll<HTMLElement>(`[${labelKey}]`).forEach((label) => {
+      label.textContent = `${next[key]}%`;
     });
     document.querySelectorAll<HTMLElement>("[data-wallpaper-note]").forEach((label) => {
-      const mode = settings.appearance.wallpaper.mode;
-      const text = mode === "off" ? "已关闭，不显示壁纸" : mode === "native" ? "当前：原生 · 不叠遮罩" : `当前：轻透 · 遮罩 ${value}%`;
-      label.textContent = text;
+      label.textContent = wallpaperSummaryText(next);
     });
     saveSettings();
   });
 
+  document.addEventListener("input", (event) => {
+    const range = (event.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-wallpaper-effect]");
+    if (!range) return;
+    const key = range.dataset.wallpaperEffect;
+    if (key !== "blur" && key !== "brightness" && key !== "scale") return;
+    const next = normalizeWallpaperSettings({
+      ...settings.appearance.wallpaper,
+      [key]: Number(range.value),
+    });
+    settings.appearance.wallpaper = next;
+    setWallpaperEffects(next);
+    document.querySelectorAll<HTMLElement>(`[data-wallpaper-${key}-value]`).forEach((label) => {
+      if (key === "blur") label.textContent = `${next.blur}px`;
+      else if (key === "scale") label.textContent = `${next.scale - 100}%`;
+      else label.textContent = `${next.brightness}%`;
+    });
+    document.querySelectorAll<HTMLElement>("[data-wallpaper-note]").forEach((label) => {
+      label.textContent = wallpaperSummaryText(next);
+    });
+    saveSettings();
+  });
+
+  document.addEventListener("input", (event) => {
+    const range = (event.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-queue-duration]");
+    if (!range) return;
+    const next = normalizeWallpaperSettings({
+      ...settings.appearance.wallpaper,
+      queueDurationMin: Number(range.value),
+    });
+    settings.appearance.wallpaper = next;
+    document.querySelectorAll<HTMLElement>("[data-queue-duration-value]").forEach((label) => {
+      label.textContent = `${next.queueDurationMin} 分钟`;
+    });
+    saveSettings();
+    syncWallpaperQueue();
+  });
+
+  document.addEventListener("change", (event) => {
+    const voiceSelect = (event.target as HTMLElement | null)?.closest<HTMLSelectElement>("[data-voice-id]");
+    if (voiceSelect) {
+      settings.capabilities.voiceId = voiceSelect.value === "tide" ? "tide" : "stella";
+      stopSpeech();
+      saveSettings();
+      renderCapabilitySettings();
+      return;
+    }
+    const toggle = (event.target as HTMLElement | null)?.closest<HTMLInputElement>("[data-queue-toggle]");
+    if (!toggle) return;
+    const wallpaper = settings.appearance.wallpaper;
+    settings.appearance.wallpaper = normalizeWallpaperSettings({
+      ...wallpaper,
+      queueEnabled: toggle.checked,
+    });
+    saveSettings();
+    if (settings.appearance.wallpaper.queueEnabled) startWallpaperQueuePlayback();
+    else syncWallpaperQueue();
+    renderWallpaperSettings();
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) pauseWallpaperQueue();
+    else resumeWallpaperQueue();
+  });
+
+  let wallpaperToneFrame = 0;
+  window.addEventListener("resize", () => {
+    if (wallpaperToneFrame) return;
+    wallpaperToneFrame = window.requestAnimationFrame(() => {
+      wallpaperToneFrame = 0;
+      refreshWallpaperTone();
+    });
+  });
+
   document.getElementById("wallpaper-file-input")?.addEventListener("change", (event) => {
     const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
+    const files = Array.from(input.files ?? []);
     input.value = "";
-    if (file) void handleWallpaperUpload(file);
+    if (files.length > 0) void handleWallpaperUploads(files);
   });
 
   searchEl.addEventListener("keydown", (event) => {
@@ -3446,7 +4851,7 @@ function bindEvents(): void {
     if (action === "import-history") fileInput.click();
     if (action === "load-demo") void loadDemoData();
     if (action === "open-settings") openSettings();
-    if (action === "open-templates") void composer.openTemplates();
+    if (action === "reset-appearance") resetAppearance();
     if (action === "toggle-export-menu") {
       const menu = target.closest<HTMLElement>(".export-menu-wrap")?.querySelector<HTMLElement>("[data-export-menu]");
       const trigger = target.closest<HTMLElement>('[data-action="toggle-export-menu"]');
@@ -3462,7 +4867,18 @@ function bindEvents(): void {
       if (menu) menu.hidden = true;
       void exportActiveConversation(exportButton.dataset.exportFormat as ExportFormat);
     }
-    if (action === "toggle-memory") composer.toggleMemory(active);
+    if (action === "cancel-ocr") {
+      const messageId = target.closest<HTMLElement>("[data-action='cancel-ocr']")?.dataset.messageId;
+      if (messageId) void composer.cancelOcr(messageId);
+    }
+    if (action === "retry-ocr") {
+      const messageId = target.closest<HTMLElement>("[data-action='retry-ocr']")?.dataset.messageId;
+      if (messageId) void composer.retryOcr(messageId);
+    }
+    if (action === "retry-asr") composer.retryAsr();
+    if (action === "organize-transcript") void composer.organizeTranscript();
+    if (action === "toggle-thinking") composer.toggleThinking(active);
+    if (action === "toggle-web") composer.toggleWeb(active);
     if (action === "delete-conversation") void deleteCurrentConversation(active.id);
     if (action === "summary") {
       summaryMode.add(active.id);
@@ -3487,6 +4903,19 @@ function bindEvents(): void {
       openConversation(memoryRef.dataset.memoryConversation);
       return;
     }
+    const external = target.closest<HTMLElement>("[data-external-url]");
+    if (external?.dataset.externalUrl) {
+      event.preventDefault();
+      void openExternalUrl(external.dataset.externalUrl).then((opened) => {
+        if (!opened) showToast("这个链接不是网页地址，无法打开", "error");
+      });
+      return;
+    }
+    const searchWebHit = target.closest<HTMLElement>("[data-search-web-url]");
+    if (searchWebHit?.dataset.searchWebUrl) {
+      void openSearchWebPreview(active.id, searchWebHit.dataset.searchWebUrl);
+      return;
+    }
     const searchRef = target.closest<HTMLElement>("[data-search-conversation]");
     if (searchRef?.dataset.searchConversation) {
       pushJumpPoint(active.conversationId);
@@ -3495,11 +4924,7 @@ function bindEvents(): void {
       if (Number.isInteger(hitIndex) && hitIndex >= 0) {
         window.requestAnimationFrame(() => {
           const tab = getActiveTab();
-          const scroller = panelState.get(tab.id)?.element.querySelector<HTMLElement>(".conv-scroll");
-          const messageEl = panelState.get(tab.id)?.element.querySelector<HTMLElement>(
-            `.message[data-message-index="${hitIndex}"]`,
-          );
-          if (scroller && messageEl) scroller.scrollTo({ top: messageEl.offsetTop - 18, behavior: "smooth" });
+          chatArea.revealMessage(tab.id, hitIndex);
         });
       }
       return;
@@ -3750,6 +5175,10 @@ function setMobileView(view: MobileView): void {
   });
   if (view === "conversation") sidebar.closeDrawer();
   updateMobileEmptyState();
+  // 换页后可见区域变了，原生轻底要按新页面重算（rAF 后浮层才有真实 rect）。
+  if (settings.appearance.wallpaper.mode === "native") {
+    window.requestAnimationFrame(() => applyNativeSurfaceAlpha());
+  }
 }
 
 /** 键盘弹起时把输入框顶到键盘上方（visualViewport 在 Android WebView 上最可靠）。 */
@@ -3788,7 +5217,8 @@ function initMobileShell(): void {
   };
   window.__handleAndroidBack = handleAndroidBack;
   if (isMobileLayout()) {
-    setMobileView("chats");
+    if (activeTabId === DASHBOARD_TAB) openMobileInsights();
+    else setMobileView("chats");
     renderMobileHome();
     applyReadModeClass();
     updateMobileEmptyState();
@@ -3805,8 +5235,7 @@ function initMobileShell(): void {
         return;
       }
       if (view === "insights") {
-        sidebar.closeDrawer();
-        openMobileInsights();
+        // 洞察入口已撤，保留分支只为兼容旧版页面结构。
         return;
       }
       // 「对话」：回到列表首页。
@@ -3957,7 +5386,6 @@ function initMobileShell(): void {
     );
   });
   document.getElementById("mobile-open-trash")?.addEventListener("click", () => void openTrash());
-  document.getElementById("mobile-open-insights")?.addEventListener("click", () => openMobileInsights());
   document.getElementById("mobile-export-json")?.addEventListener("click", () => void exportAllMemories("json"));
   document.getElementById("mobile-export-markdown")?.addEventListener("click", () => void exportAllMemories("markdown"));
   document.getElementById("mobile-license-activate")?.addEventListener("click", () => {
@@ -4012,6 +5440,10 @@ function initMobileProviderCard(): void {
   const keyEl = document.getElementById("mobile-provider-key") as HTMLInputElement | null;
   const baseEl = document.getElementById("mobile-provider-base") as HTMLInputElement | null;
   const modelEl = document.getElementById("mobile-provider-model") as HTMLInputElement | null;
+  const temperatureEl = document.getElementById("mobile-provider-temperature") as HTMLInputElement | null;
+  const topPEl = document.getElementById("mobile-provider-top-p") as HTMLInputElement | null;
+  const maxTokensEl = document.getElementById("mobile-provider-max-tokens") as HTMLInputElement | null;
+  const contextTokensEl = document.getElementById("mobile-provider-context-tokens") as HTMLInputElement | null;
   const saveBtn = document.getElementById("mobile-provider-save") as HTMLButtonElement | null;
   const cancelBtn = document.getElementById("mobile-provider-cancel") as HTMLButtonElement | null;
   const statusEl = document.getElementById("mobile-provider-status");
@@ -4033,7 +5465,23 @@ function initMobileProviderCard(): void {
     baseEl.value = info.baseUrl;
     modelEl.value = info.model;
   };
+  const fillParameters = (parameters: ModelParameters) => {
+    if (temperatureEl) temperatureEl.value = String(parameters.temperature);
+    if (topPEl) topPEl.value = String(parameters.topP);
+    if (maxTokensEl) maxTokensEl.value = String(parameters.maxTokens);
+    if (contextTokensEl) contextTokensEl.value = String(parameters.contextTokens);
+  };
+  const readParameters = (): ModelParameters =>
+    normalizeModelParameters({
+      temperature: temperatureEl?.value,
+      topP: topPEl?.value,
+      maxTokens: maxTokensEl?.value,
+      contextTokens: contextTokensEl?.value,
+    });
   presetEl.addEventListener("change", () => fillDefaults(presetEl.value as ProviderPreset));
+  modal.querySelector("[data-mobile-model-params-reset]")?.addEventListener("click", () => {
+    fillParameters(DEFAULT_MODEL_PARAMETERS);
+  });
 
   const renderList = () => {
     listEl.innerHTML = "";
@@ -4063,6 +5511,7 @@ function initMobileProviderCard(): void {
         <div class="mobile-provider-item-info">
           <div class="mobile-provider-item-name"><span class="mobile-provider-item-alias">${escapeHtml(p.alias || providerLabel(p))}</span>${p.id === activeId ? '<span class="mobile-provider-active">当前</span>' : ""}</div>
           <div class="mobile-provider-item-model">${escapeHtml(presetInfo(p.preset).label)} · ${escapeHtml(p.model)}${p.enabled ? "" : " · 已停用"}</div>
+          <div class="mobile-provider-item-params">温度 ${p.temperature} · Top P ${p.topP} · 输出 ${p.maxTokens || "默认"} · 上下文 ${p.contextTokens || "默认"}</div>
           <div class="mobile-provider-item-actions">
             <button class="mobile-provider-action" type="button" data-mobile-provider-test="${escapeHtml(p.id)}">测试连接</button>
             <button class="mobile-provider-action" type="button" data-mobile-provider-edit="${escapeHtml(p.id)}">编辑</button>
@@ -4081,9 +5530,22 @@ function initMobileProviderCard(): void {
         refreshAllConversationPanels();
       };
       item.querySelector(".mobile-provider-toggle")?.addEventListener("click", () => {
+        const wasActive = settings.activeProviderId === p.id;
         p.enabled = !p.enabled;
         if (p.enabled && !settings.activeProviderId) settings.activeProviderId = p.id;
         saveSettings();
+        if (wasActive && !p.enabled) {
+          const next = settings.providers.find((entry) => entry.enabled)?.id;
+          settings.activeProviderId = next ?? null;
+          // 停用当前模型时同步切到下一个可用模型，清掉思考/图片等旧能力状态。
+          if (next) switchProvider(next, false);
+          else {
+            for (const tab of tabs) tab.thinking = false;
+            saveSettings();
+            renderProviderList();
+            refreshAllConversationPanels();
+          }
+        }
         renderList();
       });
       item.addEventListener("click", (event) => {
@@ -4115,6 +5577,7 @@ function initMobileProviderCard(): void {
         keyEl.value = p.apiKey;
         baseEl.value = p.baseUrl;
         modelEl.value = p.model;
+        fillParameters(normalizeModelParameters(p));
         if (statusEl) statusEl.textContent = "";
         setModalOpen(true);
       });
@@ -4135,6 +5598,7 @@ function initMobileProviderCard(): void {
     presetEl.value = preset;
     keyEl.value = "";
     fillDefaults(preset);
+    fillParameters(DEFAULT_MODEL_PARAMETERS);
     if (statusEl) statusEl.textContent = "";
     setModalOpen(true);
   };
@@ -4149,17 +5613,18 @@ function initMobileProviderCard(): void {
     const baseUrl = (baseEl.value.trim() || PROVIDER_PRESETS[preset].baseUrl).replace(/\/+$/, "");
     const model = modelEl.value.trim() || PROVIDER_PRESETS[preset].model;
     const alias = aliasEl?.value.trim() || PROVIDER_PRESETS[preset].label;
+    const parameters = readParameters();
     if (!apiKey) { if (statusEl) { statusEl.textContent = "请填 API Key"; statusEl.className = "mobile-provider-status is-error"; } return; }
 
     let targetId: string;
     if (editingId) {
       targetId = editingId;
       settings.providers = settings.providers.map((item) =>
-        item.id === editingId ? { ...item, preset, alias, apiKey, baseUrl, model, status: "unknown" } : item
+        item.id === editingId ? { ...item, preset, alias, apiKey, baseUrl, model, ...parameters, status: "unknown" } : item
       );
     } else {
       const provider: ProviderConfig = {
-        id: uid("provider"), preset, alias, baseUrl, apiKey, model,
+        id: uid("provider"), preset, alias, baseUrl, apiKey, model, ...parameters,
         status: "unknown", enabled: true,
       };
       settings.providers.push(provider);
@@ -4230,6 +5695,7 @@ function refreshMobileInsights(): void {
 
 function openMobileInsights(): void {
   closeMobileSettings();
+  sidebar.closeDrawer();
   const page = document.getElementById("mobile-insights");
   if (!page) return;
   insights.mountMobile(page);
@@ -4366,7 +5832,11 @@ async function moveConversationsToTrash(targets: UniversalConversation[]): Promi
     }
   }
   tabs = tabs.filter((tab) => !(tab.conversationId && removedIds.has(tab.conversationId)));
-  if (!tabs.some((tab) => tab.id === activeTabId)) setActiveTab(DASHBOARD_TAB);
+  if (!tabs.some((tab) => tab.id === activeTabId)) {
+    const remaining = tabs.find((tab) => tab.kind === "conversation");
+    if (remaining) setActiveTab(remaining.id);
+    else openView("dashboard");
+  }
   renderTabs();
   await reloadConversations();
   renderMobileHome();
@@ -4471,9 +5941,12 @@ function openMobileSettings(): void {
     // 避免和全局 `[hidden]{display:none!important}` 互相打架导致「点了设置不弹面板」。
     el.hidden = false;
     el.classList.add("is-open");
+    // 上次关闭时可能停在中段，重新打开从顶部开始，标题和分组条才可见。
+    el.scrollTop = 0;
   }
   // 恢复备份 / 桌面端改动后，手机设置页里的模型列表可能是旧的，打开时重画一次。
   refreshMobileProviderList?.();
+  renderCapabilitySettings();
   sidebar.closeDrawer();
   setMobileView("settings");
   const status = document.getElementById("mobile-sync-status");
@@ -4703,8 +6176,16 @@ async function boot(): Promise<void> {
         const nativeSettings = await loadNativeSettings().catch(() => null);
         if (nativeSettings) settings = normalizeSettings(nativeSettings);
       });
+      await bootStep("读取密钥仓", async () => {
+        if (isTauriRuntime()) return;
+        const vault = await loadEncryptedApiKeyVault();
+        settings = mergeApiKeysFromVault(settings, vault);
+      });
       await bootStep("绑定界面", () => {
-        applyResponsiveSidebar();
+        applyResponsiveSidebar();        // 壁纸层让 #app 成为 z-index:1 的层叠上下文；抽屉遮罩若留在根层会盖住侧栏。
+        // 把遮罩移进 #app，让遮罩(510)与侧栏(520)共享同一上下文。
+        const drawerBackdrop = document.getElementById("drawer-backdrop");
+        if (drawerBackdrop && drawerBackdrop.parentElement !== app) app.appendChild(drawerBackdrop);
         // 1024 是 compact 断点（桌面壳内部密度），与换壳断点无关。
         window.matchMedia("(max-width: 1024px)").addEventListener("change", applyResponsiveSidebar);
         // 非 Tauri 才监听断点；Tauri 恒 desktop，窄窗只走 compact。
@@ -4714,13 +6195,17 @@ async function boot(): Promise<void> {
         applyVisualAttributes();
         updateModelBadge();
         updateProviderSelects();
+        if (!isTauriRuntime() && !isEncryptedVaultAvailable()) {
+          showToast("当前浏览器不支持加密存储：API Key 只在本次打开期间有效，刷新后需重新填写。", "info");
+        }
       });
       await bootStep("读取提示词模板", async () => {
         templates = await listPromptTemplates().catch(() => []);
       });
       await bootStep("应用壁纸", async () => {
         await applyWallpaperSettings();
-        await refreshWallpaperPreview();
+        await refreshWallpaperLibrary();
+        syncWallpaperQueue();
       });
       await bootStep("读取用量统计", async () => {
         usageStats = await loadUsageStats().catch(() => emptyUsageStats());
@@ -4747,8 +6232,8 @@ async function boot(): Promise<void> {
       // 前面任何一步失败都要把主界面渲染出来，否则用户看到的是纯白/纯黑屏。
       await bootStep("渲染界面", () => {
         sidebar.renderList();
-        ensureDashboardPanel();
-        setActiveTab(DASHBOARD_TAB);
+        // 启动落在洞察页；不预建对话草稿，用户从侧栏「对话」进入时才建。
+        openView("dashboard");
         updateTabTitles();
         renderTabs();
         initMobileShell();

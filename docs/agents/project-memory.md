@@ -1,7 +1,7 @@
 # 项目记忆 · AI 必读
 
 > 这是给 agent 的操作记忆，不是给新人看的介绍。命令与脚本名以 `package.json` 为准，本文只写环境里查不到的东西：**为什么这样做、哪里会炸、怎么判对错**。
-> 覆盖版本：4.1.6｜最后校准：2026-11-16
+> 覆盖版本：4.2.0｜最后校准：2026-11-19
 
 ## 0. 何时读这份
 
@@ -16,10 +16,10 @@
 
 ## 1. 一句话地图
 
-**AI 记忆中枢 (Memory Terminal)**：Tauri 2 桌面 + 安卓应用，前端是**原生 TypeScript + DOM**（不是 React/Vue），把多平台 AI 对话导入本地记忆库，聊天时用本地 TF-IDF 检索片段注入 Prompt，并用 `[1] [2]` 标注出处。
+**AI 记忆中枢 (Memory Terminal)**：Tauri 2 桌面 + 安卓应用，前端是**原生 TypeScript + DOM**（不是 React/Vue），把多平台 AI 对话导入本地记忆库，聊天时用本地 TF-IDF 检索片段注入 Prompt，并在正文用 `[1] [2]` **记忆标签**标注本地记忆出处；联网来源走消息底部的**来源卡**，正文不挂联网角标。
 
 ```
-src/web/v4/            前端主实现（main.ts 入口、memory.ts 检索、citations.ts 角标、components/）
+src/web/v4/            前端主实现（main.ts 入口、memory.ts 检索、citations.ts 记忆标签、components/）
 src-tauri/src/         Rust 后端（storage.rs 读写 database.json / config.json / usage_stats.json）
 wasm-tfidf/            WASM 版 TF-IDF（独立 crate）
 companion/             浏览器扩展与桥接（server.mjs）
@@ -30,13 +30,14 @@ tests/                 vitest，含检索阈值的契约测试
 
 ## 2. 硬不变量（改代码前必须知道）
 
-1. **数据本机**：桌面端主数据是 `database.json`，Key 加密存在 `config.json`，不经过中转。手机同步只在用户主动打开时临时起局域网 HTTP。
+1. **数据本机**：桌面端主数据是 `database.json`，Key 加密存在 `config.json`；Web 端 Key 加密存在独立 IndexedDB 仓。都不经过中转。手机同步只在用户主动打开时临时起局域网 HTTP。
 2. **费用/价格统计已彻底移除**，任何改动都不要把它加回来。
 3. **两条产物链是独立的**：`dist-web`（`vite-plugin-singlefile`，一个 HTML）与 `dist-tauri`（多 chunk，ECharts/docx/QRCode 动态加载）。改任何前端代码都要问一句：两条链都成立吗？
 4. **版本三处一致**：`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`。`Cargo.lock` 里本包版本靠 `cargo build` 自动跟上，不一致会多出一条"锁文件漂移"的 diff。
 5. **Android 版本标签不在上面三处**：`versionName` / `versionCode` 来自 `src-tauri/gen/android/app/tauri.properties`，**只有 `tauri android build` 会重写它**。
 6. **产物不入库**：`release/` 只有 README；发布包放 `dist-release/<version>/`（该目录未被 `.gitignore` 覆盖，提交前看清 `git status`）。
 7. **检索阈值的语义不可混用**：绝对阈值卡「加权命中量」，相对阈值才卡归一化分数。把绝对判断加在归一分数上会误杀长对话（有单测守着）。
+8. **Web 端 Key 只在加密仓**：独立 IndexedDB `ai-memory-v4-secure` + non-extractable AES-GCM 主密钥；`sessionStorage` 只作旧数据迁移来源。没有 `crypto.subtle` / IndexedDB 时只留内存，**不要新增任何明文持久化回退**。原生端仍走加密 `config.json`。
 
 ## 3. 构建配方（照抄即可）
 
@@ -78,13 +79,13 @@ npx tauri android build --apk --target aarch64
 
 ```powershell
 # 1) 版本来源
-Get-Content src-tauri\gen\android\app\tauri.properties     # 期望 4001006 / 4.1.6
+Get-Content src-tauri\gen\android\app\tauri.properties     # 期望 4002000 / 4.2.0
 # 2) Android manifest
 $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descending)[0].FullName
 & (Join-Path $bt 'aapt2.exe') dump badging <apk> | Select-String 'package:|native-code'
-#    期望 versionName='4.1.6'、versionCode='4001006'、native-code: 'arm64-v8a'
+#    期望 versionName='4.2.0'、versionCode='4002000'、native-code: 'arm64-v8a'
 # 3) Windows 版本资源
-(Get-Item <exe>).VersionInfo.ProductVersion   # 期望 4.1.6
+(Get-Item <exe>).VersionInfo.ProductVersion   # 期望 4.2.0
 ```
 
 ### 3.4 重试策略（何时必须停）
@@ -176,11 +177,12 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 
 缓存键是 `id`，失效依据 `updatedAt`；删除对话时同步回收。
 
-### 6.3 引用装饰（`citations.ts`）
+### 6.3 记忆标签装饰（`citations.ts`）
 
-- 在 **Markdown 渲染之后**把 `[n]` 替换成 `<sup class="cite-mark" data-cite-index="n">`；
-- 编号上限 = 本条消息实际来源条数，越界不装饰；
-- 代码块内的 `[1]` 原样保留。
+- 在 **Markdown 渲染之后**把本地记忆的 `[n]` 替换成可点的记忆标签（`message-ref-pill` / `data-cite-index`）；
+- 编号上限 = 本条消息实际本地记忆条数，越界不装饰；
+- 代码块内的 `[1]` 原样保留；
+- **联网来源不进入正文角标**：`annotations` 只用于来源卡合并与越界丢弃，正文不改写；来源卡取 `server_tool_calls[].calls[].sources` 与 `annotations` 合并集合，流结束一次性挂载。
 
 ### 6.4 已知缺口
 
@@ -219,6 +221,17 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 | `6398a21` | 版本号 4.1.6 与发布文案 | 三处版本 |
 | `baa0349` | `docs/RETROSPECTIVE.md` | 文档 |
 | `aad7e3e` | `docs/SESSION-LOG.md` | 文档 |
+
+## 9A. 变更索引（4.1.6 → 4.2.0）
+
+| 批次 | 内容 | 影响面 |
+|---|---|---|
+| S2 | 来源卡与工具时间线、思考/联网开关门控、外链安全打开 | `api.ts`、`chat-area.ts`、`composer.ts`、`main.ts`、`styles.css` |
+| S3 | 独立 Search/Fetch、网页来源与失败矩阵、能力开关 | `search.ts`、`fetch-page.ts`、`main.ts` |
+| S4 | 图片失败回滚、三因图片门控、OCR 页级进度与版式剥离 | `image-gating.ts`、`ocr.ts`、`ocr-layout.ts`、`composer.ts` |
+| S5 | 16 kHz WAV 录音、权限拒绝记忆、ASR 与一键整理 | `voice.ts`、`asr.ts`、`composer.ts` |
+| 修复 | 手机设置页能力开关与自动朗读点击失效（面板外事件委托） | `main.ts` |
+| 终验 | 版本 4.2.0、四尺寸 × 暗亮矩阵、构建产物 | 全仓 |
 
 ## 10. 术语（团队黑话）
 

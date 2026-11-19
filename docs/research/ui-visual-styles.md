@@ -33,7 +33,7 @@
 - 星辰 / 冬季共同语言（`starry.md:131-176`、`winter.md:131-176`）：纯色平面、无渐变无玻璃；层级只靠 1px 边框 + 底色深浅 + 字重；阴影仅浮层；单一主色 `#4D6BFE`；system-ui 字体栈；Lucide 线性内联 SVG；**禁紫色、禁 Emoji、禁渐变按钮、禁重阴影、禁 `rounded-2xl` 通吃**。星辰自述「视觉参照 Linear / GitHub 暗色 / Notion：冷峻、克制、高信息密度」（starry.md:132）。
 - lint 三条硬规则（`design/chat-ui/README.md:53`、`chat-ui-anatomy.md` §4、`stylelint.config.mjs`）：token 块外禁 hex、禁 `!important`、禁 `linear-gradient`。
 - 单文件产物约束：不引外部图标包 / 图标字体 / 新 UI 框架（`REQUIREMENTS.md:146`、`design/chat-ui/README.md:58`）。
-- v4.2.0 个性化口径（R28 / C12 / C13 / Q13）：默认 `index`（INDEX 索引馆）视觉，`legacy` 保留一版可回退；个性化维度 = 主题 / 强调色 / 纸纹 / 密度 / 圆角 / 动效 / 壁纸，即时生效两端同步，尊重 `prefers-reduced-motion`；纸纹用 `radial-gradient` 点阵且颜色取 `var()`；四套旧变体仅作参考素材，`index` 不复用其选择器。
+- v4.2.0 个性化口径（R28 / C12 / C13 / Q13）：默认 `index`（INDEX 索引馆）视觉，`legacy` 仅作旧配置兼容层、不提供 UI 回退入口；个性化维度 = 主题 / 强调色 / 纸纹 / 密度 / 圆角 / 动效 / 壁纸，即时生效两端同步，尊重 `prefers-reduced-motion`；纸纹用 `radial-gradient` 点阵且颜色取 `var()`；四套旧变体仅作参考素材，`index` 不复用其选择器。
 - **R10 冲突**：需求要求主题三态默认 `system`，现状写死 `dark` 且不监听系统换肤（anatomy §8）。人性化口径下这是必须修的点，不是可选项。
 
 ---

@@ -127,6 +127,9 @@ export async function importHistoryFile(
               name: attachment.name,
               ...(attachment.size !== undefined ? { size: attachment.size } : {}),
               ...(attachment.key ? { key: attachment.key } : {}),
+              ...(attachment.mime ? { mime: attachment.mime } : {}),
+              ...(attachment.kind ? { kind: attachment.kind } : {}),
+              ...(attachment.pages !== undefined ? { pages: attachment.pages } : {}),
             }));
           return {
             id:

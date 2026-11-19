@@ -1,4 +1,9 @@
-import JSZip from "jszip";
+import type JSZip from "jszip";
+
+/** JSZip 只在真正打包/解包时加载，避免把压缩库打进首屏。 */
+async function loadJSZip(): Promise<{ default: JSZip }> {
+  return import("jszip");
+}
 import type { DeepSeekConversation } from "../types";
 import { PLATFORM_META, conversationPlatform } from "../types";
 import { formatAsMarkdown, sanitizeFilename } from "../core/zip-builder";
@@ -74,6 +79,7 @@ export async function buildFullBackupZip(dataset: WebDataset, library: LibrarySt
     "",
     "请不要手动修改 database.json，否则可能导致恢复失败。",
   ].join("\n");
+  const { default: JSZip } = await loadJSZip();
   const zip = new JSZip();
   zip.file("README.md", readme);
   zip.file("database.json", JSON.stringify(database, null, 2));
@@ -92,6 +98,7 @@ export async function buildCategoryMarkdownZip(
   categoryName: string,
 ): Promise<BuiltZip> {
   const now = new Date();
+  const { default: JSZip } = await loadJSZip();
   const zip = new JSZip();
   const used = new Set<string>();
   const indexRows: string[] = [];
@@ -190,6 +197,7 @@ export interface BackupRestoreData {
  * 备份里的 database.json 是唯一恢复依据；不执行任何网络或脚本内容。
  */
 export async function readFullBackup(file: Blob): Promise<BackupRestoreData> {
+  const { default: JSZip } = await loadJSZip();
   const zip = await JSZip.loadAsync(file);
   const entry = zip.file("database.json");
   if (!entry) {

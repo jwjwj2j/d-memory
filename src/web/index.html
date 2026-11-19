@@ -103,28 +103,19 @@
         </div>
 
         <nav class="side-nav" aria-label="视图导航">
+          <button type="button" class="side-nav-item" data-view-kind="dashboard" title="洞察">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-5"/><path d="M12 16V8"/><path d="M17 16v-8"/></svg>
+            <span class="side-nav-label">洞察</span>
+            <span class="side-nav-dot" aria-hidden="true"></span>
+          </button>
           <button type="button" class="side-nav-item is-active" data-view-kind="conversation" title="对话">
-            <span class="side-nav-index">01</span>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span class="side-nav-label">对话</span>
             <span class="side-nav-dot" aria-hidden="true"></span>
           </button>
           <button type="button" class="side-nav-item" data-view-kind="search" title="检索">
-            <span class="side-nav-index">02</span>
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
             <span class="side-nav-label">检索</span>
-            <span class="side-nav-dot" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="side-nav-item" data-view-kind="dashboard" title="洞察">
-            <span class="side-nav-index">03</span>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M8 17v-4"/><path d="M13 17V8"/><path d="M18 17v-7"/></svg>
-            <span class="side-nav-label">洞察</span>
-            <span class="side-nav-dot" aria-hidden="true"></span>
-          </button>
-          <button type="button" class="side-nav-item" data-view-kind="settings" title="设置">
-            <span class="side-nav-index">04</span>
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-            <span class="side-nav-label">设置</span>
             <span class="side-nav-dot" aria-hidden="true"></span>
           </button>
         </nav>
@@ -194,7 +185,7 @@
     </div>
 
     <input id="file-input" type="file" accept=".json,.zip,application/json,application/zip" hidden />
-    <input id="wallpaper-file-input" type="file" accept="image/*" hidden />
+    <input id="wallpaper-file-input" type="file" accept="image/*" multiple hidden />
 
     <div class="modal hidden" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
       <section class="modal-card settings-card">
@@ -209,14 +200,14 @@
 
         <div class="settings-layout">
           <nav class="settings-menu" aria-label="设置分组">
-            <button class="settings-menu-item is-active" type="button" data-settings-group="account">账户与授权</button>
-            <button class="settings-menu-item" type="button" data-settings-group="data">数据与安全</button>
-            <button class="settings-menu-item" type="button" data-settings-group="access">数据接入</button>
-            <button class="settings-menu-item" type="button" data-settings-group="appearance">外观与偏好</button>
+            <button class="settings-menu-item" type="button" data-settings-group="account">账户</button>
+            <button class="settings-menu-item" type="button" data-settings-group="model">模型</button>
+            <button class="settings-menu-item" type="button" data-settings-group="data">数据</button>
+            <button class="settings-menu-item is-active" type="button" data-settings-group="appearance">外观</button>
           </nav>
 
           <div class="settings-content">
-            <section class="settings-section" data-settings-section="account">
+            <section class="settings-section" data-settings-section="account" hidden>
               <article class="settings-card-block">
                 <h3>授权状态</h3>
                 <p class="settings-card-desc">一机一码，激活后永久有效。</p>
@@ -231,72 +222,142 @@
             </section>
 
             <section class="settings-section" data-settings-section="data" hidden>
-              <article class="settings-card-block">
-                <h3>存储目录</h3>
-                <p class="settings-card-desc">所有对话与备份都保存在本机，不上传云端。</p>
-                <div class="storage-path-row">
-                  <code id="storage-path" class="storage-path">读取中…</code>
-                  <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
+              <details class="settings-card-block settings-disclosure" open>
+                <summary class="settings-disclosure-head">
+                  <span class="settings-disclosure-title">本机存储</span>
+                  <span class="settings-disclosure-meta">目录、备份与恢复</span>
+                </summary>
+                <div class="settings-disclosure-body">
+                  <p class="settings-card-desc">所有对话与备份都保存在本机，不上传云端。</p>
+                  <div class="storage-path-row">
+                    <code id="storage-path" class="storage-path">读取中…</code>
+                    <button id="change-storage-path" class="button secondary" type="button">更换目录</button>
+                  </div>
+                  <div class="settings-row">
+                    <button id="open-output-dir" class="button secondary" type="button">打开目录</button>
+                  </div>
+                  <span id="storage-path-hint" class="field-hint"></span>
+                  <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
+                  <div class="settings-row">
+                    <button id="btn-backup-now" class="button primary" type="button">一键备份</button>
+                    <button id="btn-backup-export" class="button secondary" type="button">导出备份</button>
+                    <button id="btn-backup-restore" class="button secondary" type="button">从文件恢复</button>
+                  </div>
                 </div>
-                <div class="settings-row">
-                  <button id="open-output-dir" class="button secondary" type="button">打开目录</button>
+              </details>
+              <details class="settings-card-block settings-disclosure">
+                <summary class="settings-disclosure-head">
+                  <span class="settings-disclosure-title">迁移与同步</span>
+                  <span class="settings-disclosure-meta">导入历史、手机扫码同步</span>
+                </summary>
+                <div class="settings-disclosure-body">
+                  <p class="settings-card-desc">导入 DeepSeek、ChatGPT、Claude 官方导出的 JSON / ZIP；重复导入会更新已有对话。</p>
+                  <div class="settings-row">
+                    <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
+                    <button id="settings-info" class="button ghost" type="button">数据说明</button>
+                  </div>
+                  <p class="settings-card-desc">设置文件包含模型参数与外观，不含 API Key；换机后需重新填写 Key。</p>
+                  <div class="settings-row">
+                    <button id="settings-export-json" class="button secondary" type="button">导出设置</button>
+                    <button id="settings-import-json" class="button secondary" type="button">导入设置</button>
+                    <input id="settings-import-file" type="file" accept="application/json,.json" hidden />
+                  </div>
+                  <p id="settings-storage" class="field-hint"></p>
+                  <p class="settings-card-desc">在电脑端生成二维码，手机扫码后临时传输本地数据；传输结束服务立即关闭。</p>
+                  <div class="settings-row">
+                    <button id="settings-lan-sync" class="button secondary" type="button">生成同步二维码</button>
+                  </div>
                 </div>
-                <span id="storage-path-hint" class="field-hint"></span>
-              </article>
-              <article class="settings-card-block">
-                <h3>备份与恢复</h3>
-                <p class="settings-card-desc">备份当前数据到本地，或从备份文件恢复。</p>
-                <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
-                <div class="settings-row">
-                  <button id="btn-backup-now" class="button primary" type="button">一键备份</button>
-                  <button id="btn-backup-export" class="button secondary" type="button">导出备份</button>
-                  <button id="btn-backup-restore" class="button secondary" type="button">从文件恢复</button>
+              </details>
+              <details class="settings-card-block settings-disclosure">
+                <summary class="settings-disclosure-head">
+                  <span class="settings-disclosure-title">清理与回收</span>
+                  <span class="settings-disclosure-meta">回收站、未引用附件</span>
+                </summary>
+                <div class="settings-disclosure-body">
+                  <p class="settings-card-desc">已删除对话保留 3 天，到期自动永久清理。</p>
+                  <div class="settings-row">
+                    <button id="open-trash" class="button secondary" type="button">打开回收站</button>
+                    <span id="trash-count" class="field-hint"></span>
+                  </div>
+                  <p class="settings-card-desc">重复导入或删除对话后，附件库可能残留已没有对话引用的旧图片。</p>
+                  <div class="settings-row">
+                    <button id="cleanup-attachments" class="button secondary" type="button">清理未引用图片</button>
+                    <span id="attachment-stats" class="field-hint"></span>
+                  </div>
                 </div>
-              </article>
-              <article class="settings-card-block">
-                <h3>回收站</h3>
-                <p class="settings-card-desc">已删除对话保留 3 天，到期自动永久清理。</p>
-                <div class="settings-row">
-                  <button id="open-trash" class="button secondary" type="button">打开回收站</button>
-                  <span id="trash-count" class="field-hint"></span>
-                </div>
-              </article>
-              <article class="settings-card-block">
-                <h3>本地图片附件</h3>
-                <p class="settings-card-desc">重复导入或删除对话后，附件库可能残留已没有对话引用的旧图片。</p>
-                <div class="settings-row">
-                  <button id="cleanup-attachments" class="button secondary" type="button">清理未引用图片</button>
-                  <span id="attachment-stats" class="field-hint"></span>
-                </div>
-              </article>
+              </details>
             </section>
 
-            <section class="settings-section" data-settings-section="access" hidden>
+            <section class="settings-section" data-settings-section="model" hidden>
               <article class="settings-card-block">
                 <h3>模型提供商</h3>
                 <p class="settings-card-desc">多平台 API 直连：DeepSeek、Kimi，以及任意 OpenAI 兼容服务（通义、豆包、自建网关等）。</p>
                 <div id="provider-list" class="provider-list"></div>
                 <button id="provider-add" class="provider-add has-icon" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>添加模型提供商</button>
               </article>
+              <details class="settings-card-block settings-disclosure">
+                <summary class="settings-disclosure-head">
+                  <span class="settings-disclosure-title">Token 用量</span>
+                  <span class="settings-disclosure-meta">仅本机统计，不上报</span>
+                </summary>
+                <div class="settings-disclosure-body">
+                  <div id="settings-usage" class="settings-usage"></div>
+                </div>
+              </details>
               <article class="settings-card-block">
-                <h3>手机同步</h3>
-                <p class="settings-card-desc">在电脑端生成二维码，手机扫码后临时传输本地数据；传输结束服务立即关闭。</p>
-                <div class="settings-row">
-                  <button id="settings-lan-sync" class="button secondary" type="button">生成同步二维码</button>
+                <h3>能力开关</h3>
+                <p class="settings-card-desc">按次计费的能力默认关闭；只对 DeepSeek 官方地址生效。网页检索、图像、OCR 与语音输入各自独立开关。</p>
+                <div class="settings-kv">
+                  <span>官方网页检索</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="webSearch" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
+                </div>
+                <div class="settings-kv">
+                  <span>图像输入</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="vision" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
+                </div>
+                <div class="settings-kv">
+                  <span>文档 OCR</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="ocr" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
+                </div>
+                <div class="settings-kv">
+                  <span>语音输入</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="asr" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
                 </div>
               </article>
               <article class="settings-card-block">
-                <h3>导入历史</h3>
-                <p class="settings-card-desc">导入支持 DeepSeek、ChatGPT、Claude 官方导出的 JSON / ZIP；重复导入会更新已有对话。</p>
-                <div class="settings-row">
-                  <button id="settings-import" class="button secondary" type="button">导入历史 JSON / ZIP</button>
-                  <button id="settings-info" class="button ghost" type="button">数据说明</button>
+                <h3>语音</h3>
+                <p class="settings-card-desc">朗读使用当前启用模型的 API Key；自动朗读只作用于当前会话的助手回复。</p>
+                <div class="settings-kv">
+                  <span>自动朗读</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-auto-read" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-auto-read-label>关闭</span>
+                  </button>
                 </div>
-                <p id="settings-storage" class="field-hint"></p>
+                <div class="settings-kv">
+                  <span>音色</span>
+                  <select class="field-input" data-voice-id aria-label="朗读音色">
+                    <option value="stella">Stella</option>
+                    <option value="tide">Tide</option>
+                  </select>
+                </div>
               </article>
             </section>
 
-            <section class="settings-section" data-settings-section="appearance" hidden>
+            <section class="settings-section" data-settings-section="appearance">
               <article class="settings-card-block">
                 <h3>主题模式</h3>
                 <p class="settings-card-desc">界面与图表随主题切换，也可以跟随系统。</p>
@@ -306,62 +367,34 @@
                   <button type="button" data-theme-mode="system">跟随系统</button>
                 </div>
               </article>
+              <article class="settings-card-block">
+                <h3>主题配色</h3>
+                <p class="settings-card-desc">只改变强调色与交互色，不改主题明暗和壁纸。蔚蓝玫粉会同时用于主按钮、激活页签、开关与滑杆。</p>
+                <div class="theme-accent-grid" role="radiogroup" aria-label="主题配色">
+                  <button class="theme-accent-option" type="button" data-appearance="accent" data-value="verdigris">
+                    <span class="theme-accent-swatch is-verdigris" aria-hidden="true"></span>青绿
+                  </button>
+                  <button class="theme-accent-option" type="button" data-appearance="accent" data-value="rust">
+                    <span class="theme-accent-swatch is-rust" aria-hidden="true"></span>赭红
+                  </button>
+                  <button class="theme-accent-option" type="button" data-appearance="accent" data-value="indigo">
+                    <span class="theme-accent-swatch is-indigo" aria-hidden="true"></span>靛蓝
+                  </button>
+                  <button class="theme-accent-option" type="button" data-appearance="accent" data-value="ochre">
+                    <span class="theme-accent-swatch is-ochre" aria-hidden="true"></span>赭黄
+                  </button>
+                  <button class="theme-accent-option" type="button" data-appearance="accent" data-value="azureRose">
+                    <span class="theme-accent-swatch is-azureRose" aria-hidden="true"></span>蔚蓝玫粉
+                  </button>
+                </div>
+              </article>
               <article class="settings-card-block appearance-card" data-appearance-card>
-                <h3>视觉体系</h3>
-                <p class="settings-card-desc">INDEX 是暖纸索引馆；旧视觉保留一个版本可回退。切换即时生效，桌面与手机共用。</p>
-                <div class="appearance-group">
-                  <span class="appearance-label">视觉</span>
-                  <div class="appearance-segment" role="radiogroup" aria-label="视觉体系">
-                    <button type="button" data-visual-system="index">INDEX</button>
-                    <button type="button" data-visual-system="legacy">旧视觉</button>
-                  </div>
-                </div>
-                <div class="appearance-group">
-                  <span class="appearance-label">强调色</span>
-                  <div class="appearance-chips" role="radiogroup" aria-label="强调色">
-                    <button type="button" class="appearance-chip is-verdigris" data-appearance="accent" data-value="verdigris" aria-label="铜绿"></button>
-                    <button type="button" class="appearance-chip is-rust" data-appearance="accent" data-value="rust" aria-label="赭红"></button>
-                    <button type="button" class="appearance-chip is-indigo" data-appearance="accent" data-value="indigo" aria-label="靛蓝"></button>
-                    <button type="button" class="appearance-chip is-ochre" data-appearance="accent" data-value="ochre" aria-label="赭黄"></button>
-                  </div>
-                </div>
-                <div class="appearance-group">
-                  <span class="appearance-label">纸纹</span>
-                  <button type="button" class="appearance-switch" data-appearance="paper" data-value="grain" role="switch" aria-checked="true">
-                    <span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span>
-                    <span class="appearance-switch-copy">颗粒纸面</span>
-                  </button>
-                </div>
-                <div class="appearance-group">
-                  <span class="appearance-label">密度</span>
-                  <div class="appearance-segment" role="radiogroup" aria-label="密度">
-                    <button type="button" data-appearance="density" data-value="comfortable">舒展</button>
-                    <button type="button" data-appearance="density" data-value="compact">紧凑</button>
-                  </div>
-                </div>
-                <div class="appearance-group">
-                  <span class="appearance-label">圆角</span>
-                  <div class="appearance-segment" role="radiogroup" aria-label="圆角">
-                    <button type="button" data-appearance="corners" data-value="sharp">纸方</button>
-                    <button type="button" data-appearance="corners" data-value="soft">柔角</button>
-                  </div>
-                </div>
-                <div class="appearance-group">
-                  <span class="appearance-label">动效</span>
-                  <button type="button" class="appearance-switch" data-appearance="motion" data-value="full" role="switch" aria-checked="true">
-                    <span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span>
-                    <span class="appearance-switch-copy">保留过渡</span>
-                  </button>
-                </div>
-              </article>
-              <article class="settings-card-block">
-                <p class="settings-card-desc">静态图片 only；内置纹理或上传一张自定义图，可随时关闭。壁纸只在本机保存，不随备份或手机同步迁移。</p>
+                <h3>壁纸</h3>
+                <p class="settings-card-desc">静态图片 only；内置 10 张，自定义可多张并存。播放队列只服务自定义图，图片仅在本机保存，不随备份或手机同步迁移。</p>
                 <div class="wallpaper-settings" data-wallpaper-settings="desktop"></div>
-              </article>
-              <article class="settings-card-block">
-                <h3>Token 用量</h3>
-                <p class="settings-card-desc">仅在本机展示，不上报。</p>
-                <div id="settings-usage" class="settings-usage"></div>
+                <div class="settings-row">
+                  <button class="button ghost" type="button" data-action="reset-appearance">恢复默认外观</button>
+                </div>
               </article>
             </section>
           </div>
@@ -447,6 +480,43 @@
             <label class="field-label" for="provider-model">默认模型名</label>
             <input id="provider-model" class="field-input" type="text" spellcheck="false" placeholder="deepseek-flash" />
           </div>
+          <details class="model-params" data-model-params open>
+            <summary class="model-params-head">
+              <span class="field-label">模型参数</span>
+              <span class="field-hint model-params-summary" data-model-params-summary></span>
+            </summary>
+            <p class="model-params-intro" data-model-params-intro></p>
+            <div class="model-params-grid">
+              <label class="model-param">
+                <span class="model-param-label">温度<em class="model-param-range" data-model-param-range="temperature"></em></span>
+                <input id="provider-temperature" class="field-input" type="number" min="0" max="2" step="0.1" inputmode="decimal" aria-describedby="provider-temperature-hint" />
+                <em id="provider-temperature-hint" class="model-param-hint" data-model-param-hint="temperature"></em>
+              </label>
+              <label class="model-param">
+                <span class="model-param-label">Top P<em class="model-param-range" data-model-param-range="topP"></em></span>
+                <input id="provider-top-p" class="field-input" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-describedby="provider-top-p-hint" />
+                <em id="provider-top-p-hint" class="model-param-hint" data-model-param-hint="topP"></em>
+              </label>
+              <label class="model-param">
+                <span class="model-param-label">最大输出 tokens<em class="model-param-range" data-model-param-range="maxTokens"></em></span>
+                <input id="provider-max-tokens" class="field-input" type="number" min="0" max="8192" step="64" inputmode="numeric" aria-describedby="provider-max-tokens-hint" />
+                <em id="provider-max-tokens-hint" class="model-param-hint" data-model-param-hint="maxTokens"></em>
+              </label>
+              <label class="model-param">
+                <span class="model-param-label">上下文长度 tokens<em class="model-param-range" data-model-param-range="contextTokens"></em></span>
+                <input id="provider-context-tokens" class="field-input" type="number" min="0" max="131072" step="1024" inputmode="numeric" aria-describedby="provider-context-tokens-hint" />
+                <em id="provider-context-tokens-hint" class="model-param-hint" data-model-param-hint="contextTokens"></em>
+              </label>
+            </div>
+            <div class="model-params-actions">
+              <button class="button ghost" type="button" data-model-params-reset>恢复默认</button>
+              <span class="field-hint">推荐：温度 0.7 · Top P 1 · 输出与上下文 0</span>
+            </div>
+            <details class="model-params-more">
+              <summary>详细说明</summary>
+              <ul data-model-param-details></ul>
+            </details>
+          </details>
           <div class="settings-row">
             <button id="provider-test" class="button secondary" type="button">测试连接</button>
             <span id="provider-test-status" class="settings-status"></span>
@@ -483,20 +553,6 @@
             <span>这条消息及之前的全部消息。<em class="inherit-danger">消耗大量 Token</em></span>
           </button>
         </div>
-      </section>
-    </div>
-
-    <div class="modal hidden" id="template-modal" role="dialog" aria-modal="true" aria-labelledby="template-title">
-      <section class="modal-card template-card">
-        <header class="modal-head">
-          <div>
-            <p class="eyebrow">PROMPT LIBRARY</p>
-            <h2 id="template-title">本地模板库</h2>
-            <p>本地保存的可复用提示词，只保存在本机。</p>
-          </div>
-          <button id="template-close" class="icon-button" type="button" aria-label="关闭">×</button>
-        </header>
-        <div class="template-list" id="template-list"></div>
       </section>
     </div>
 
@@ -568,6 +624,13 @@
         <span id="mobile-settings-badge" class="mobile-settings-badge">STARRY</span>
       </div>
       <div class="mobile-settings-body">
+        <nav class="mobile-settings-groups" aria-label="设置分组">
+          <button class="mobile-settings-group-chip" type="button" data-mobile-settings-group-target="account" aria-pressed="false">账户</button>
+          <button class="mobile-settings-group-chip" type="button" data-mobile-settings-group-target="model" aria-pressed="false">模型</button>
+          <button class="mobile-settings-group-chip" type="button" data-mobile-settings-group-target="data" aria-pressed="false">数据</button>
+          <button class="mobile-settings-group-chip is-active" type="button" data-mobile-settings-group-target="appearance" aria-pressed="true">外观</button>
+        </nav>
+        <div class="mobile-settings-group" data-mobile-settings-group="appearance">
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
             <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r="2.5"/><circle cx="19" cy="13" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="10" cy="19" r="2.5"/></svg></span>
@@ -580,34 +643,28 @@
             <button class="mobile-theme-btn" data-theme-set="system" type="button"><span>跟随系统</span><em>AUTO</em></button>
           </div>
         </section>
-        <section class="mobile-settings-card appearance-card" data-appearance-card>
+        <section class="mobile-settings-card">
           <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg></span>
-            <h3>视觉体系</h3>
-            <span class="mobile-card-meta">INDEX</span>
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/></svg></span>
+            <h3>主题配色</h3>
+            <span class="mobile-card-meta">ACCENT</span>
           </header>
-          <div class="appearance-group">
-            <span class="appearance-label">视觉</span>
-            <div class="appearance-segment" role="radiogroup" aria-label="视觉体系">
-              <button type="button" data-visual-system="index">INDEX</button>
-              <button type="button" data-visual-system="legacy">旧视觉</button>
-            </div>
-          </div>
-          <div class="appearance-group">
-            <span class="appearance-label">强调色</span>
-            <div class="appearance-chips" role="radiogroup" aria-label="强调色">
-              <button type="button" class="appearance-chip is-verdigris" data-appearance="accent" data-value="verdigris" aria-label="铜绿"></button>
-              <button type="button" class="appearance-chip is-rust" data-appearance="accent" data-value="rust" aria-label="赭红"></button>
-              <button type="button" class="appearance-chip is-indigo" data-appearance="accent" data-value="indigo" aria-label="靛蓝"></button>
-              <button type="button" class="appearance-chip is-ochre" data-appearance="accent" data-value="ochre" aria-label="赭黄"></button>
-            </div>
-          </div>
-          <div class="appearance-group">
-            <span class="appearance-label">纸纹 / 动效</span>
-            <div class="appearance-inline-switches">
-              <button type="button" class="appearance-switch" data-appearance="paper" data-value="grain" role="switch" aria-checked="true"><span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span><span class="appearance-switch-copy">纸纹</span></button>
-              <button type="button" class="appearance-switch" data-appearance="motion" data-value="full" role="switch" aria-checked="true"><span class="appearance-switch-track" aria-hidden="true"><span class="appearance-switch-thumb"></span></span><span class="appearance-switch-copy">动效</span></button>
-            </div>
+          <div class="theme-accent-grid" role="radiogroup" aria-label="主题配色">
+            <button class="theme-accent-option" type="button" data-appearance="accent" data-value="verdigris">
+              <span class="theme-accent-swatch is-verdigris" aria-hidden="true"></span>青绿
+            </button>
+            <button class="theme-accent-option" type="button" data-appearance="accent" data-value="rust">
+              <span class="theme-accent-swatch is-rust" aria-hidden="true"></span>赭红
+            </button>
+            <button class="theme-accent-option" type="button" data-appearance="accent" data-value="indigo">
+              <span class="theme-accent-swatch is-indigo" aria-hidden="true"></span>靛蓝
+            </button>
+            <button class="theme-accent-option" type="button" data-appearance="accent" data-value="ochre">
+              <span class="theme-accent-swatch is-ochre" aria-hidden="true"></span>赭黄
+            </button>
+            <button class="theme-accent-option" type="button" data-appearance="accent" data-value="azureRose">
+              <span class="theme-accent-swatch is-azureRose" aria-hidden="true"></span>蔚蓝玫粉
+            </button>
           </div>
         </section>
         <section class="mobile-settings-card">
@@ -617,7 +674,10 @@
             <span class="mobile-card-meta">WALLPAPER</span>
           </header>
           <div class="wallpaper-settings is-mobile" data-wallpaper-settings="mobile"></div>
+          <button class="button ghost mobile-settings-wide" type="button" data-action="reset-appearance">恢复默认外观</button>
         </section>
+        </div>
+        <div class="mobile-settings-group" data-mobile-settings-group="model" hidden>
         <section class="mobile-settings-card mobile-provider-card">
           <header class="mobile-card-head">
             <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v2"/><path d="M15 2v2"/><path d="M9 20v2"/><path d="M15 20v2"/><path d="M2 9h2"/><path d="M2 15h2"/><path d="M20 9h2"/><path d="M20 15h2"/></svg></span>
@@ -642,6 +702,15 @@
               <label class="mobile-field"><span>API Key</span><input id="mobile-provider-key" type="password" autocomplete="off" placeholder="sk-..." /></label>
               <label class="mobile-field"><span>Base URL</span><input id="mobile-provider-base" type="url" placeholder="https://api.deepseek.com" /></label>
               <label class="mobile-field"><span>模型名称</span><input id="mobile-provider-model" type="text" placeholder="deepseek-flash" /></label>
+              <div class="mobile-model-params">
+                <p class="mobile-model-params-title">模型参数</p>
+                <p class="mobile-model-params-intro" data-model-params-intro></p>
+                <label class="mobile-field"><span>温度</span><input id="mobile-provider-temperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" aria-describedby="mobile-provider-temperature-hint" /><em id="mobile-provider-temperature-hint" class="mobile-field-hint" data-model-param-hint="temperature"></em></label>
+                <label class="mobile-field"><span>Top P</span><input id="mobile-provider-top-p" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-describedby="mobile-provider-top-p-hint" /><em id="mobile-provider-top-p-hint" class="mobile-field-hint" data-model-param-hint="topP"></em></label>
+                <label class="mobile-field"><span>最大输出 tokens</span><input id="mobile-provider-max-tokens" type="number" min="0" max="8192" step="64" inputmode="numeric" aria-describedby="mobile-provider-max-tokens-hint" /><em id="mobile-provider-max-tokens-hint" class="mobile-field-hint" data-model-param-hint="maxTokens"></em></label>
+                <label class="mobile-field"><span>上下文长度 tokens</span><input id="mobile-provider-context-tokens" type="number" min="0" max="131072" step="1024" inputmode="numeric" aria-describedby="mobile-provider-context-tokens-hint" /><em id="mobile-provider-context-tokens-hint" class="mobile-field-hint" data-model-param-hint="contextTokens"></em></label>
+                <button class="text-button mobile-model-params-reset" type="button" data-mobile-model-params-reset>恢复默认参数</button>
+              </div>
               <div class="mobile-provider-modal-actions">
                 <button class="button secondary" id="mobile-provider-cancel" type="button">取消</button>
                 <button class="button primary" id="mobile-provider-save" type="button">保存并测试</button>
@@ -650,6 +719,68 @@
             </div>
           </div>
         </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18"/></svg></span>
+            <h3>能力开关</h3>
+            <span class="mobile-card-meta">WEB</span>
+          </header>
+          <div class="mobile-settings-rows">
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>官方网页检索</strong><em>AI 搜索同时给出本地命中与网页来源</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="webSearch" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>图像输入</strong><em>允许把图片发给支持视觉的模型</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="vision" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>文档 OCR</strong><em>把 PDF 或图片识别成可追问的文本</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="ocr" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>语音输入</strong><em>按住麦克风说话，转成可编辑文字</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="asr" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg></span>
+            <h3>语音</h3>
+            <span class="mobile-card-meta">VOICE</span>
+          </header>
+          <div class="mobile-settings-rows">
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>自动朗读</strong><em>助手回复完成后自动朗读当前会话</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-auto-read" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-auto-read-label>关闭</span>
+              </button>
+            </div>
+            <label class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>音色</strong><em>朗读使用的声音</em></span>
+              <select class="field-input" data-voice-id aria-label="朗读音色">
+                <option value="stella">Stella</option>
+                <option value="tide">Tide</option>
+              </select>
+            </label>
+          </div>
+        </section>
+        </div>
+        <div class="mobile-settings-group" data-mobile-settings-group="data" hidden>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
             <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
@@ -703,6 +834,16 @@
               <span class="mobile-row-copy"><strong>从文件恢复</strong><em>从备份文件覆盖当前记忆</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
+            <button class="mobile-settings-row" id="mobile-settings-export-json" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
+              <span class="mobile-row-copy"><strong>导出设置</strong><em>模型参数与外观，不含 API Key</em></span>
+              <span class="mobile-row-chevron" aria-hidden="true">›</span>
+            </button>
+            <button class="mobile-settings-row" id="mobile-settings-import-json" type="button">
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
+              <span class="mobile-row-copy"><strong>导入设置</strong><em>恢复模型参数；Key 需重新填写</em></span>
+              <span class="mobile-row-chevron" aria-hidden="true">›</span>
+            </button>
           </div>
         </section>
         <section class="mobile-settings-card">
@@ -735,15 +876,8 @@
           <p>删除的对话保留 3 天，之后自动永久清理。</p>
           <button class="button secondary mobile-settings-wide" id="mobile-open-trash" type="button">打开回收站</button>
         </section>
-        <section class="mobile-settings-card">
-          <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg></span>
-            <h3>记忆洞察与统计</h3>
-            <span class="mobile-card-meta">INSIGHT</span>
-          </header>
-          <p>查看 365 天对话热力图与词云。</p>
-          <button class="button secondary mobile-settings-wide" id="mobile-open-insights" type="button">打开洞察</button>
-        </section>
+        </div>
+        <div class="mobile-settings-group" data-mobile-settings-group="account" hidden>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
             <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
@@ -757,6 +891,7 @@
           </div>
           <p id="mobile-license-error" class="settings-error"></p>
         </section>
+        </div>
         <footer class="mobile-settings-footer">
           <span>AI 记忆中枢 · SYSTEM SPECIFICATION</span>
           <p>Flat Minimalist Engine · Edge Storage Enabled · Zero Emoji</p>
@@ -764,15 +899,11 @@
       </div>
     </div>
 
-    <!-- 移动端底部导航栏：对话 / 洞察 / 设置 三个一级 Tab -->
+    <!-- 移动端底部导航栏：对话 / 设置 两个一级 Tab -->
     <nav id="mobile-tabbar" class="mobile-tabbar" role="navigation" aria-label="移动端导航">
       <button type="button" class="mobile-tab is-active" data-mobile-tab="chats">
         <span class="mobile-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span>
         <span class="mobile-tab-label">对话</span>
-      </button>
-      <button type="button" class="mobile-tab" data-mobile-tab="insights">
-        <span class="mobile-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg></span>
-        <span class="mobile-tab-label">洞察</span>
       </button>
       <button type="button" class="mobile-tab" data-mobile-tab="settings">
         <span class="mobile-tab-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></span>

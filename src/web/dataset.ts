@@ -1,4 +1,4 @@
-import JSZip from "jszip";
+import type JSZip from "jszip";
 import type {
   ChatPlatform,
   DeepSeekConversation,
@@ -192,6 +192,19 @@ function normalizeMessage(value: unknown): DeepSeekMessage | null {
           size: typeof attachment.size === "number" ? attachment.size : undefined,
           path: asString(attachment.path) || undefined,
           key: asString(attachment.key) || undefined,
+          mime: asString(attachment.mime) || undefined,
+          kind:
+            attachment.kind === "image"
+              ? ("image" as const)
+              : attachment.kind === "document"
+                ? ("document" as const)
+                : undefined,
+          pages:
+            typeof attachment.pages === "number" &&
+            Number.isFinite(attachment.pages) &&
+            attachment.pages >= 0
+              ? Math.floor(attachment.pages)
+              : undefined,
         }))
         .filter((attachment) => attachment.name)
     : [];
@@ -713,7 +726,8 @@ async function importZipFile(
 ): Promise<WebSource> {
   onProgress(`正在读取 ${file.name}…`);
   // 直接复用已读入的字节，避免 0.4GB 文件被读两遍造成双份内存峰值。
-  const zip = await JSZip.loadAsync(buffer ?? file);
+  const JSZipLib = (await import("jszip")).default;
+  const zip = await JSZipLib.loadAsync(buffer ?? file);
   onProgress("正在扫描 ZIP 目录…");
 
   const indexEntry =

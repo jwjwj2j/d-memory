@@ -321,7 +321,9 @@ export async function deletePromptTemplate(id: string): Promise<void> {
 /* ------------------------------- 设置 ------------------------------- */
 
 export async function loadNativeSettings(): Promise<AppSettings | null> {
-  if (!isTauriRuntime()) return readLocal<AppSettings | null>(CONFIG_FALLBACK, null);
+  // Web 端设置已由 main.ts 从脱敏镜像 + 加密 Key 仓合并得到；
+  // 这里再读同一个 localStorage 键会用空 Key 覆盖内存里的完整配置。
+  if (!isTauriRuntime()) return null;
   const raw = await tauriInvoke<string | null>("load_config");
   if (!raw) return null;
   return JSON.parse(raw) as AppSettings;

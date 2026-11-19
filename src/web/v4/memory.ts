@@ -98,7 +98,7 @@ function excerptFor(
   queryTokens: Set<string>,
   index: DocumentIndex,
   maxChars = 3000,
-): string {
+): { snippet: string; messageIndex: number } {
   const messages = conversation.messages;
   let bestIndex = 0;
   let bestScore = -1;
@@ -130,7 +130,7 @@ function excerptFor(
     parts.push(piece);
     total += piece.length + 2;
   }
-  return parts.join("\n").slice(0, maxChars);
+  return { snippet: parts.join("\n").slice(0, maxChars), messageIndex: bestIndex };
 }
 
 /** 提问里的“功能词”，出现在每句话里却对检索没有区分度。 */
@@ -245,12 +245,16 @@ export function retrieveMemory(
     // 相对阈值砍尾巴：低于最佳结果 30% 的一律不引用。
     .filter((doc) => doc.score >= bestScore * RELATIVE_SCORE_FLOOR)
     .slice(0, effectiveLimit)
-    .map((doc) => ({
-      conversationId: doc.conversation.id,
-      title: doc.conversation.title,
-      snippet: excerptFor(doc.conversation, queryTokens, doc.index),
-      score: Number(doc.score.toFixed(3)),
-    }))
+    .map((doc) => {
+      const excerpt = excerptFor(doc.conversation, queryTokens, doc.index);
+      return {
+        conversationId: doc.conversation.id,
+        title: doc.conversation.title,
+        snippet: excerpt.snippet,
+        messageIndex: excerpt.messageIndex,
+        score: Number(doc.score.toFixed(3)),
+      };
+    })
     .filter((ref) => ref.snippet.trim().length > 0);
 }
 
@@ -264,8 +268,8 @@ export function buildMemorySystemPrompt(refs: MemoryReference[]): string {
     "它们可能相关，也可能不完整。请优先利用这些材料保持连续性；如果材料与问题无关，不要强行引用或编造。\n\n" +
     `参考以下我过去的记录：\n${material}\n\n` +
     "回答要求：\n" +
-    "1. 只要用到了某条材料，就在对应句子末尾用 [1]、[2] 这样的编号标注出处，编号必须与上面的条目一一对应；\n" +
+    "1. 需要用到某条材料时，把它当作已知背景自然地写进回答，不要输出 [1]、[2] 这类编号或角标；\n" +
     "2. 没用到的材料不要标注，也不要复述；\n" +
-    "3. 编号只能来自上面给出的条目，不要编造不存在的编号。"
+    "3. 不要编造材料之外的事实。"
   );
 }

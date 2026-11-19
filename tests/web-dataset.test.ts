@@ -129,6 +129,42 @@ describe("网页端数据导入", () => {
     expect(rebuiltShared?.mergedFrom).toBe(2);
   });
 
+  it("保留附件 mime/kind/pages，并丢弃非法类型与负页数", async () => {
+    const dataset = await importDatasetFile(
+      jsonFile("attachments.json", {
+        schemaVersion: 1,
+        conversations: [
+          {
+            sessionId: "attachments",
+            title: "附件",
+            messages: [
+              {
+                role: "user",
+                content: "看附件",
+                attachments: [
+                  { name: "a.png", size: 10, mime: "image/png", kind: "image" },
+                  { name: "b.pdf", size: 20, mime: "application/pdf", kind: "document", pages: 3 },
+                  { name: "c.bin", kind: "video", pages: -1 },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    );
+
+    const attachments = dataset.conversations[0].messages[0].attachments ?? [];
+    expect(attachments[0]).toMatchObject({ name: "a.png", mime: "image/png", kind: "image" });
+    expect(attachments[1]).toMatchObject({
+      name: "b.pdf",
+      mime: "application/pdf",
+      kind: "document",
+      pages: 3,
+    });
+    expect(attachments[2].kind).toBeUndefined();
+    expect(attachments[2].pages).toBeUndefined();
+  });
+
   it("同一文件重复导入可被识别为同一来源", async () => {
     const payload = {
       schemaVersion: 1,

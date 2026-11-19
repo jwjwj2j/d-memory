@@ -1,11 +1,13 @@
-# 设计落地实现清单（v4.1.0-ui）
+# 设计落地实现清单（v4.1.0-ui 历史施工单）
 
+> **2026-11-19 覆盖说明**：本文记录 v4.1.0-ui 的施工顺序、DOM 结构与优先级裁决，仍可作为历史参考；但代码地图、行号、文件规模、`GLOSSARY.md` / `docs/adr/` 是否存在的判断已被 v4.3 与能力主线推翻。当前代码位置、术语、壁纸边界以 `docs/adr/0007-wallpaper-plugin-surface.md`、`docs/adr/0008-source-display-without-inline-marks.md`、`GLOSSARY.md` 与 `src/web/v4` 为准。本文不重写全文。
+>
 > 目标：把 `stitch/` 的「星辰 / 冬季」双主题落到现有 v4 前端。
 > 原则：只改 DOM 结构、CSS、图标与文案；不改数据、API、存储、导入导出等 TS 业务逻辑；不引入 React。
-> 本文是唯一事实源。`DESIGN.md` 仅有占位内容，视觉口径以 `stitch/design-systems/*` 与 `stitch/screens/` 基准图为准；冲突时以本文与 `REQUIREMENTS.md` 为准。
+> 视觉口径以 `stitch/design-systems/*` 与 `stitch/screens/` 基准图为准；与 `REQUIREMENTS.md` 冲突时，业务口径以 `REQUIREMENTS.md` 为准，视觉优先级仍按本文「规范优先级与冲突裁决」执行。
 
 基线：分支 `feat/ui-v5`，起点提交 `chore: baseline before ui v5`。
-当前规模：`main.ts` 3368 行、`styles.css` 3689 行、`index.html` 485 行、`components/` 三件共 1416 行。
+历史规模（v4.1.0-ui 时）：`main.ts` 3368 行、`styles.css` 3689 行、`index.html` 485 行、`components/` 三件共 1416 行。**当前规模已因壁纸 v4.3 与新增组件变化，不要按这些行号定位。**
 
 ---
 
@@ -542,9 +544,9 @@
 | 文件 | 职责 |
 |---|---|
 | `src/web/v4/tools.ts` | `search()` / `fetchUrl()` / `ocr()` / `tts()` / `asr()` 五个端点的请求与错误归一（`/v1/tools/*`） |
-| `src/web/v4/audio.ts` | WAV 编码（16 kHz / 16-bit / mono）、TTS Blob 播放队列、录音采集与上限控制 |
+| `src/web/v4/audio.ts` | WAV 编码（16 kHz / 16-bit / mono）、TTS Blob 缓存与**朗读分段顺序合成**、录音采集与上限控制 |
 | `src/web/v4/capabilities.ts` | 提供商能力判定（`isDeepSeekProvider`）、开关读取与默认值 |
-| `components/source-cards.ts` | 来源卡与角标映射（消费 `annotations` + `server_tool_calls`） |
+| `components/source-cards.ts` | 来源卡渲染（消费 `server_tool_calls` + `annotations` 合并集合）；正文不挂联网角标 |
 | `components/tool-trace.ts` | 深度搜索时间线（消费 `server_tool_event`，按 step 聚合） |
 
 - `api.ts:streamCompletion` 扩展 `tools / thinking / imageParts`，SSE 分支新增 `server_tool_event`（增量）、`annotations` + `server_tool_calls`（收尾）、`usage.server_tool_use`；旧调用签名保持默认关闭，Kimi / 自定义提供商行为不变。
@@ -554,7 +556,7 @@
 
 - 新视觉 `index`（INDEX 索引馆）的 token 命名空间为 `--paper-* / --ink-* / --rule-* / --accent-*`，与旧 `--bg / --panel / --text` 并存；切换靠 `html[data-visual="index|legacy"]`。
 - 个性化维度写 `html[data-accent] / [data-paper] / [data-density] / [data-corners] / [data-motion] / [data-wallpaper="off|soft|native"]`，由 `AppSettings.appearance` 驱动。
-- 壁纸只属于 `index`：`legacy` 下不渲染壁纸层、禁用壁纸入口；不新增第二套壁纸样式。
+- 壁纸只属于 `index`：`legacy` 仅作旧配置兼容层，不渲染壁纸层，也不提供入口；不新增第二套壁纸样式。
 - 新规则一律追加在 `styles.css` 末尾、强制层之后；选择器优先级按 `.agents/skills/chat-ui-kit/SKILL.md` 的公式书写。
 - 三条 lint 不动：无 hex（颜色只进 token 块）、无 `!important`、无 `linear-gradient`；纸纹用 `radial-gradient` 点阵且颜色取 `var()`。
 - 双端同时验收：1440×900 / 1024 / 768 / 390×844，暗亮各一遍。
@@ -566,22 +568,22 @@
 - `UsageStats` 增加可选 `toolCalls`（search / fetch / ocr / asr / tts），只记次数。
 - 附件仍走 `db.ts:putAttachment`，不改 `database.json` 既有字段语义，不新增 Rust command。
 
-### 12.5 壁纸存储与边界（静态图片）
+### 12.5 壁纸存储与边界（静态图片，v4.3 已扩展）
 
-> 本条是 v4.2 的显式例外：优先于 §1「不碰 db.ts / 存储 schema」的 v4.1 旧约束；不改既有库，只新增独立库。
+> 本条是 v4.2 的显式例外：优先于 §1「不碰 db.ts / 存储 schema」的 v4.1 旧约束；不改既有库，只新增独立库。v4.3 已把单图扩为图库 + 队列，以下为当前口径。
 
-- 图片存独立 IndexedDB `ai-memory-wallpaper`，object store `wallpapers`（keyPath `id`）；只保留一条自定义记录，替换即删旧。
-- `AppSettings.appearance.wallpaper` 只存 `mode / source / builtinId / imageId / veil`，**不存 blob / base64 / objectURL**；`mode` 取 `off|soft|native`，`source` 取 `builtin|upload`。
+- 图片存独立 IndexedDB `ai-memory-wallpaper` v2：`wallpapers`（完整图）+ `thumbs`（320px 长边缩略图），keyPath `id`；自定义图库最多 24 张，旧 v1 单条记录可读。
+- `AppSettings.appearance.wallpaper` 存 `mode / source / builtinId / imageId / queue / queueEnabled / queueIndex / queueDurationMin / veilLight / veilDark / blur / brightness / scale / headerQuickToggle`，**不存 blob / base64 / objectURL**；`mode` 取 `off|soft|native`，`source` 取 `builtin|upload`。
+- 10 张内置照片随包提供；队列只服务自定义图，最多 24 项，默认 2 分钟一张、1–10 可调、循环、拖拽排序、点选跳播、单项移除、清空。
 - `src/web/v4/db.ts` 与 `database.json` 一行不改；壁纸不进入附件表、不进入备份 zip、不进入手机同步。
-- 新增文件：`src/web/v4/wallpaper-store.ts`（读写/删除）、`src/web/v4/wallpaper.ts`（模式映射与图层应用）、`src/web/v4/wallpaper-image.ts`（解码/压缩）；控件 HTML 共用，表面规则按 `data-shell` 分叉。
-- 过渡期 token：V2 的 `--paper-*` 尚未落地前，壁纸先使用新增的 `--wallpaper-base / --wallpaper-sidebar / --wallpaper-dot / --wallpaper-veil`，并只映射到现有 `--bg / --sidebar`；V2 落地后统一替换为 `--paper-*`，不改图层结构。
-- 失败口径套用 E12：库不可用/配额满 → 回落内置纹理 + 持久错误提示；坏图、超限、解码失败分别给独立文案。
-- 验收：桌面重启后设置仍在；替换后旧 blob 被删；`ai-memory-v4` 既有数据不变；`legacy` 下壁纸入口不可用。
+- 新增文件：`wallpaper-store.ts`、`wallpaper.ts`、`wallpaper-image.ts`、`wallpaper-queue.ts`、`builtin-wallpapers.ts`；控件 HTML 共用，表面规则按 `data-shell` 分叉。
+- 失败口径套用 E12：库不可用/配额满 → 回落内置壁纸 + 持久错误提示；坏图、超限、解码失败分别给独立文案。
+- 验收：桌面重启后设置仍在；删图/清空同时回收 full 与 thumb；`ai-memory-v4` 既有数据不变；`legacy` 仅旧配置夹具可读、不塌。
 
 ### 12.6 执行顺序
 
-Phase 0 探针/迁移/文档 → Phase 1 视觉（概念板 → token → 组件 → 双端 → 外观设置）→ Phase 2 联网 → Phase 3 图片/OCR → Phase 4 语音 → Phase 5 终验。
-每批结束跑：`npm run lint:css`、`npm run typecheck`、`npm test`、`npm run build:web`、`npm run build:tauri-web`。
+Phase 0 探针/迁移/文档 → Phase 1 视觉（概念板 → token → 组件 → 双端 → 外观设置）→ Phase 2 联网 → Phase 3 图片/OCR → Phase 4 语音 → Phase 5 终验。**当前执行顺序以批准的《DeepSeek 能力主线执行方案 v2》为准：M0 文档/票面校准 → S1–S6。**
+每批结束跑：`npm run lint:css`、`npm run typecheck`、`npm test`、`npm run build:web`、`npm run build:tauri-web`；S6 另跑 `build:chrome` 与 `build:firefox`。
 
 
 
