@@ -29,3 +29,14 @@ src-tauri/target/
 src-tauri/gen/android/app/build/
 src-tauri/gen/android/.gradle/
 src-tauri/gen/android/build/
+
+# 过程记录、截图与一次性脚本（票据也在这里）
+.scratch/
+# Trae IDE 的 spec / checklist 工作区
+.trae/
+# 一次性营销产出，目录名即活动日期
+/2026-11-16/
+# APK 反编译产物（apktool / jadx）
+decompiled/
+# 本地发布包（二进制应放 GitHub Release）
+dist-release/
