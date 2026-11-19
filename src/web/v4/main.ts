@@ -1883,8 +1883,25 @@ function renderConversationOutline(tab: TabState, conversation: UniversalConvers
     item.addEventListener("click", () => {
       const index = Number(item.dataset.outlineIndex);
       const messageEl = section.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
-      if (!messageEl) return;
-      scroller.scrollTo({ top: Math.max(0, messageEl.offsetTop - 18), behavior: "smooth" });
+      if (!messageEl) {
+        // 渲染窗口只保留最近 60 条，更早的提问不在 DOM 里：给一句可执行的提示，别点了没反应。
+        showToast("这条提问在更早的消息里，先向上滚动加载", "info");
+        return;
+      }
+      // offsetTop 依赖 offsetParent，消息容器有多层包裹时会算错，按相对滚动区的位置换算。
+      const offset =
+        messageEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, offset - 18), behavior: "smooth" });
+      // 长距离跳转会跨过「加载更早消息」的触发线，插入旧消息后锚点会漂移，动画结束再校正一次（两次兜底）。
+      const realign = (): void => {
+        const current = section.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
+        if (!current) return;
+        const top =
+          current.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+        scroller.scrollTo({ top: Math.max(0, top - 18) });
+      };
+      window.setTimeout(realign, 500);
+      window.setTimeout(realign, 1200);
       items.forEach((entry) => entry.classList.toggle("is-active", entry === item));
       // 手机「目录」是浮层：跳转后自动收起，把正文还给读者。
       if (isMobileLayout()) {
@@ -2353,7 +2370,7 @@ async function speakMessageAt(tabId: string, index: number): Promise<void> {
   try {
     speechModulePromise ??= import("./tts");
     const tts = await speechModulePromise;
-    const segments = tts.splitSpeechSegments(text);
+    const segments = tts.splitSpeechForPlayback(text);
     if (segments.length === 0) {
       showToast("这条回复没有可朗读的文本", "error");
       return;

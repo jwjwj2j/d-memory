@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactMessagesToContext, estimateMessageTokens, type ChatMessage } from "../src/web/v4/api";
+import { compactMessagesToContext, estimateMessageTokens, normalizeMessageRoles, type ChatMessage } from "../src/web/v4/api";
 
 function longText(prefix: string, size = 500): string {
   return `${prefix}${"记忆与决定".repeat(Math.ceil(size / 5))}`.slice(0, size);
@@ -76,5 +76,47 @@ describe("compactMessagesToContext", () => {
     const result = compactMessagesToContext(messages, 260);
     const actual = result.messages.reduce((sum, message) => sum + estimateMessageTokens(message), 0);
     expect(actual).toBe(result.estimatedTokens);
+  });
+});
+
+describe("normalizeMessageRoles", () => {
+  it("合并相邻的多条 assistant，避免服务端拒绝", () => {
+    const input: ChatMessage[] = [
+      { role: "user", content: "导入的问题" },
+      { role: "assistant", content: "第一段回答" },
+      { role: "assistant", content: "第二段回答" },
+      { role: "user", content: "追问" },
+      { role: "assistant", content: "收尾" },
+    ];
+    const result = normalizeMessageRoles(input);
+    expect(result.map((message) => message.role)).toEqual(["user", "assistant", "user", "assistant"]);
+    expect(result[1].content).toBe("第一段回答\n\n第二段回答");
+  });
+
+  it("丢掉开头没有提问的 assistant", () => {
+    const input: ChatMessage[] = [
+      { role: "system", content: "系统提示" },
+      { role: "assistant", content: "孤立的开场白" },
+      { role: "user", content: "真正的问题" },
+      { role: "assistant", content: "回答" },
+    ];
+    const result = normalizeMessageRoles(input);
+    expect(result.map((message) => `${message.role}:${message.content}`)).toEqual([
+      "system:系统提示",
+      "user:真正的问题",
+      "assistant:回答",
+    ]);
+  });
+
+  it("正常交替序列原样保留，且不修改入参", () => {
+    const input: ChatMessage[] = [
+      { role: "system", content: "s" },
+      { role: "user", content: "问题" },
+      { role: "assistant", content: "回答" },
+    ];
+    const snapshot = JSON.stringify(input);
+    const result = normalizeMessageRoles(input);
+    expect(result).toEqual(input);
+    expect(JSON.stringify(input)).toBe(snapshot);
   });
 });

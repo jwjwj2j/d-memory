@@ -207,6 +207,33 @@ export function trimMessagesToContext(messages: ChatMessage[], contextTokens: nu
   };
 }
 
+/**
+ * 服务端要求 user / assistant 交替出现。导入会话经常把一段回答拆成多条
+ * assistant，或整段以 assistant 开头；这样的历史直接发送会被拒
+ * （an assistant message must follow a user message）。这里在发请求前
+ * 合并相邻同角色消息，并丢掉开头没有提问支撑的 assistant。
+ */
+export function normalizeMessageRoles(messages: ChatMessage[]): ChatMessage[] {
+  const systems: ChatMessage[] = [];
+  const turns: ChatMessage[] = [];
+  for (const message of messages) {
+    if (message.role === "system") {
+      systems.push(message);
+      continue;
+    }
+    const last = turns[turns.length - 1];
+    if (last && last.role === message.role) {
+      const previous = typeof last.content === "string" ? last.content : "";
+      const next = typeof message.content === "string" ? message.content : "";
+      last.content = previous && next ? `${previous}\n\n${next}` : previous || next;
+      continue;
+    }
+    turns.push({ ...message });
+  }
+  while (turns.length > 0 && turns[0].role === "assistant") turns.shift();
+  return [...systems, ...turns];
+}
+
 export interface StreamHandlers {
   onDelta: (content: string) => void;
   onThinking?: (content: string) => void;

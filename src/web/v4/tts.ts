@@ -4,6 +4,15 @@ import type { ApiConfig } from "./types";
 /** DeepSeek TTS 单次计费上限 10,000 字符；按票面先按 8,000 字切段。 */
 export const SPEECH_SEGMENT_MAX_CHARS = 8000;
 
+/**
+ * 首段刻意切短：TTS 是「整段合成完才返回音频」，
+ * 首段越大，用户从点朗读到出声的等待越久。
+ */
+export const SPEECH_FIRST_SEGMENT_MAX_CHARS = 200;
+
+/** 首段之后每段的长度：兼顾请求次数与段间空档。 */
+export const SPEECH_SEGMENT_CHARS = 1200;
+
 export type SpeechVoice = "stella" | "tide";
 export type SpeechPlaybackState = "idle" | "playing" | "paused";
 
@@ -17,7 +26,31 @@ function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function getFetch(): Promise<typeof fetch> {
+/**
+ * 播放一个已经加载好 src 的音频元素。
+ *
+ * 移动端 WebView（以及部分桌面环境）默认要求「用户手势」才允许出声：
+ * 合成发生在手势之后几秒，play() 会被 NotAllowedError 拒绝，用户看到的就是
+ * 「音频播放失败」。这里用「先静音起播、再恢复音量」绕开策略限制——
+ * 静音播放是被允许的，起播后恢复音量不会中断已经在播的音频。
+ */
+async function startAudio(audio: HTMLAudioElement): Promise<void> {
+  try {
+    await audio.play();
+  } catch (error) {
+    const blocked = error instanceof DOMException && error.name === "NotAllowedError";
+    if (!blocked) throw error;
+    audio.muted = true;
+    await audio.play();
+    audio.muted = false;
+    await audio.play().catch(() => undefined);
+  }
+}
+
+/** fetch 实现只解析一次：每段都重新 import 插件会白白多等一轮微任务。 */
+let fetchImplPromise: Promise<typeof fetch> | null = null;
+
+async function resolveFetch(): Promise<typeof fetch> {
   if (isTauriRuntime()) {
     try {
       const plugin = (await import("@tauri-apps/plugin-http")) as { fetch: typeof fetch };
@@ -27,6 +60,11 @@ async function getFetch(): Promise<typeof fetch> {
     }
   }
   return window.fetch.bind(window);
+}
+
+async function getFetch(): Promise<typeof fetch> {
+  fetchImplPromise ??= resolveFetch();
+  return fetchImplPromise;
 }
 
 function ttsEndpoint(baseUrl: string): string {
@@ -83,15 +121,16 @@ export async function synthesizeSpeech(
   return blob;
 }
 
-/**
- * 纯函数：把回答切成 TTS 可顺序合成的段。
- * 先按空行分段；超长段再按句末标点切；最后才硬切，保证每段不超过 maxChars。
- */
-export function splitSpeechSegments(text: string, maxChars = SPEECH_SEGMENT_MAX_CHARS): string[] {
-  const limit = Math.max(1, Math.floor(maxChars));
-  const normalized = text.replace(/\r\n?/g, "\n").trim();
-  if (!normalized) return [];
+function normalizeSpeechText(text: string): string {
+  return text.replace(/\r\n?/g, "\n").trim();
+}
 
+/**
+ * 按「第 index 段允许多长」的策略切段。
+ * 先按空行分段；超长段再按句末标点切；最后才硬切，保证每段不超过该段上限。
+ */
+function splitNormalizedSpeech(normalized: string, limitAt: (index: number) => number): string[] {
+  if (!normalized) return [];
   const paragraphs = normalized
     .split(/\n{2,}/)
     .map((part) => part.replace(/\s+/g, " ").trim())
@@ -99,13 +138,14 @@ export function splitSpeechSegments(text: string, maxChars = SPEECH_SEGMENT_MAX_
 
   const segments: string[] = [];
   for (const paragraph of paragraphs) {
-    if (paragraph.length <= limit) {
+    if (paragraph.length <= limitAt(segments.length)) {
       segments.push(paragraph);
       continue;
     }
     const sentences = paragraph.match(/[^。！？!?；;]+[。！？!?；;]?/g) ?? [paragraph];
     let pending = "";
     for (const sentence of sentences) {
+      const limit = limitAt(segments.length);
       if (sentence.length > limit) {
         if (pending) {
           segments.push(pending);
@@ -125,6 +165,19 @@ export function splitSpeechSegments(text: string, maxChars = SPEECH_SEGMENT_MAX_
     if (pending) segments.push(pending);
   }
   return segments.filter(Boolean);
+}
+
+/** 通用切段：所有段用同一上限，保留原有契约（不丢字符、不超上限）。 */
+export function splitSpeechSegments(text: string, maxChars = SPEECH_SEGMENT_MAX_CHARS): string[] {
+  const limit = Math.max(1, Math.floor(maxChars));
+  return splitNormalizedSpeech(normalizeSpeechText(text), () => limit);
+}
+
+/** 播放用切段：首段短、后续长，让第一段音频尽快返回。 */
+export function splitSpeechForPlayback(text: string): string[] {
+  const first = Math.max(1, SPEECH_FIRST_SEGMENT_MAX_CHARS);
+  const rest = Math.max(first, SPEECH_SEGMENT_CHARS);
+  return splitNormalizedSpeech(normalizeSpeechText(text), (index) => (index === 0 ? first : rest));
 }
 
 type Synth = (text: string, signal: AbortSignal) => Promise<Blob>;
@@ -230,7 +283,7 @@ export class SpeechPlayer {
   resume(): void {
     if (this.state !== "paused" || !this.audio) return;
     this.setState("playing");
-    void this.audio.play().catch((error: unknown) => {
+    void startAudio(this.audio).catch((error: unknown) => {
       this.handlers?.onError?.(error, this.activeSegmentIndex);
       this.setState("idle");
     });
@@ -270,6 +323,7 @@ export class SpeechPlayer {
       const url = URL.createObjectURL(blob);
       this.objectUrl = url;
       const audio = new Audio(url);
+      audio.preload = "auto";
       this.audio = audio;
 
       const cleanup = (): void => {
@@ -295,10 +349,13 @@ export class SpeechPlayer {
         this.revokeObjectUrl();
         reject(new Error("音频播放失败"));
       };
-      void audio.play().catch((error: unknown) => {
-        cleanup();
-        reject(error);
-      });
+      void startAudio(audio)
+        .then(() => undefined)
+        .catch((error: unknown) => {
+          cleanup();
+          this.revokeObjectUrl();
+          reject(error);
+        });
     });
   }
 }

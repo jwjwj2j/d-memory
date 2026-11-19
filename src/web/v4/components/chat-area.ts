@@ -2,6 +2,7 @@ import { escapeHtml } from "../../html";
 import { hardenCodeBlocks, renderMarkdown } from "../../markdown";
 import { stripBracketCitations } from "../citations";
 import { getAttachment } from "../db";
+import { STREAM_PIN_THRESHOLD_PX, isPinnedToBottom, planStreamRender } from "../stream-render";
 import type { UniversalMessage } from "../types";
 import { memoryRefsHtml } from "./memory-refs";
 import { sourceCardsHtml } from "./source-card";
@@ -158,7 +159,10 @@ const ICONS = {
 };
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
-  const streams = new Map<string, { latest: string; frame: number; steps: number }>();
+  const streams = new Map<
+    string,
+    { latest: string; frame: number; steps: number; lastSeenLength: number; renderedLength: number; lastFullAt: number }
+  >();
   /** 被手动停止的回答 id；仅本会话内有效，用于渲染「已停止」标记。 */
   const stoppedMessageIds = new Set<string>();
   /** 消息级多选：key = tabId，存在即为选择模式；值为选中的消息索引。 */
@@ -489,10 +493,19 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       end < total
         ? `<button class="message-load-earlier" type="button" data-load-newer>加载更新的 ${total - end} 条消息</button>`
         : "";
+    // 整段重建会把 scrollTop 清零：先记住是否贴在底部，重建后恢复，
+    // 否则发送时视口会停在窗口内第一条而不是最新消息。
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    const previousTop = scroller?.scrollTop ?? 0;
+    const pinnedGap = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : Number.POSITIVE_INFINITY;
     messagesEl.innerHTML =
       earlierButton +
       messages.slice(start, end).map((message, index) => messageHtml(message, start + index, tabId)).join("") +
       newerButton;
+    if (scroller) {
+      if (pinnedGap < STREAM_PIN_THRESHOLD_PX) scroller.scrollTop = scroller.scrollHeight;
+      else scroller.scrollTop = previousTop;
+    }
     const earlier = messagesEl.querySelector<HTMLButtonElement>("[data-load-earlier]");
     earlier?.addEventListener("click", () => {
       const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
@@ -571,10 +584,18 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     }
   }
 
-  function beginStream(tabId: string, index: number, model?: string): void {    const messagesEl = messagesOf(tabId);
+  function beginStream(tabId: string, index: number, model?: string): void {
+    const messagesEl = messagesOf(tabId);
     if (!messagesEl) return;
     messagesEl.querySelector(".conversation-empty")?.remove();
-    streams.set(tabId, { latest: "", frame: 0, steps: 0 });
+    streams.set(tabId, {
+      latest: "",
+      frame: 0,
+      steps: 0,
+      lastSeenLength: 0,
+      renderedLength: 0,
+      lastFullAt: 0,
+    });
     messagesEl.insertAdjacentHTML(
       "beforeend",
       `<article class="message is-assistant is-streaming" data-message-index="${index}">
@@ -609,6 +630,43 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     return messagesEl?.querySelector<HTMLElement>(".message.is-streaming .message-content") ?? null;
   }
 
+  /** 流式正文拆成「已渲染 Markdown 区」和「纯文本尾段」；尾段只写文本，不解析。 */
+  function streamParts(target: HTMLElement): { md: HTMLElement; tail: HTMLElement } {
+    let md = target.querySelector<HTMLElement>("[data-stream-md]");
+    let tail = target.querySelector<HTMLElement>("[data-stream-tail]");
+    if (!md || !tail) {
+      target.textContent = "";
+      md = document.createElement("div");
+      md.dataset.streamMd = "";
+      tail = document.createElement("span");
+      tail.dataset.streamTail = "";
+      target.append(md, tail);
+    }
+    return { md, tail };
+  }
+
+  /** 用户仍贴着底部才跟随滚动；上滑回看历史时不被强行拉回。 */
+  function followStream(tabId: string): void {
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    if (!scroller) return;
+    if (!isPinnedToBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight)) return;
+    scrollToBottom(tabId);
+  }
+
+  /** 整段 Markdown 重排：只在块边界、节流到点、以及结束这三处发生。 */
+  function renderStreamFull(
+    target: HTMLElement,
+    text: string,
+    state: { renderedLength: number; lastFullAt: number },
+  ): void {
+    const { md, tail } = streamParts(target);
+    md.innerHTML = renderMarkdown(text);
+    hardenCodeBlocks(md);
+    tail.textContent = "";
+    state.renderedLength = text.length;
+    state.lastFullAt = performance.now();
+  }
+
   function appendStreamChunk(tabId: string, chunk: string): void {
     const state = streams.get(tabId);
     if (!state) return;
@@ -617,11 +675,21 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     state.frame = window.requestAnimationFrame(() => {
       state.frame = 0;
       const target = streamingContent(tabId);
-      if (target) {
-        target.innerHTML = renderMarkdown(state.latest);
-        hardenCodeBlocks(target);
+      if (!target) return;
+      const delta = state.latest.slice(state.lastSeenLength);
+      state.lastSeenLength = state.latest.length;
+      const mode = planStreamRender({
+        sinceFullRenderMs: performance.now() - state.lastFullAt,
+        delta,
+        renderedLength: state.renderedLength,
+        latestLength: state.latest.length,
+      });
+      if (mode === "full") {
+        renderStreamFull(target, state.latest, state);
+      } else {
+        streamParts(target).tail.textContent = state.latest.slice(state.renderedLength);
       }
-      scrollToBottom(tabId);
+      followStream(tabId);
     });
   }
 
@@ -632,8 +700,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     state.frame = 0;
     const target = streamingContent(tabId);
     if (target && state.latest) {
-      target.innerHTML = renderMarkdown(state.latest);
-      hardenCodeBlocks(target);
+      renderStreamFull(target, state.latest, state);
     }
     streams.delete(tabId);
     scrollToBottom(tabId);

@@ -7716,3 +7716,33 @@ html[data-wallpaper="native"] .mobile-provider-modal-card,
 html[data-wallpaper="native"][data-visual="index"] .mobile-provider-modal-card {
   border: 1px solid var(--native-halo);
 }
+
+/* 流式渲染的纯文本尾段：只承载「尚未做 Markdown 重排」的那一小截，
+   必须保留换行原样，否则生成中会出现断行跳动。 */
+.message-content [data-stream-tail] {
+  white-space: pre-wrap;
+}
+
+/* 桌面端不再在输入框上方提示「是否先提炼摘要」：
+   这条提示在宽屏上更像噪音，摘要仍可通过长上下文状态自动降级，移动端保留。 */
+:where(html[data-shell="desktop"]) .composer-wrap .context-hint {
+  display: none;
+}
+
+/* 移动端消息操作栏默认常显：Android WebView 的长按会被文本选择菜单吞掉，
+   复制 / 朗读入口等于不存在。这里改成常驻半透明，点按后完全显现。 */
+:where(html[data-shell="mobile"]) .message .message-actions {
+  display: flex;
+  opacity: 0.6;
+  pointer-events: auto;
+}
+:where(html[data-shell="mobile"]) .message.is-actions-open .message-actions,
+:where(html[data-shell="mobile"]) .message .message-actions:active {
+  opacity: 1;
+}
+
+/* 移动端会话列表底部要给浮动导航留出安全距离，
+   否则最后一条卡片会被导航压住、看不到完整标题。 */
+:where(html[data-shell="mobile"]) #mobile-home {
+  padding-bottom: 104px;
+}

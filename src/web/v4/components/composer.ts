@@ -5,7 +5,7 @@
  * 所有应用状态都通过 host 访问，模块内不保存任何全局变量，便于后续独立测试。
  */
 import { escapeHtml } from "../../html";
-import { compactMessagesToContext, completeOnce, streamChat, type ChatContentPart, type ChatMessage } from "../api";
+import { compactMessagesToContext, completeOnce, normalizeMessageRoles, streamChat, type ChatContentPart, type ChatMessage } from "../api";
 import { deleteAttachments, putAttachment } from "../db";
 import { putConversation } from "../data";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGES, imageGateText, type ImageGateReason } from "../image-gating";
@@ -210,6 +210,25 @@ export function createComposer(host: ComposerHost): ComposerApi {
         </div>
       </div>
     </div>`;
+  }
+
+  /**
+   * 「+」菜单贴输入框上沿展示，并按可用宽度收进视口。
+   * 原来的绝对定位会压住输入框正文，键盘弹起时还会落到键盘后面点不到。
+   */
+  function placeAttachMenu(section: HTMLElement, menu: HTMLElement, toggle: HTMLElement): void {
+    const shell = section.querySelector<HTMLElement>(".composer-shell") ?? section;
+    const shellRect = shell.getBoundingClientRect();
+    const toggleRect = toggle.getBoundingClientRect();
+    const width = Math.min(220, Math.max(132, window.innerWidth - 16));
+    const left = Math.max(8, Math.min(window.innerWidth - width - 8, toggleRect.left));
+    menu.style.position = "fixed";
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.right = "auto";
+    menu.style.top = "auto";
+    menu.style.width = `${Math.round(width)}px`;
+    menu.style.maxHeight = `${Math.round(Math.max(96, shellRect.top - 24))}px`;
+    menu.style.bottom = `${Math.round(Math.max(8, window.innerHeight - shellRect.top + 8))}px`;
   }
 
   /** 图片压到 1280px 长边、JPEG 0.82：够模型看，也不会把对话库撑爆。 */
@@ -879,6 +898,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
         if (!menu) return;
         menu.hidden = !menu.hidden;
         toggle?.setAttribute("aria-expanded", String(!menu.hidden));
+        if (!menu.hidden) placeAttachMenu(section, menu, element!);
         return;
       }
       if (action === "attach-image") {
@@ -1120,6 +1140,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       if (compaction.digestApplied) {
         host.showToast(`已压缩 ${compaction.dropped} 条较早消息以适配上下文预算`, "info");
       }
+      // 导入会话可能把回答拆成多条 assistant；请求前必须合并成交替序列。
+      contextMessages = normalizeMessageRoles(contextMessages);
 
       assistantMessage = {
         id: host.uid("msg"),
