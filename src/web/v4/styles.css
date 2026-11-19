@@ -7676,3 +7676,43 @@ html[data-wallpaper="native"] .message-ref-pill {
 :where(html[data-shell="mobile"]) #app[data-mobile-view="settings"] .workspace {
   display: none;
 }
+
+/* 移动端参数区补齐范围与详细说明，文案仍来自同一份模块。 */
+.mobile-field .mobile-param-range {
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.mobile-model-params-more {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.mobile-model-params-more summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.mobile-model-params-more ul {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 0;
+  padding-left: 16px;
+  line-height: 1.6;
+}
+.mobile-model-params-more strong {
+  color: var(--text-dim);
+  font-weight: 600;
+}
+
+/* 原生模式下"添加模型"是整屏浮层：卡片与底部操作条必须自身近乎不透明，
+   否则底层设置页会透上来和表单叠字（--panel 在 native 下是半透明的）。 */
+html[data-wallpaper="native"] .mobile-provider-modal-card,
+html[data-wallpaper="native"][data-visual="index"] .mobile-provider-modal-card,
+html[data-wallpaper="native"] .mobile-provider-modal-actions,
+html[data-wallpaper="native"][data-visual="index"] .mobile-provider-modal-actions {
+  background: var(--wallpaper-base);
+}
+html[data-wallpaper="native"] .mobile-provider-modal-card,
+html[data-wallpaper="native"][data-visual="index"] .mobile-provider-modal-card {
+  border: 1px solid var(--native-halo);
+}

@@ -2653,13 +2653,13 @@ function renderModelParamHints(): void {
     if (!key) return;
     element.textContent = `（${rangeLabel(key)}）`;
   });
-  const details = document.querySelector<HTMLElement>("[data-model-param-details]");
-  if (details) {
-    details.innerHTML = MODEL_PARAMETER_HINTS.map(
-      (hint) =>
-        `<li><strong>${escapeHtml(hint.label)}</strong>（${rangeLabel(hint.key)}）：${escapeHtml(hint.summary)}${escapeHtml(hint.detail)}${hint.zeroMeaning ? `${escapeHtml(hint.zeroMeaning)}。` : ""}</li>`,
-    ).join("");
-  }
+  const detailsHtml = MODEL_PARAMETER_HINTS.map(
+    (hint) =>
+      `<li><strong>${escapeHtml(hint.label)}</strong>（${rangeLabel(hint.key)}）：${escapeHtml(hint.summary)}${escapeHtml(hint.detail)}${hint.zeroMeaning ? `${escapeHtml(hint.zeroMeaning)}。` : ""}</li>`,
+  ).join("");
+  document.querySelectorAll<HTMLElement>("[data-model-param-details]").forEach((details) => {
+    details.innerHTML = detailsHtml;
+  });
 }
 
 function openProviderEditor(providerId?: string): void {

@@ -705,11 +705,15 @@
               <div class="mobile-model-params">
                 <p class="mobile-model-params-title">模型参数</p>
                 <p class="mobile-model-params-intro" data-model-params-intro></p>
-                <label class="mobile-field"><span>温度</span><input id="mobile-provider-temperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" aria-describedby="mobile-provider-temperature-hint" /><em id="mobile-provider-temperature-hint" class="mobile-field-hint" data-model-param-hint="temperature"></em></label>
-                <label class="mobile-field"><span>Top P</span><input id="mobile-provider-top-p" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-describedby="mobile-provider-top-p-hint" /><em id="mobile-provider-top-p-hint" class="mobile-field-hint" data-model-param-hint="topP"></em></label>
-                <label class="mobile-field"><span>最大输出 tokens</span><input id="mobile-provider-max-tokens" type="number" min="0" max="8192" step="64" inputmode="numeric" aria-describedby="mobile-provider-max-tokens-hint" /><em id="mobile-provider-max-tokens-hint" class="mobile-field-hint" data-model-param-hint="maxTokens"></em></label>
-                <label class="mobile-field"><span>上下文长度 tokens</span><input id="mobile-provider-context-tokens" type="number" min="0" max="131072" step="1024" inputmode="numeric" aria-describedby="mobile-provider-context-tokens-hint" /><em id="mobile-provider-context-tokens-hint" class="mobile-field-hint" data-model-param-hint="contextTokens"></em></label>
+                <label class="mobile-field"><span>温度<em class="mobile-param-range" data-model-param-range="temperature"></em></span><input id="mobile-provider-temperature" type="number" min="0" max="2" step="0.1" inputmode="decimal" aria-describedby="mobile-provider-temperature-hint" /><em id="mobile-provider-temperature-hint" class="mobile-field-hint" data-model-param-hint="temperature"></em></label>
+                <label class="mobile-field"><span>Top P<em class="mobile-param-range" data-model-param-range="topP"></em></span><input id="mobile-provider-top-p" type="number" min="0" max="1" step="0.05" inputmode="decimal" aria-describedby="mobile-provider-top-p-hint" /><em id="mobile-provider-top-p-hint" class="mobile-field-hint" data-model-param-hint="topP"></em></label>
+                <label class="mobile-field"><span>最大输出 tokens<em class="mobile-param-range" data-model-param-range="maxTokens"></em></span><input id="mobile-provider-max-tokens" type="number" min="0" max="8192" step="64" inputmode="numeric" aria-describedby="mobile-provider-max-tokens-hint" /><em id="mobile-provider-max-tokens-hint" class="mobile-field-hint" data-model-param-hint="maxTokens"></em></label>
+                <label class="mobile-field"><span>上下文长度 tokens<em class="mobile-param-range" data-model-param-range="contextTokens"></em></span><input id="mobile-provider-context-tokens" type="number" min="0" max="131072" step="1024" inputmode="numeric" aria-describedby="mobile-provider-context-tokens-hint" /><em id="mobile-provider-context-tokens-hint" class="mobile-field-hint" data-model-param-hint="contextTokens"></em></label>
                 <button class="text-button mobile-model-params-reset" type="button" data-mobile-model-params-reset>恢复默认参数</button>
+                <details class="mobile-model-params-more">
+                  <summary>详细说明</summary>
+                  <ul data-model-param-details></ul>
+                </details>
               </div>
               <div class="mobile-provider-modal-actions">
                 <button class="button secondary" id="mobile-provider-cancel" type="button">取消</button>
