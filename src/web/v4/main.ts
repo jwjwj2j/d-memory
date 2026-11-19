@@ -239,7 +239,6 @@ interface PanelState {
   element: HTMLElement;
 }
 const panelState = new Map<string, PanelState>();
-const summaryMode = new Set<string>();
 
 function normalizeProvider(raw: Partial<ProviderConfig>, index: number): ProviderConfig | null {
   if (!raw || typeof raw !== "object") return null;
@@ -837,7 +836,6 @@ const composer = createComposer({
   setAbortController: (value) => {
     activeAbort = value;
   },
-  summaryMode,
   uid: (prefix) => uid(prefix),
   conversationTitle: (conversation) => conversationTitle(conversation),
   formatDate: (timestamp) => formatDate(timestamp),
@@ -848,6 +846,15 @@ const composer = createComposer({
   markStopped: (messageId) => chatArea.markStopped(messageId),
   scrollToBottom: (tabId) => chatArea.scrollToBottom(tabId),
   refreshConversationPanel: (tab) => refreshConversationPanel(tab),
+  appendMessage: (tab, message) => {
+    const conversation = getConversation(tab);
+    const index = conversation ? conversation.messages.length - 1 : 0;
+    // 窗口不在末尾、或多选态下无法安全追加，退回整段重建。
+    const appended = chatArea.appendMessage(tab.id, message, index);
+    refreshConversationHeader(tab);
+    renderTabs();
+    if (!appended) refreshConversationPanel(tab);
+  },
   reloadConversations: (render) => reloadConversations(render),
   renderTabs: () => renderTabs(),
   renderSidebar: () => sidebar.renderList(),
@@ -1604,7 +1611,6 @@ function closeTab(tabId: string): void {
   tabs.splice(index, 1);
   panelState.get(tabId)?.element.remove();
   panelState.delete(tabId);
-  summaryMode.delete(tabId);
   if (activeTabId === tabId) {
     const next = tabs[Math.max(0, index - 1)] ?? tabs[0];
     setActiveTab(next.id);
@@ -1957,15 +1963,18 @@ async function createBranchFrom(messageIndex: number, mode: BranchMode): Promise
   );
 }
 
-function refreshConversationPanel(tab: TabState): void {
+/**
+ * 只刷新对话头部与目录，不碰消息流。
+ * 发送时消息由 chatArea.appendMessage 增量追加，这里只补标题 / 元信息 / 目录 / 状态。
+ */
+function refreshConversationHeader(tab: TabState): void {
   const state = panelState.get(tab.id);
   if (!state) return;
   const conversation = getConversation(tab);
   const titleEl = state.element.querySelector<HTMLElement>("[data-conv-title]");
   const metaEl = state.element.querySelector<HTMLElement>("[data-conv-meta]");
-  const hintEl = state.element.querySelector<HTMLElement>("[data-context-hint]");
   const badgeEl = state.element.querySelector<HTMLElement>("[data-context-badge]");
-  if (!titleEl || !metaEl || !hintEl || !badgeEl) return;
+  if (!titleEl || !metaEl || !badgeEl) return;
   const inheritWarning = state.element.querySelector<HTMLElement>("[data-inherit-warning]");
   if (inheritWarning) inheritWarning.hidden = true;
   // 分支关系改由左侧树状列表展示，不再在对话顶部显示跳转链接。
@@ -1976,8 +1985,24 @@ function refreshConversationPanel(tab: TabState): void {
   metaEl.textContent = conversation
     ? `${conversation.messages.length} 条消息 · ${conversation.source === "api" ? "API 生成" : "导入历史"} · 更新于 ${formatDate(conversation.updatedAt)}`
     : "从一个问题开始，回答会自动沉淀为本地记忆。";
-  badgeEl.textContent = summaryMode.has(tab.id) ? "SUMMARY MODE" : "CONTEXT · 10 MSG";
-  badgeEl.classList.toggle("is-summary", summaryMode.has(tab.id));
+  badgeEl.textContent = "CONTEXT · 10 MSG";
+  badgeEl.classList.remove("is-summary");
+
+  renderConversationOutline(tab, conversation, state.element);
+
+  const chars = conversation ? totalChars(conversation) : 0;
+  const status = state.element.querySelector<HTMLElement>("[data-stream-status]");
+  if (status && streamingTabId !== tab.id) {
+    status.textContent = chars > 8000 ? "上下文较长 · 已启用滑动窗口" : "Enter 发送 · Shift+Enter 换行";
+  }
+  composer.syncPanel(tab, state.element);
+}
+
+function refreshConversationPanel(tab: TabState): void {
+  const state = panelState.get(tab.id);
+  if (!state) return;
+  const conversation = getConversation(tab);
+  refreshConversationHeader(tab);
 
   // 消息列表（含空状态、多选操作条、代码块高亮）由聊天区模块统一渲染。
   if (streamingTabId !== tab.id) {
@@ -1986,15 +2011,6 @@ function refreshConversationPanel(tab: TabState): void {
     const scroller = state.element.querySelector<HTMLElement>(".conv-scroll");
     if (scroller && scroller.scrollTop > 0) syncScrollTopButton(state.element);
   }
-  renderConversationOutline(tab, conversation, state.element);
-
-  const chars = conversation ? totalChars(conversation) : 0;
-  hintEl.hidden = chars <= 8000 || summaryMode.has(tab.id);
-  const status = state.element.querySelector<HTMLElement>("[data-stream-status]");
-  if (status && streamingTabId !== tab.id) {
-    status.textContent = chars > 8000 ? "上下文较长 · 已启用滑动窗口 · 可选摘要" : "Enter 发送 · Shift+Enter 换行";
-  }
-  composer.syncPanel(tab, state.element);
 }
 
 /* ------------------------------------------------------------------ */
@@ -2065,7 +2081,6 @@ async function deleteCurrentConversation(tabId: string): Promise<void> {
   for (const item of affected) {
     panelState.get(item.id)?.element.remove();
     panelState.delete(item.id);
-    summaryMode.delete(item.id);
   }
   tabs = tabs.filter((item) => item.conversationId !== conversation.id);
   conversations = conversations.filter((item) => item.id !== conversation.id);
@@ -4901,23 +4916,10 @@ function bindEvents(): void {
     if (action === "toggle-thinking") composer.toggleThinking(active);
     if (action === "toggle-web") composer.toggleWeb(active);
     if (action === "delete-conversation") void deleteCurrentConversation(active.id);
-    if (action === "summary") {
-      summaryMode.add(active.id);
-      refreshConversationPanel(active);
-      showToast("已启用摘要模式；下一次发送会先提炼历史");
-    }
     if (action === "send") {
       void composer.send(active.id);
     }
     if (action === "stop") composer.stop();
-    const outlineItem = target.closest<HTMLElement>("[data-outline-index]");
-    if (outlineItem?.dataset.outlineIndex) {
-      const index = Number(outlineItem.dataset.outlineIndex);
-      const scroller = panelState.get(active.id)?.element.querySelector<HTMLElement>(".conv-scroll");
-      const messageEl = panelState.get(active.id)?.element.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
-      if (scroller && messageEl) scroller.scrollTo({ top: messageEl.offsetTop - 18, behavior: "smooth" });
-      return;
-    }
     const memoryRef = target.closest<HTMLElement>("[data-memory-conversation]");
     if (memoryRef?.dataset.memoryConversation) {
       pushJumpPoint(active.conversationId);
@@ -5849,7 +5851,6 @@ async function moveConversationsToTrash(targets: UniversalConversation[]): Promi
     if (tab.conversationId && removedIds.has(tab.conversationId)) {
       panelState.get(tab.id)?.element.remove();
       panelState.delete(tab.id);
-      summaryMode.delete(tab.id);
     }
   }
   tabs = tabs.filter((tab) => !(tab.conversationId && removedIds.has(tab.conversationId)));

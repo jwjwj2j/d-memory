@@ -828,7 +828,7 @@ export async function streamChat(
   }
 }
 
-/** 非流式请求，用于“超长上下文提炼摘要”与 AI 搜索。 */
+/** 非流式请求，用于 AI 搜索摘要等一次性补全。 */
 export async function completeOnce(
   config: ApiConfig,
   messages: ChatMessage[],

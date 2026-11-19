@@ -47,7 +47,6 @@ export interface ComposerHost {
   setStreamingTabId(value: string | null): void;
   abortController(): AbortController | null;
   setAbortController(value: AbortController | null): void;
-  summaryMode: Set<string>;
   uid(prefix: string): string;
   conversationTitle(conversation: UniversalConversation): string;
   formatDate(timestamp: number): string;
@@ -58,6 +57,8 @@ export interface ComposerHost {
   markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
   refreshConversationPanel(tab: TabState): void;
+  /** 只追加这一条消息；实现方发现无法安全追加时会自行回落整段重建。 */
+  appendMessage(tab: TabState, message: UniversalMessage): void;
   reloadConversations(render?: boolean): Promise<void>;
   renderTabs(): void;
   renderSidebar(): void;
@@ -154,10 +155,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
   function renderMarkup(tabId: string): string {
     return `<div class="composer-wrap">
       <div class="api-error" data-api-error hidden></div>
-      <div class="context-hint" data-context-hint hidden>
-        <span>内容较长，是否先提炼摘要以节省 API 费？</span>
-        <button type="button" class="text-button" data-action="summary">提炼摘要</button>
-      </div>
       <div class="composer-shell">
         <div class="composer">
         <div class="composer-attachments" data-composer-attachments hidden></div>
@@ -979,25 +976,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
     }));
   }
 
-  async function summarizeHistory(conversation: UniversalConversation, signal?: AbortSignal): Promise<string> {
-    const text = conversation.messages
-      .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content}`)
-      .join("\n\n")
-      .slice(-30_000);
-    return completeOnce(
-      host.activeApiConfig(),
-      [
-        {
-          role: "system",
-          content:
-            "你是对话记忆压缩器。请把下面的历史对话压缩成一段高信息密度摘要，保留用户目标、关键事实、已做决定、未完成事项和重要实体。不要编造。只输出摘要正文。",
-        },
-        { role: "user", content: text },
-      ],
-      signal,
-    );
-  }
-
   function isAbortError(error: unknown): boolean {
     if ((error as { name?: string } | null)?.name === "AbortError") return true;
     const text = error instanceof Error ? error.message : String(error);
@@ -1045,8 +1023,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
     const prior = [...conversation.messages];
     const priorUpdatedAt = conversation.updatedAt;
     const priorTitle = conversation.title;
-    const chars = prior.reduce((sum, message) => sum + message.content.length, 0);
-    const useSummary = chars > 8000 && host.summaryMode.has(tabId);
     const memoryRefs: MemoryReference[] =
       tab.memoryMounted !== false ? retrieveMemory(promptText, host.getConversations(), conversation.id, 6) : [];
     // 原图先落附件库；用户消息只存元数据，阅读界面按 key 懒加载。
@@ -1089,8 +1065,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       autoGrow(input);
     }
     tab.inputDraft = "";
-    host.renderTabs();
-    host.refreshConversationPanel(tab);
+    // 只追加这一条用户消息，不整段重建消息流（重建会让发送按钮按下去卡一帧）。
+    host.appendMessage(tab, userMessage);
     host.scrollToBottom(tabId);
 
     let contextMessages: ChatMessage[] = toApiMessages(conversation).slice(0, -1);
@@ -1113,24 +1089,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
     const webSearch = host.supportsWebSearch() && tab.webSearch === true;
     // 思考默认开启；用户显式关掉才下发 disabled。
     const thinking = host.supportsDeepThink() ? tab.thinking !== false : undefined;
-    // 中断控制器必须在「提炼摘要」之前就绪，否则摘要阶段点停止是空操作。
+    // 中断控制器要在任何请求（含压缩后的请求）之前就绪，否则这一阶段点停止是空操作。
     const controller = new AbortController();
     host.setAbortController(controller);
     host.setStreamingTabId(tabId);
     try {
-      if (useSummary) {
-        updateStreamingUi(tabId, true, "正在提炼历史摘要…");
-        const summary = await summarizeHistory({ ...conversation, messages: prior }, controller.signal);
-        contextMessages = [
-          {
-            role: "system",
-            content: `以下是当前长对话的历史摘要，请基于它保持连续性，不要向用户复述摘要：\n\n${summary}`,
-          },
-          { role: "user", content: userContent },
-        ];
-      } else {
-        contextMessages = [...contextMessages, { role: "user", content: userContent }];
-      }
+      contextMessages = [...contextMessages, { role: "user", content: userContent }];
       if (memoryRefs.length > 0) {
         contextMessages = [{ role: "system", content: buildMemorySystemPrompt(memoryRefs) }, ...contextMessages];
       }
@@ -1207,7 +1171,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
       host.setStreamingTabId(null);
       host.setAbortController(null);
       tab.pendingImages = [];
-      host.summaryMode.delete(tabId);
       host.clearApiError(tabId);
       await host.reloadConversations(false);
       host.refreshConversationPanel(tab);
@@ -1246,7 +1209,6 @@ export function createComposer(host: ComposerHost): ComposerApi {
           host.showSaveFailure(error);
         }
         if (persisted) await host.reloadConversations(false);
-        host.summaryMode.delete(tabId);
         host.clearApiError(tabId);
         host.refreshConversationPanel(tab);
         updateStreamingUi(tabId, false);

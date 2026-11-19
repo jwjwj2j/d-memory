@@ -99,6 +99,8 @@ export interface ChatAreaOptions {
 export interface ChatAreaApi {
   /** 全量渲染消息列表（切换对话、数据更新时用）。 */
   renderMessages(tabId: string, messages: UniversalMessage[]): void;
+  /** 只在窗口末尾追加一条消息；返回 false 表示当前状态不适合追加。 */
+  appendMessage(tabId: string, message: UniversalMessage, index: number): boolean;
   /** 搜索命中旧消息时先把窗口扩到该索引，再滚动并短暂高亮。 */
   revealMessage(tabId: string, index: number): void;
   /** 插入流式占位气泡（打字点动画）。model 用于卡页眉提前显示模型名。 */
@@ -528,6 +530,35 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     if (messageSelection.has(tabId)) renderSelectionUi(tabId);
   }
 
+  /**
+   * 追加一条消息：只在「窗口已停在末尾、且不在多选」时可用。
+   * 发送走这条路径就不必整段重建消息流，省掉一次 Markdown 重排的卡顿。
+   * 返回 false 时调用方应回落到 renderMessages。
+   */
+  function appendMessage(tabId: string, message: UniversalMessage, index: number): boolean {
+    const messagesEl = messagesOf(tabId);
+    const latest = latestMessages.get(tabId);
+    if (!messagesEl || !latest) return false;
+    if (messageSelection.has(tabId)) return false;
+    if (messagesEl.querySelector("[data-load-newer]")) return false;
+    const already = latest.length === index + 1 && latest[index]?.id === message.id;
+    if (!already && latest.length !== index) return false;
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    const pinnedGap = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : 0;
+    const wasEmpty = messagesEl.querySelector(".conversation-empty") !== null;
+    if (!already) latest.push(message);
+    if (!latestFirstMessageId.get(tabId)) latestFirstMessageId.set(tabId, message.id);
+    latestMessageTotal.set(tabId, latest.length);
+    if (!messageWindowStart.has(tabId)) messageWindowStart.set(tabId, 0);
+    messageWindowEnd.set(tabId, latest.length);
+    if (wasEmpty) messagesEl.innerHTML = "";
+    messagesEl.insertAdjacentHTML("beforeend", messageHtml(message, index, tabId));
+    hardenCodeBlocks(messagesEl);
+    void hydrateAttachmentImages(messagesEl);
+    if (scroller && pinnedGap < STREAM_PIN_THRESHOLD_PX) scroller.scrollTop = scroller.scrollHeight;
+    return true;
+  }
+
   /** 搜索命中旧消息：扩窗、滚动到目标并短暂点亮，不改动对话数据。 */
   function revealMessage(tabId: string, index: number): void {
     const messages = latestMessages.get(tabId);
@@ -546,7 +577,9 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       const scroller = panel?.querySelector<HTMLElement>(".conv-scroll");
       const messageEl = panel?.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
       if (!scroller || !messageEl) return;
-      scroller.scrollTo({ top: Math.max(0, messageEl.offsetTop - 24), behavior: "smooth" });
+      // 与大纲跳转同一口径：offsetTop 依赖 offsetParent，按滚动区相对位置换算。
+      const top = messageEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo({ top: Math.max(0, top - 24), behavior: "smooth" });
       messageEl.classList.add("is-search-target");
       window.setTimeout(() => messageEl.classList.remove("is-search-target"), 1600);
     });
@@ -801,6 +834,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
 
   return {
     renderMessages,
+    appendMessage,
     revealMessage,
     beginStream,
     appendStreamChunk,
