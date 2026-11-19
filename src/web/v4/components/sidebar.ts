@@ -45,6 +45,8 @@ export interface SidebarApi {
   selectAllVisible(): void;
   setSelectionMode(force?: boolean): void;
   clearSearch(): void;
+  /** 展开某个对话下的分支子行并重绘；创建分支后用它把新子行露出来。 */
+  expandBranch(parentId: string): void;
 }
 
 function monthKey(timestamp: number): string {
@@ -503,6 +505,18 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     input?.blur();
   }
 
+  /**
+   * 展开父对话下的分支子行并重绘。
+   * 新建分支后子行默认是折叠的（展开集合只由点击 ▸ 维护），
+   * 不主动展开的话用户只能看到父行上的「N 分支」徽标。
+   */
+  function expandBranch(parentId: string): void {
+    if (!parentId) return;
+    expandedBranchParents.add(parentId);
+    renderLimit = PAGE_SIZE;
+    renderList();
+  }
+
   /* ------------------------------------------------------------------ */
   /* 事件绑定                                                            */
   /* ------------------------------------------------------------------ */
@@ -741,5 +755,6 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
     selectAllVisible,
     setSelectionMode,
     clearSearch,
+    expandBranch,
   };
 }

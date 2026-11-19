@@ -1931,9 +1931,13 @@ async function createBranchFrom(messageIndex: number, mode: BranchMode): Promise
   }
   reloadConversations(false);
   closeForkDialog();
+  // 分支子行默认折叠在父对话下；主动展开，否则用户只看得到「N 分支」徽标。
+  sidebar.expandBranch(conversation.id);
   openConversation(branch.id);
   sidebar.renderList();
-  showToast(`已从这条回复分出新对话，带着 ${branch.messages.length} 条上下文。你可以在新对话里继续聊，原对话不受影响。`);
+  showToast(
+    `已从这条回复分出新对话，带着 ${branch.messages.length} 条上下文，已在侧栏原对话下展开（点 ▸ 可收起）。原对话不受影响。`,
+  );
 }
 
 function refreshConversationPanel(tab: TabState): void {
