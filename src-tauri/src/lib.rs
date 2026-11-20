@@ -273,11 +273,25 @@ fn start_lan_sync(
 
     // 读取本地激活码，拼到同步 URL 中，手机扫码后自动获得授权。
     let license_code: String = license::read_license_code(&app).unwrap_or_default();
-    let url = if license_code.is_empty() {
-        format!("http://{ip}:{port}/api/sync/export?token={token}")
+    // 手机重装后 device-id 会变，服务端仍绑旧手机；二维码带电脑主机身份和配对签名，
+    // 手机端验签通过即可用电脑主机身份继续，不用先找客服解绑。
+    let host_machine: String = if license_code.is_empty() {
+        String::new()
     } else {
-        format!("http://{ip}:{port}/api/sync/export?token={token}&license_code={license_code}")
+        license::machine_id(&app).unwrap_or_default()
     };
+    let pair_sig: String = if host_machine.is_empty() {
+        String::new()
+    } else {
+        license::pair_signature(&license_code, &host_machine, &token)
+    };
+    let mut url = format!("http://{ip}:{port}/api/sync/export?token={token}");
+    if !license_code.is_empty() {
+        url.push_str(&format!("&license_code={license_code}"));
+    }
+    if !host_machine.is_empty() && !pair_sig.is_empty() {
+        url.push_str(&format!("&host_machine={host_machine}&pair_sig={pair_sig}"));
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let thread_stop = stop.clone();
     let thread_token = token.clone();

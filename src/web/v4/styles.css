@@ -3551,6 +3551,14 @@ html[data-theme="light"] .composer-shell .composer {
   .mobile-empty-state .empty-title { font-size: 17px; font-weight: 600; color: var(--text); }
   .mobile-empty-state .empty-desc { font-size: 13px; line-height: 1.6; max-width: 260px; }
   .mobile-empty-state .empty-action { margin-top: 6px; padding: 10px 18px; }
+  .mobile-empty-state .empty-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .mobile-empty-state .empty-actions .empty-action { margin-top: 0; }
   /* 对话页的空状态塞在历史列表里：不遮挡「新建对话/搜索」，只占列表区域 */
   .mobile-empty-state.is-inline {
     position: static;

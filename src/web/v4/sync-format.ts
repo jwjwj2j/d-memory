@@ -8,6 +8,10 @@ export interface SyncTarget {
   url: string;
   token: string;
   licenseCode?: string;
+  /** 电脑端机器 ID：手机端授权被旧设备绑定时，用它作为配对主机 */
+  hostMachine?: string;
+  /** 电脑端对 code + host + token 的 HMAC 签名，手机端先验签再决定是否走配对 */
+  pairSig?: string;
 }
 
 /** 解析二维码里的同步地址；不是合法同步地址时抛错。 */
@@ -22,7 +26,9 @@ export function parseSyncUrl(raw: string): SyncTarget {
   const token = parsed.searchParams.get("token")?.trim();
   if (!token) throw new Error("二维码里没有同步令牌，请在电脑端重新生成");
   const licenseCode = parsed.searchParams.get("license_code")?.trim() || undefined;
-  return { url: parsed.toString(), token, licenseCode };
+  const hostMachine = parsed.searchParams.get("host_machine")?.trim() || undefined;
+  const pairSig = parsed.searchParams.get("pair_sig")?.trim() || undefined;
+  return { url: parsed.toString(), token, licenseCode, hostMachine, pairSig };
 }
 
 /** gzip 解压；不是 gzip 就按纯文本解码（兼容旧版电脑端）。 */

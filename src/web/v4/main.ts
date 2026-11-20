@@ -17,6 +17,7 @@ import { stripPromptFileBlocks } from "./attached-files";
 import { normalizeMemoryEntries } from "./memory-entries";
 import { codePointLength, sliceByCodePoints } from "./text-boundary";
 import { scrollTopButtonHidden } from "./scroll-affordance";
+import { shouldShowMobileEmptyState } from "./mobile-empty";
 import { conversationRevision, buildSearchSummaryContext, SEARCH_SUMMARY_SYSTEM_PROMPT } from "./search-summary";
 import {
   MODEL_PARAMETER_HINTS,
@@ -6577,27 +6578,50 @@ function closeMobileSettings(): void {
 const MOBILE_EMPTY_ID = "mobile-empty-state";
 
 /**
- * 移动端主区域空状态：没有对话时不能白屏。
- * 有对话时主区域由「新对话」面板自己的引导态承担，不再额外盖一层。
+ * 移动端主区域空状态：没有已保存对话、也没有正在编辑的草稿时给引导。
+ * 有草稿时必须让开，否则会盖住输入框，表现为「不导入数据就没法聊天」。
  */
 function updateMobileEmptyState(): void {
   document.querySelectorAll(`#${MOBILE_EMPTY_ID}`).forEach((node) => node.remove());
   const app = document.getElementById("app");
-  if (!app || !isMobileLayout()) return;
-  if ((app.dataset.mobileView ?? "conversation") !== "conversation") return;
-  if (conversations.length > 0) return;
+  if (!app) return;
+  const hasDraft = tabs.some((tab) => tab.kind === "conversation" && tab.draft);
+  if (!shouldShowMobileEmptyState({
+    isMobile: isMobileLayout(),
+    view: app.dataset.mobileView ?? "conversation",
+    conversationCount: conversations.length,
+    hasDraft,
+  })) return;
 
   const state = document.createElement("div");
   state.id = MOBILE_EMPTY_ID;
   state.className = "mobile-empty-state";
+  const providerReady = Boolean(activeProvider()?.apiKey.trim());
   state.innerHTML = `
     <div class="empty-icon"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
-    <div class="empty-title">记忆库还是空的</div>
-    <div class="empty-desc">从电脑端扫码同步，或在左下角菜单里新建一条对话。</div>
-    <button class="button primary empty-action" type="button" data-empty-action="open-drawer">打开历史抽屉</button>
+    <div class="empty-title">开始你的第一条对话</div>
+    <div class="empty-desc">${providerReady ? "直接新建对话就能用；也可以从电脑端扫码同步，把历史一起带过来。" : "先配置一个模型提供商，就能直接开始聊天；也可以从电脑端扫码同步历史。"}</div>
+    <div class="empty-actions">
+      ${providerReady
+        ? '<button class="button primary empty-action" type="button" data-empty-action="new-chat">新建对话</button>'
+        : '<button class="button primary empty-action" type="button" data-empty-action="settings">配置模型</button>'}
+      <button class="button empty-action" type="button" data-empty-action="scan-sync">扫码同步电脑端</button>
+      ${providerReady
+        ? ""
+        : '<button class="button empty-action" type="button" data-empty-action="new-chat">仍然新建对话</button>'}
+    </div>
   `;
-  state.querySelector<HTMLElement>('[data-empty-action="open-drawer"]')?.addEventListener("click", () => {
-    sidebar.openDrawer();
+  state.querySelectorAll<HTMLElement>('[data-empty-action="new-chat"]').forEach((button) => {
+    button.addEventListener("click", () => {
+      createDraftTab();
+      setMobileView("conversation");
+    });
+  });
+  state.querySelector<HTMLElement>('[data-empty-action="settings"]')?.addEventListener("click", () => {
+    openMobileSettings();
+  });
+  state.querySelector<HTMLElement>('[data-empty-action="scan-sync"]')?.addEventListener("click", () => {
+    void startMobileScanSync();
   });
   app.appendChild(state);
 }

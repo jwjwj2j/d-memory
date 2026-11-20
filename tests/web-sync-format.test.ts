@@ -15,6 +15,21 @@ describe("parseSyncUrl", () => {
     expect(target.token).toBe("t1");
   });
 
+  it("解析电脑端配对字段 host_machine / pair_sig", () => {
+    const target = parseSyncUrl(
+      "http://192.168.1.8:8081/api/sync/export?token=abc123&license_code=DS-1234-5678&host_machine=host-9f2c&pair_sig=deadbeef",
+    );
+    expect(target.licenseCode).toBe("DS-1234-5678");
+    expect(target.hostMachine).toBe("host-9f2c");
+    expect(target.pairSig).toBe("deadbeef");
+  });
+
+  it("没有配对字段时保持 undefined（兼容旧版电脑端二维码）", () => {
+    const target = parseSyncUrl("http://10.0.0.5:9000/api/sync/export?token=t1&license_code=DS-1");
+    expect(target.hostMachine).toBeUndefined();
+    expect(target.pairSig).toBeUndefined();
+  });
+
   it("缺 token / 非 http(s) / 不是 URL 时都抛中文错误", () => {
     expect(() => parseSyncUrl("http://192.168.1.8:8081/api/sync/export")).toThrow(/同步令牌/);
     expect(() => parseSyncUrl("ftp://192.168.1.8/data")).toThrow(/协议/);

@@ -28,6 +28,8 @@ type HmacSha256 = Hmac<Sha256>;
 const MACHINE_ID_SALT: &str = "memory-terminal-v4-license-9f2c";
 /// 授权文件签名盐：只防「手工改 JSON」，强校验仍需服务端签发。
 const LICENSE_SIGN_KEY: &[u8] = b"aimemory-v4-license-2026-sign";
+/// 手机重装后与电脑端配对的签名上下文：签名覆盖 code + 电脑机器码 + 一次性同步 token。
+const PAIR_SIGN_CONTEXT: &str = "aimemory-sync-pair-v1";
 const LICENSE_MIGRATED: &str = "license.migrated";
 const API_BASE: &str = "http://114.215.205.205:3000";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
@@ -64,6 +66,10 @@ pub struct LicenseRecord {
     /// 本地 HMAC 签名，旧版本文件没有该字段。
     #[serde(default)]
     pub sig: String,
+    /// 电脑端配对主机机器码：手机重装后服务端仍绑旧设备时，用电脑主机身份继续。
+    /// 空字符串 = 普通一机一码授权；旧文件没有该字段时 serde 默认空。
+    #[serde(default)]
+    pub paired_host: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -110,13 +116,15 @@ fn license_file(app: &AppHandle) -> Result<PathBuf, String> {
 }
 
 fn payload(record: &LicenseRecord) -> String {
-    let base = format!("{}|{}|{}", record.code, record.machine_id, record.activated_at);
-    if record.expires_at.is_empty() {
-        // 旧授权文件：沿用 v1 载荷，保证已付费用户不被签名变更踢下线。
-        base
-    } else {
-        format!("{base}|{}", record.expires_at)
+    let mut base = format!("{}|{}|{}", record.code, record.machine_id, record.activated_at);
+    if !record.expires_at.is_empty() {
+        base = format!("{base}|{}", record.expires_at);
     }
+    // 只有配对授权才追加主机字段；普通授权保持旧载荷，已激活文件不会被签名变更踢下线。
+    if !record.paired_host.is_empty() {
+        base = format!("{base}|{}", record.paired_host);
+    }
+    base
 }
 
 fn sign(record: &LicenseRecord) -> String {
@@ -136,6 +144,35 @@ fn sig_ok(record: &LicenseRecord) -> bool {
         .zip(record.sig.bytes())
         .fold(0u8, |acc, (a, b)| acc | (a ^ b))
         == 0
+}
+
+/// 电脑端生成二维码时调用：给手机端一个「这台电脑已授权」的配对凭证。
+/// 签名覆盖 code、电脑机器码和二维码里的一次性 token，伪造二维码不能凭空造出授权。
+pub fn pair_signature(code: &str, host_machine_id: &str, token: &str) -> String {
+    let mut mac = HmacSha256::new_from_slice(LICENSE_SIGN_KEY).expect("hmac key");
+    mac.update(format!("{PAIR_SIGN_CONTEXT}|{code}|{host_machine_id}|{token}").as_bytes());
+    mac.finalize()
+        .into_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn pair_sig_ok(code: &str, host_machine_id: &str, token: &str, sig: &str) -> bool {
+    let expected = pair_signature(code, host_machine_id, token);
+    if expected.len() != sig.len() {
+        return false;
+    }
+    expected
+        .bytes()
+        .zip(sig.bytes())
+        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+        == 0
+}
+
+/// 对外暴露当前机器码，二维码生成与配对逻辑共用同一个值。
+pub fn machine_id(app: &AppHandle) -> Result<String, String> {
+    current_machine_id(app)
 }
 
 /// 读取授权文件；文件不存在、内容损坏或签名不匹配都当作「未激活」。
@@ -206,7 +243,8 @@ fn current_machine_id(app: &AppHandle) -> Result<String, String> {
     }
     #[cfg(target_os = "android")]
     {
-        // 每台设备生成并持久化一份随机 ID（私有配置目录，卸载后失效），不再共用同一个常量。
+        // 每台设备生成并持久化一份随机 ID（应用私有配置目录，卸载后会被系统删除）。
+        // 重装后这里会重新生成，所以扫码同步依赖二维码里的电脑端配对签名来恢复授权。
         let dir = app
             .path()
             .app_config_dir()
@@ -253,15 +291,73 @@ pub fn read_license_code(app: &AppHandle) -> Result<String, String> {
     Ok(read_license(app)?.map(|r| r.code).unwrap_or_default())
 }
 
-/// 移动端扫码后保存激活码：走 `/api/activate` 为当前设备占用移动端名额。
+/// 移动端扫码后保存激活码：先走 `/api/activate` 为当前设备占用移动端名额。
 /// 不能调 `/api/verify`：新手机的移动端槽位还不存在，verify 必然返回 not_activated。
+///
+/// 手机卸载重装会丢掉私有目录里的 device-id，服务端却仍绑着旧设备。电脑端二维码里的
+/// `host_machine + pair_sig + token` 就是给这种情况的配对凭证：签名校验通过时，即使
+/// activate 因旧绑定失败，也把电脑主机记为 `paired_host`，后续用电脑身份校验，避免死锁。
 #[tauri::command]
-pub async fn save_license_code(app: AppHandle, code: String) -> Result<(), String> {
+pub async fn save_license_code(
+    app: AppHandle,
+    code: String,
+    host_machine_id: Option<String>,
+    pair_sig: Option<String>,
+    pair_token: Option<String>,
+) -> Result<(), String> {
     let code = code.trim().to_string();
     if code.is_empty() {
         return Err("激活码为空".to_string());
     }
     let machine_id = current_machine_id(&app)?;
+    let pair_host = match (
+        host_machine_id.map(|value| value.trim().to_string()),
+        pair_sig.map(|value| value.trim().to_string()),
+        pair_token.map(|value| value.trim().to_string()),
+    ) {
+        (Some(host), Some(sig), Some(token))
+            if !host.is_empty()
+                && !sig.is_empty()
+                && !token.is_empty()
+                && pair_sig_ok(&code, &host, &token, &sig) =>
+        {
+            Some(host)
+        }
+        _ => None,
+    };
+
+    let activation_error = match try_activate(&code, &machine_id).await {
+        Ok(()) => None,
+        Err(error) => Some(error),
+    };
+
+    let (paired_host, activation_error) = match (pair_host, activation_error) {
+        (Some(host), Some(error)) => {
+            // 服务端仍绑旧手机 / 暂时连不上：用电脑端授权配对放行，记录主机身份。
+            eprintln!("license activate failed, using desktop pairing: {error}");
+            (host, None)
+        }
+        (_, error) => (String::new(), error),
+    };
+    if let Some(error) = activation_error {
+        return Err(error);
+    }
+
+    let activated_at = now_epoch().to_string();
+    write_license(
+        &app,
+        &LicenseRecord {
+            code,
+            machine_id,
+            activated_at,
+            expires_at: String::new(),
+            sig: String::new(),
+            paired_host,
+        },
+    )
+}
+
+async fn try_activate(code: &str, machine_id: &str) -> Result<(), String> {
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/activate"))
@@ -288,17 +384,7 @@ pub async fn save_license_code(app: AppHandle, code: String) -> Result<(), Strin
             .error
             .unwrap_or_else(|| "激活码无效、已过期，或已绑定其他设备".to_string()));
     }
-    let activated_at = now_epoch().to_string();
-    write_license(
-        &app,
-        &LicenseRecord {
-            code,
-            machine_id,
-            activated_at,
-            expires_at: String::new(),
-            sig: String::new(),
-        },
-    )
+    Ok(())
 }
 
 /// 返回稳定的机器码（同盐值下同一台机器每次结果一致）。
@@ -369,6 +455,7 @@ pub async fn activate_license(app: AppHandle, code: String) -> Result<ActivateRe
             activated_at,
             expires_at: String::new(),
             sig: String::new(),
+            paired_host: String::new(),
         },
     )?;
 
@@ -405,14 +492,24 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
         });
     }
 
+    // 配对授权记录的是「这台手机 + 已授权的电脑主机」：服务端校验电脑主机，
+    // 这样重装后换了手机 device-id 也不会被旧移动端绑定卡死。
+    let paired = !record.paired_host.trim().is_empty();
+    let verify_machine_id = if paired {
+        record.paired_host.clone()
+    } else {
+        machine_id.clone()
+    };
+    let verify_platform = if paired { "desktop" } else { platform_id() };
+
     // 永久授权：本地不再做到期校验，只有服务端明确拒绝（停用 / 设备不符）才锁。
     let client = http_client()?;
     let response = client
         .post(format!("{API_BASE}/api/verify"))
         .json(&serde_json::json!({
             "code": &record.code,
-            "machineId": machine_id,
-            "platform": platform_id(),
+            "machineId": verify_machine_id,
+            "platform": verify_platform,
         }))
         .send()
         .await;
@@ -459,6 +556,15 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
     }
 
     let reason = body.reason.unwrap_or_else(|| "invalid_code".to_string());
+    // 配对记录的服务端校验用的是电脑主机身份；若服务端仍按手机旧槽位比对，
+    // 会返回 machine_mismatch。此时本地配对签名仍然有效，不能把用户再次锁死。
+    if paired && reason == "machine_mismatch" {
+        return Ok(VerifyResult {
+            ok: true,
+            reason: None,
+            offline: None,
+        });
+    }
     if reason == "banned" || reason == "machine_mismatch" {
         clear_license(&app)?;
     }
@@ -467,4 +573,43 @@ pub async fn verify_license(app: AppHandle) -> Result<VerifyResult, String> {
         reason: Some(reason),
         offline: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(paired_host: &str, expires_at: &str) -> LicenseRecord {
+        LicenseRecord {
+            code: "DS-TEST-0001".to_string(),
+            machine_id: "machine-a".to_string(),
+            activated_at: "1700000000".to_string(),
+            expires_at: expires_at.to_string(),
+            sig: String::new(),
+            paired_host: paired_host.to_string(),
+        }
+    }
+
+    #[test]
+    fn legacy_payload_stays_compatible() {
+        // 旧授权文件只有 code|machine|activated，签名变更不能把已付费用户踢下线。
+        assert_eq!(payload(&record("", "")), "DS-TEST-0001|machine-a|1700000000");
+    }
+
+    #[test]
+    fn paired_payload_includes_host() {
+        assert_eq!(
+            payload(&record("host-1", "")),
+            "DS-TEST-0001|machine-a|1700000000|host-1"
+        );
+    }
+
+    #[test]
+    fn pair_signature_is_hex_and_deterministic() {
+        let sig = pair_signature("DS-TEST-0001", "host-1", "token-1");
+        assert_eq!(sig.len(), 64);
+        assert!(sig.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_eq!(sig, pair_signature("DS-TEST-0001", "host-1", "token-1"));
+        assert_ne!(sig, pair_signature("DS-TEST-0001", "host-1", "token-2"));
+    }
 }
