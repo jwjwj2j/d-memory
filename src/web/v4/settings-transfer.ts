@@ -109,7 +109,6 @@ const CAPABILITY_LABELS: Record<string, string> = {
   webSearch: "联网",
   readUrl: "读链接",
   deepSearch: "深度搜索",
-  vision: "图片理解",
   ocr: "OCR",
   tts: "语音合成",
   asr: "语音输入",

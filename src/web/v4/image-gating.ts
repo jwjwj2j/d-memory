@@ -1,28 +1,27 @@
 /**
- * 图像入口门控。三因分开判断，文案指向真正缺的那一层：
- * - provider：当前不是 DeepSeek 官方地址
- * - model：官方地址，但当前模型没有视觉能力
- * - capability：官方地址 + 模型支持，但设置里关了 vision
+ * 图像入口门控。只判断真正缺的那一层，两因分开：
+ * - provider：当前不是 DeepSeek 官方地址（第三方接口没有视觉能力）
+ * - model：官方地址，但当前模型不支持图像（deepseek-v4-pro）
+ *
+ * 图像能力属于模型本身，不再受「设置里的开关」限制：以前默认关闭的
+ * `capabilities.vision` 会让图片入口一直报错，用户以为功能坏了。
  */
-export type ImageGateReason = "ok" | "provider" | "model" | "capability";
+export type ImageGateReason = "ok" | "provider" | "model";
 
 export interface ImageGateInput {
   providerSupports: boolean;
   modelSupports: boolean;
-  visionEnabled: boolean;
 }
 
 export function imageGateReason(input: ImageGateInput): ImageGateReason {
   if (!input.providerSupports) return "provider";
   if (!input.modelSupports) return "model";
-  if (!input.visionEnabled) return "capability";
   return "ok";
 }
 
 export function imageGateText(reason: ImageGateReason): string {
-  if (reason === "provider") return "该服务商不支持图像输入，请切到 DeepSeek 官方地址";
-  if (reason === "model") return "该模型不支持图像";
-  if (reason === "capability") return "图像能力已关闭，请先在设置中开启";
+  if (reason === "provider") return "图像输入只支持 DeepSeek 官方地址，当前服务商不支持";
+  if (reason === "model") return "当前模型不支持图像，切到 deepseek-flash 即可";
   return "选择图片（最多 4 张）";
 }
 

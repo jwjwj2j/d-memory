@@ -336,7 +336,6 @@ export interface CapabilitySettings {
   webSearch: boolean;
   readUrl: boolean;
   deepSearch: boolean;
-  vision: boolean;
   ocr: boolean;
   tts: boolean;
   asr: boolean;
@@ -348,7 +347,6 @@ export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
   webSearch: false,
   readUrl: false,
   deepSearch: false,
-  vision: false,
   ocr: false,
   tts: false,
   asr: false,
@@ -363,7 +361,6 @@ export function normalizeCapabilitySettings(raw?: Partial<CapabilitySettings> | 
     webSearch: source.webSearch === true,
     readUrl: source.readUrl === true,
     deepSearch: source.deepSearch === true,
-    vision: source.vision === true,
     ocr: source.ocr === true,
     tts: source.tts === true,
     asr: source.asr === true,

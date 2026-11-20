@@ -14,6 +14,7 @@ import { asrErrorText, AsrError, transcribeAudio } from "../asr";
 import { buildOcrContent } from "../ocr-layout";
 import { normalizeRecording, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SILENCE_RMS, voicePermissionText } from "../voice";
 import { ocrDocument, ocrErrorText, OcrError, type OcrErrorReason, inspectOcrFile, isOcrCandidate, ocrPreflightText } from "../ocr";
+import { classifyFile, extractFileText, FileExtractError, SUPPORTED_FILE_HINT } from "../file-extract";
 import type {
   ApiConfig,
   MemoryReference,
@@ -77,7 +78,7 @@ export interface ComposerHost {
   supportsWebSearch(): boolean;
   /** 官方地址才支持思考参数。 */
   supportsDeepThink(): boolean;
-  /** 当前图像入口状态：provider / model / vision 三因分开。 */
+  /** 当前图像入口状态：provider / model 两因（截图能力属于模型本身，没有设置开关）。 */
   imageGateReason(): ImageGateReason;
   /** OCR 入口状态；官方地址 + 设置开关。 */
   ocrGateReason(): "ok" | "provider" | "capability";
@@ -192,7 +193,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
               </div>
             </div>
             <input type="file" accept="image/*" multiple hidden data-image-input />
-            <input type="file" accept=".txt,.md,.markdown,.json,.csv,.log,.yaml,.yml,.pdf,.png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden data-file-input />
+            <input type="file" accept=".txt,.text,.md,.markdown,.mdx,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.log,.srt,.vtt,.tex,.sql,.sh,.ps1,.py,.js,.ts,.tsx,.jsx,.java,.kt,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.lua,.dart,.vue,.html,.htm,.svg,.rtf,.eml,.ics,.vcf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.pdf,.epub,.doc,.xls,.ppt,.wps,.et,.dps,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.avif" multiple hidden data-file-input />
           </div>
           <div class="composer-toolbar-right">
             <button type="button" class="text-button voice-retry" data-action="retry-asr" hidden>重试转写</button>
@@ -408,22 +409,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
     renderAttachmentStrip(tab, section);
   }
 
-  async function addTextFile(file: File, tab: TabState, section: HTMLElement): Promise<void> {
-    if (file.size > 2 * 1024 * 1024) {
-      host.showToast(`${file.name} 超过 2 MB，请先截取需要的部分`, "error");
-      return;
-    }
-    let text = "";
-    try {
-      text = await file.text();
-    } catch {
-      host.showToast("文件读取失败，请换一个纯文本文件", "error");
-      return;
-    }
-    if (!text.trim()) {
-      host.showToast("文件内容为空", "error");
-      return;
-    }
+  /** 把解出来的正文塞进输入框；正文太长时只带前 20000 字并说明。 */
+  function fillFromFile(file: File, text: string, tab: TabState, section: HTMLElement): void {
     const input = section.querySelector<HTMLTextAreaElement>("[data-composer]");
     if (!input) return;
     const clipped = text.slice(0, 20_000);
@@ -435,6 +422,45 @@ export function createComposer(host: ComposerHost): ComposerApi {
       text.length > 20_000 ? `已导入 ${file.name} 前 20000 字` : `已导入 ${file.name}`,
     );
   }
+
+  /**
+   * 文件入口：先本地取文本（txt/docx/xlsx/pptx/pdf/epub/html/rtf…），
+   * 取不到文字（扫描版 PDF、纯图片）才落到 OCR；两者都不行就给明确提示。
+   */
+  async function addFile(file: File, tab: TabState, section: HTMLElement): Promise<void> {
+    if (file.size > MAX_FILE_BYTES) {
+      host.showToast(`${file.name} 超过 ${Math.round(MAX_FILE_BYTES / 1024 / 1024)} MB，请先拆分`, "error");
+      return;
+    }
+    const kind = classifyFile(file);
+    if (kind === "image") {
+      // 图片走 OCR 识别文字；想直接让模型看图请用「图片」入口。
+      void addDocumentFile(file, tab, section);
+      return;
+    }
+    try {
+      const result = await extractFileText(file);
+      if (result.text?.trim()) {
+        fillFromFile(file, result.text, tab, section);
+        return;
+      }
+    } catch (error) {
+      if (!(error instanceof FileExtractError) || error.reason !== "empty") {
+        host.showToast(error instanceof Error ? error.message : "文件读取失败", "error");
+        return;
+      }
+    }
+    // 本地没取到文字：PDF 交给文档 OCR；其余格式直接说明支持范围。
+    if (kind === "pdf" && isOcrCandidate(file)) {
+      void addDocumentFile(file, tab, section);
+      return;
+    }
+    host.showToast(`${file.name} 里没有可直接读取的文字。${SUPPORTED_FILE_HINT}`, "error");
+  }
+
+  /** 体积上限：本地解压只处理几十 MB 的文件，更大的请先在电脑上拆分。 */
+  const MAX_FILE_BYTES = 32 * 1024 * 1024;
+
 
   function ocrGateToast(): boolean {
     const gate = host.ocrGateReason();
@@ -935,12 +961,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
         return;
       }
       if (target.matches("[data-file-input]")) {
-        const file = target.files?.[0];
+        const files = Array.from(target.files ?? []);
         target.value = "";
-        if (!file) return;
-        const isText = /\.(txt|md|markdown|json|csv|log|yaml|yml)$/i.test(file.name) || file.type.startsWith("text/");
-        if (isText) void addTextFile(file, tab, section);
-        else void addDocumentFile(file, tab, section);
+        for (const file of files) void addFile(file, tab, section);
       }
     });
   }

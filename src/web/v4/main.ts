@@ -892,7 +892,6 @@ const composer = createComposer({
     return imageGateReason({
       providerSupports: isDeepSeekEndpoint(config.baseUrl),
       modelSupports: modelSupportsVision(config.model),
-      visionEnabled: settings.capabilities.vision === true,
     });
   },
 });
@@ -2481,9 +2480,11 @@ function changeMessageVariant(tabId: string, index: number, direction: "prev" | 
   const next = direction === "next" ? (message.activeVariant ?? 0) + 1 : (message.activeVariant ?? 0) - 1;
   message.activeVariant = Math.min(Math.max(next, 0), total - 1);
   message.content = message.alternatives[message.activeVariant]?.content ?? message.content;
-  void putConversation(conversation)
-    .then(() => refreshConversationPanel(tab))
-    .catch(() => refreshConversationPanel(tab));
+  const redrawn = () => {
+    // 只重绘这一条候选，别把整段消息流重建（重建会把视口顶回第一条）。
+    if (!chatArea.updateMessage(tab.id, index, message)) refreshConversationPanel(tab);
+  };
+  void putConversation(conversation).then(redrawn).catch(redrawn);
 }
 
 /**
@@ -2553,7 +2554,12 @@ async function regenerateMessage(tabId: string, index: number): Promise<void> {
     }
     conversation.updatedAt = Date.now();
     await putConversation(conversation);
-    refreshConversationSurfaces(tab);
+    // 重新生成的落点就是这一条：单条重绘 + 头部刷新，不整段重建，
+    // 否则 scrollTop 归零、视口停在首条，几十个气泡重排还会明显卡一下。
+    if (!chatArea.updateMessage(tab.id, index, message)) refreshConversationPanel(tab);
+    refreshConversationHeader(tab);
+    sidebar.renderList();
+    refreshDashboard();
     showToast(`已生成第 ${message.alternatives.length} 版回答`);
   } catch (error) {
     showApiError(tabId, error);
@@ -2619,7 +2625,6 @@ function switchProvider(id: string, notify = true): void {
   const gate = imageGateReason({
     providerSupports: isDeepSeekEndpoint(provider.baseUrl),
     modelSupports: modelSupportsVision(provider.model),
-    visionEnabled: settings.capabilities.vision === true,
   });
   if (gate !== "ok") {
     let cleared = false;
@@ -3353,14 +3358,12 @@ function renderCapabilitySettings(): void {
     const on =
       key === "webSearch"
         ? settings.capabilities.webSearch
-        : key === "vision"
-          ? settings.capabilities.vision
-          : key === "ocr"
-            ? settings.capabilities.ocr
-            : key === "asr"
-              ? settings.capabilities.asr
-              : false;
-    const known = key === "webSearch" || key === "vision" || key === "ocr" || key === "asr";
+        : key === "ocr"
+          ? settings.capabilities.ocr
+          : key === "asr"
+            ? settings.capabilities.asr
+            : false;
+    const known = key === "webSearch" || key === "ocr" || key === "asr";
     button.classList.toggle("is-on", known && on);
     button.setAttribute("aria-checked", String(known && on));
     const label = button.querySelector<HTMLElement>("[data-capability-label]");
@@ -4375,18 +4378,8 @@ function bindEvents(): void {
         showToast(settings.capabilities.webSearch ? "已开启官方网页检索" : "已关闭官方网页检索", "info");
       }
       if (capability === "vision") {
-        settings.capabilities.vision = !settings.capabilities.vision;
-        saveSettings();
-        renderCapabilitySettings();
-        if (!settings.capabilities.vision) {
-          for (const tab of tabs) {
-            if (tab.pendingImages?.length) {
-              tab.pendingImages = [];
-              showToast("图像能力已关闭，已清空待发送图片", "info");
-            }
-            refreshConversationPanel(tab);
-          }
-        }
+        // 图像能力属于模型本身，旧版开关已移除；点到遗留按钮时直接说明。
+        showToast("图像输入由模型决定，无需单独开启：deepseek-flash 已支持插图", "info");
       }
       if (capability === "ocr") {
         settings.capabilities.ocr = !settings.capabilities.ocr;

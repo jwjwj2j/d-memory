@@ -193,7 +193,6 @@ describe("normalizeCapabilitySettings", () => {
       webSearch: false,
       readUrl: false,
       deepSearch: false,
-      vision: false,
       ocr: false,
       tts: false,
       asr: false,

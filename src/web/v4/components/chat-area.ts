@@ -101,6 +101,8 @@ export interface ChatAreaApi {
   renderMessages(tabId: string, messages: UniversalMessage[]): void;
   /** 只在窗口末尾追加一条消息；返回 false 表示当前状态不适合追加。 */
   appendMessage(tabId: string, message: UniversalMessage, index: number): boolean;
+  /** 只重绘一条已渲染的消息（重新生成 / 切换候选），保留滚动位置。 */
+  updateMessage(tabId: string, index: number, message: UniversalMessage): boolean;
   /** 搜索命中旧消息时先把窗口扩到该索引，再滚动并短暂高亮。 */
   revealMessage(tabId: string, index: number): void;
   /** 插入流式占位气泡（打字点动画）。model 用于卡页眉提前显示模型名。 */
@@ -559,6 +561,51 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     return true;
   }
 
+  /**
+   * 只重绘一条消息（重新生成、切换候选时用）。
+   * 整段重建会清零 scrollTop 并把几十个气泡重新排版，用户看到的就是「跳到首条 + 卡一下」；
+   * 这里替换单个 `.message` 节点，滚动位置按原来的贴底/位置恢复。
+   * 返回 false 表示该消息不在当前渲染窗口里，调用方应回落到整段重建。
+   */
+  function updateMessage(tabId: string, index: number, message: UniversalMessage): boolean {
+    const panel = panelOf(tabId);
+    const messagesEl = messagesOf(tabId);
+    const latest = latestMessages.get(tabId);
+    if (!panel || !messagesEl || !latest) return false;
+    const target = messagesEl.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
+    if (!target) return false;
+    const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
+    const previousTop = scroller?.scrollTop ?? 0;
+    const pinnedGap = scroller ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : Number.POSITIVE_INFINITY;
+    const template = document.createElement("template");
+    template.innerHTML = messageHtml(message, index, tabId);
+    const next = template.content.firstElementChild;
+    if (!next) return false;
+    const wasHighlighted = target.classList.contains("is-search-target");
+    target.replaceWith(next);
+    if (wasHighlighted) next.classList.add("is-search-target");
+    if (next instanceof HTMLElement) hardenCodeBlocks(next);
+    void hydrateAttachmentImages(messagesEl);
+    if (latest[index]) latest[index] = message;
+    if (scroller) {
+      const pinned = pinnedGap < STREAM_PIN_THRESHOLD_PX;
+      // 换节点后布局要下一帧才生效，滚动位置统一放到 rAF 里恢复：
+      // 贴底的继续贴底，看历史的保持原来的位置。贴底再补一次，
+      // 因为候选版本切换器、附件缩略图可能在同一帧后才把高度定下来。
+      window.requestAnimationFrame(() => {
+        if (!scroller.isConnected) return;
+        scroller.scrollTop = pinned
+          ? scroller.scrollHeight
+          : Math.min(previousTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+        if (!pinned) return;
+        window.setTimeout(() => {
+          if (scroller.isConnected) scroller.scrollTop = scroller.scrollHeight;
+        }, 0);
+      });
+    }
+    return true;
+  }
+
   /** 搜索命中旧消息：扩窗、滚动到目标并短暂点亮，不改动对话数据。 */
   function revealMessage(tabId: string, index: number): void {
     const messages = latestMessages.get(tabId);
@@ -835,6 +882,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
   return {
     renderMessages,
     appendMessage,
+    updateMessage,
     revealMessage,
     beginStream,
     appendStreamChunk,

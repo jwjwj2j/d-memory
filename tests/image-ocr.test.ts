@@ -4,14 +4,12 @@ import { ocrErrorText, ocrPreflightText, OCR_MAX_BYTES, OCR_MAX_PAGES } from "..
 import { buildOcrContent, stripOcrLayout } from "../src/web/v4/ocr-layout";
 
 describe("image gating", () => {
-  it("provider / model / capability 三因分别出文案", () => {
-    expect(imageGateReason({ providerSupports: false, modelSupports: true, visionEnabled: true })).toBe("provider");
-    expect(imageGateReason({ providerSupports: true, modelSupports: false, visionEnabled: true })).toBe("model");
-    expect(imageGateReason({ providerSupports: true, modelSupports: true, visionEnabled: false })).toBe("capability");
-    expect(imageGateReason({ providerSupports: true, modelSupports: true, visionEnabled: true })).toBe("ok");
+  it("provider / model 两因分别出文案；不再有设置开关这一层", () => {
+    expect(imageGateReason({ providerSupports: false, modelSupports: true })).toBe("provider");
+    expect(imageGateReason({ providerSupports: true, modelSupports: false })).toBe("model");
+    expect(imageGateReason({ providerSupports: true, modelSupports: true })).toBe("ok");
     expect(imageGateText("provider")).toContain("服务商");
     expect(imageGateText("model")).toContain("模型");
-    expect(imageGateText("capability")).toContain("关闭");
   });
 
   it("上限固定为 4 张、单张 12 MB", () => {

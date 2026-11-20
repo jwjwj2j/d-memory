@@ -307,17 +307,10 @@
               </details>
               <article class="settings-card-block">
                 <h3>能力开关</h3>
-                <p class="settings-card-desc">按次计费的能力默认关闭；只对 DeepSeek 官方地址生效。网页检索、图像、OCR 与语音输入各自独立开关。</p>
+                <p class="settings-card-desc">按次计费的能力默认关闭；只对 DeepSeek 官方地址生效。网页检索、OCR 与语音输入各自独立开关（图片输入由模型决定，deepseek-flash 直接可用）。</p>
                 <div class="settings-kv">
                   <span>官方网页检索</span>
                   <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="webSearch" role="switch" aria-checked="false">
-                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
-                    <span data-capability-label>关闭</span>
-                  </button>
-                </div>
-                <div class="settings-kv">
-                  <span>图像输入</span>
-                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="vision" role="switch" aria-checked="false">
                     <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
                     <span data-capability-label>关闭</span>
                   </button>
@@ -733,13 +726,6 @@
             <div class="mobile-settings-row">
               <span class="mobile-row-copy"><strong>官方网页检索</strong><em>AI 搜索同时给出本地命中与网页来源</em></span>
               <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="webSearch" role="switch" aria-checked="false">
-                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
-                <span data-capability-label>关闭</span>
-              </button>
-            </div>
-            <div class="mobile-settings-row">
-              <span class="mobile-row-copy"><strong>图像输入</strong><em>允许把图片发给支持视觉的模型</em></span>
-              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="vision" role="switch" aria-checked="false">
                 <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
                 <span data-capability-label>关闭</span>
               </button>
