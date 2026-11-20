@@ -43,6 +43,8 @@ async function hydrateAttachmentImages(root: HTMLElement): Promise<void> {
       continue;
     }
     image.src = url;
+    // 等解码完再返回：调用方要靠这个 Promise 判断「气泡高度已定型，可以贴底」。
+    await image.decode?.().catch(() => undefined);
   }
 }
 
@@ -116,6 +118,8 @@ export interface ChatAreaApi {
   /** 标记某条回答被用户手动停止，渲染时显示「已停止」。 */
   markStopped(messageId: string): void;
   scrollToBottom(tabId: string): void;
+  /** 取消「跟随底部」：跳大纲、搜旧消息这类主动定位时调用，否则长高的内容会把视口拽回底部。 */
+  unpin(tabId: string): void;
   scrollToTop(tabId: string): void;
   /** 重新生成进行中时让该条操作栏的刷新按钮禁用并旋转。 */
   setRegenerating(tabId: string, index: number, loading: boolean): void;
@@ -272,9 +276,53 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     if (deleteButton) deleteButton.disabled = selection.size === 0;
   }
 
+  /**
+   * 贴底意图。图片缩略图是异步解码的，气泡在插入后才长高；只跳一次会留下
+   * 几百像素的缝，新消息和随后的流式回答都停在视口外。这里记住「用户想看底部」，
+   * 内容长高时继续贴住，直到用户自己向上滚（wheel/触摸/翻页键）。
+   */
+  const stickyBottom = new Map<string, boolean>();
+  const growthWatchers = new Map<string, ResizeObserver>();
+
+  function pinNow(tabId: string): void {
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+  }
+
+  function watchGrowth(tabId: string, messagesEl: HTMLElement): void {
+    if (growthWatchers.has(tabId)) return;
+    const observer = new ResizeObserver(() => {
+      if (stickyBottom.get(tabId)) pinNow(tabId);
+    });
+    observer.observe(messagesEl);
+    // 输入框长高、底部导航变高都会压缩视口高度，同样要重新贴底。
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    if (scroller) observer.observe(scroller);
+    growthWatchers.set(tabId, observer);
+  }
+
+  function markUserScrolled(tabId: string): void {
+    stickyBottom.set(tabId, false);
+  }
+
+  function bindScrollIntent(tabId: string, scroller: HTMLElement): void {
+    if (scroller.dataset.scrollIntentBound) return;
+    scroller.dataset.scrollIntentBound = "1";
+    const clear = (): void => markUserScrolled(tabId);
+    scroller.addEventListener("wheel", clear, { passive: true });
+    scroller.addEventListener("touchstart", clear, { passive: true });
+    scroller.addEventListener("keydown", (event) => {
+      if (["ArrowUp", "PageUp", "Home"].includes(event.key)) clear();
+    });
+  }
+
   function scrollToBottom(tabId: string): void {
     const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
     if (!scroller) return;
+    stickyBottom.set(tabId, true);
+    const messagesEl = messagesOf(tabId);
+    if (messagesEl) watchGrowth(tabId, messagesEl);
+    bindScrollIntent(tabId, scroller);
     // 强制瞬时跳转：CSS 的 smooth 会让首次定位停在半路，之后再校正一次。
     const previous = scroller.style.scrollBehavior;
     scroller.style.scrollBehavior = "auto";
@@ -290,6 +338,7 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
 
   function scrollToTop(tabId: string): void {
     const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
+    markUserScrolled(tabId);
     if (scroller) scroller.scrollTop = 0;
   }
 
@@ -507,8 +556,14 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       messages.slice(start, end).map((message, index) => messageHtml(message, start + index, tabId)).join("") +
       newerButton;
     if (scroller) {
-      if (pinnedGap < STREAM_PIN_THRESHOLD_PX) scroller.scrollTop = scroller.scrollHeight;
-      else scroller.scrollTop = previousTop;
+      if (pinnedGap < STREAM_PIN_THRESHOLD_PX) {
+        stickyBottom.set(tabId, true);
+        watchGrowth(tabId, messagesEl);
+        scroller.scrollTop = scroller.scrollHeight;
+      } else {
+        stickyBottom.set(tabId, false);
+        scroller.scrollTop = previousTop;
+      }
     }
     const earlier = messagesEl.querySelector<HTMLButtonElement>("[data-load-earlier]");
     earlier?.addEventListener("click", () => {
@@ -556,8 +611,16 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     if (wasEmpty) messagesEl.innerHTML = "";
     messagesEl.insertAdjacentHTML("beforeend", messageHtml(message, index, tabId));
     hardenCodeBlocks(messagesEl);
-    void hydrateAttachmentImages(messagesEl);
-    if (scroller && pinnedGap < STREAM_PIN_THRESHOLD_PX) scroller.scrollTop = scroller.scrollHeight;
+    const pinned = Boolean(scroller) && pinnedGap < STREAM_PIN_THRESHOLD_PX;
+    if (pinned) stickyBottom.set(tabId, true);
+    watchGrowth(tabId, messagesEl);
+    // 附件缩略图是异步解出来的：Blob 换成 URL、图片解码完之后气泡才定型。
+    // 只在插入时贴一次底会留下一条缝（新消息被挤到视口外），所以解码完再补一次。
+    void hydrateAttachmentImages(messagesEl).then(() => {
+      if (!pinned || !scroller?.isConnected) return;
+      scroller.scrollTop = scroller.scrollHeight;
+    });
+    if (pinned) scroller!.scrollTop = scroller!.scrollHeight;
     return true;
   }
 
@@ -589,9 +652,15 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     if (latest[index]) latest[index] = message;
     if (scroller) {
       const pinned = pinnedGap < STREAM_PIN_THRESHOLD_PX;
+      if (pinned) {
+        stickyBottom.set(tabId, true);
+        watchGrowth(tabId, messagesEl);
+      } else {
+        stickyBottom.set(tabId, false);
+      }
       // 换节点后布局要下一帧才生效，滚动位置统一放到 rAF 里恢复：
-      // 贴底的继续贴底，看历史的保持原来的位置。贴底再补一次，
-      // 因为候选版本切换器、附件缩略图可能在同一帧后才把高度定下来。
+      // 贴底的继续贴底，看历史的保持原来的位置。贴底的再补一帧，
+      // 因为候选版本切换器在同一帧后才把高度定下来。
       window.requestAnimationFrame(() => {
         if (!scroller.isConnected) return;
         scroller.scrollTop = pinned
@@ -610,6 +679,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
   function revealMessage(tabId: string, index: number): void {
     const messages = latestMessages.get(tabId);
     if (!messages || index < 0 || index >= messages.length) return;
+    stickyBottom.set(tabId, false);
     const start = messageWindowStart.get(tabId) ?? 0;
     const end = messageWindowEnd.get(tabId) ?? messages.length;
     if (index < start || index >= end) {
@@ -890,6 +960,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     finishStream,
     markStopped: (messageId) => stoppedMessageIds.add(messageId),
     scrollToBottom,
+    unpin: (tabId: string) => stickyBottom.set(tabId, false),
     scrollToTop,
     setRegenerating,
     bindActions,

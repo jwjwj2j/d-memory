@@ -1893,6 +1893,8 @@ function renderConversationOutline(tab: TabState, conversation: UniversalConvers
         showToast("这条提问在更早的消息里，先向上滚动加载", "info");
         return;
       }
+      // 主动跳转要取消「跟随底部」，否则内容一长高又被拽回末尾。
+      chatArea.unpin(tab.id);
       // offsetTop 依赖 offsetParent，消息容器有多层包裹时会算错，按相对滚动区的位置换算。
       const offset =
         messageEl.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
