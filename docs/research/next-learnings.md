@@ -141,8 +141,8 @@
 | 改动 | 文件 | 验证 |
 |---|---|---|
 | Unicode 截断接到摘要/大纲 | `v4/summary.ts`、`web/outline.ts`、`v4/text-boundary.ts` | `summary.test.ts` 16 条、`web-outline.test.ts` 5 条 |
-| 摘要冻结 + 上下文变化守卫 | `v4/types.ts`（`summaryFrozen`）、`v4/summary.ts`（快照/`isSummaryContextStale`）、`components/composer.ts` | `summary.test.ts` 新增 2 条；冻结时自动摘要直接返回，手动仍可用 |
-| 输入区预算指示 | `v4/context-budget.ts`、`components/composer.ts`、`styles.css` | `context-budget.test.ts` 3 条 |
+| 摘要冻结 + 上下文变化守卫 | `v4/types.ts`（`summaryFrozen`）、`v4/summary.ts`（快照/`isSummaryContextStale`）、`components/composer.ts` | `summary.test.ts` 新增 2 条；只看消息条数与末条 id，不再看 `updatedAt`；发新消息时 abort 正在生成的摘要 |
+| 输入区预算指示 | `v4/context-budget.ts`、`components/composer.ts`、`styles.css` | `context-budget.test.ts` 3 条；按 `composeRequestMessages` 最终消息估算，含记忆/摘要/系统提示，120ms 合并 |
 | B3 流式尾段修补 | `v4/stream-repair.ts`、`components/chat-area.ts` | `stream-repair.test.ts` 5 条；整段重排用修补文本，追加帧去掉裸标记 |
 | B1 长期记忆条目 | `v4/memory-entries.ts`、`v4/types.ts`、`components/composer.ts`、`main.ts`、`index.html`、`styles.css` | `memory-entries.test.ts` 8 条；设置页可增删改停用，桌面/手机共用弹窗 |
 | B6 对话级参数与作者注 | `v4/types.ts`（`params`/`systemPrompt`/`resolveModelParameters`）、`v4/request-context.ts`、`components/composer.ts`、`main.ts`、`shells/desktop.ts`、`shells/mobile.ts`、`index.html` | `model-params.test.ts` 10 条、`request-context.test.ts` 10 条；continue 也带系统提示 |

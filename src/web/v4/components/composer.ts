@@ -193,9 +193,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
   let voicePermissionDenied = false;
   /** 正在生成摘要的会话 id，避免自动与手动同时打两次模型。 */
   const summarizing = new Set<string>();
+  /** 摘要请求的取消句柄：用户发新消息时立即停掉，不再白付一次调用。 */
+  const summaryAborts = new Map<string, AbortController>();
   let voiceGlobalCleanup: (() => void) | null = null;
   let lastVoice: { blob: Blob; tabId: string } | null = null;
   let asrAbort: AbortController | null = null;
+  let budgetTimer: number | null = null;
   const voiceTimers = new Map<string, number>();
 
   function autoGrow(input: HTMLTextAreaElement): void {
@@ -467,17 +470,40 @@ export function createComposer(host: ComposerHost): ComposerApi {
     }
   }
 
-  /** 输入区预算：只在本轮模型设置了上下文上限时显示，0 表示交给服务端。 */
+  /** 输入区预算：按最终请求组装估算，包含记忆条目、滚动摘要与对话系统提示。 */
   function renderBudget(tab: TabState, section: HTMLElement): void {
     const el = section.querySelector<HTMLElement>("[data-budget]");
     if (!el) return;
-    const limit = host.apiConfigForConversation(host.getConversation(tab)).contextTokens ?? 0;
     const conversation = host.getConversation(tab);
+    const config = host.apiConfigForConversation(conversation);
+    const limit = config.contextTokens ?? 0;
+    if (limit <= 0) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
     const input = section.querySelector<HTMLTextAreaElement>("[data-composer]");
     const draft = (input?.value ?? tab.inputDraft ?? "").trim();
     const history = conversation ? toApiMessages(conversation) : [];
-    const messages = draft ? [...history, { role: "user" as const, content: draft }] : history;
-    const view = buildBudgetView(messages, limit);
+    if (!draft && history.length === 0) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    const entrySelection =
+      tab.memoryMounted !== false
+        ? selectMemoryEntries(host.memoryEntries(), draft)
+        : { before: [], after: [], usedCodePoints: 0 };
+    const composed = composeRequestMessages({
+      history,
+      userContent: draft,
+      memoryPrompt: buildMemoryEntriesBefore(entrySelection.before),
+      memoryAfterPrompt: buildMemoryEntriesAfter(entrySelection.after),
+      systemPrompt: conversation?.systemPrompt,
+      summaryPrompt: conversation ? buildSummaryInsertion(conversation.messages, conversation.summaries) : "",
+      contextTokens: limit,
+    });
+    const view = buildBudgetView(composed.messages, limit);
     if (!view) {
       el.hidden = true;
       el.textContent = "";
@@ -489,8 +515,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
     el.classList.toggle("is-over", view.level === "over");
     el.title =
       view.level === "over"
-        ? `估算 ${view.usedTokens} / ${view.limitTokens} tokens，已超出预算；建议先 /compact`
-        : `估算 ${view.usedTokens} / ${view.limitTokens} tokens（${view.percent}%）`;
+        ? `估算 ${view.usedTokens} / ${view.limitTokens} tokens，已超出预算；建议先 /compact（不含自动检索片段）`
+        : `估算 ${view.usedTokens} / ${view.limitTokens} tokens（${view.percent}%），不含自动检索片段`;
   }
 
   /** 队列条：只在有排队消息时显示；按钮带 queue id，避免和消息 id 混淆。 */
@@ -1264,7 +1290,14 @@ export function createComposer(host: ComposerHost): ComposerApi {
       // 随输入实时长高/收回：清空或删短时必须缩回去，否则会留下半屏高的空输入框。
       autoGrow(input);
       const section = host.getPanel(tab.id);
-      if (section) renderBudget(tab, section);
+      if (section) {
+        // 组装 + token 估算比单纯重绘贵；输入时合并到 120ms 一次。
+        if (budgetTimer !== null) window.clearTimeout(budgetTimer);
+        budgetTimer = window.setTimeout(() => {
+          budgetTimer = null;
+          renderBudget(tab, section);
+        }, 120);
+      }
     });
 
     root.addEventListener("click", (event) => {
@@ -1490,6 +1523,14 @@ export function createComposer(host: ComposerHost): ComposerApi {
     resumeQueue(tabId);
   }
 
+  /** 用户发新消息时中止正在生成的摘要，避免请求完成后又被守卫丢弃。 */
+  function abortSummary(conversationId: string): void {
+    const controller = summaryAborts.get(conversationId);
+    if (!controller) return;
+    controller.abort();
+    summaryAborts.delete(conversationId);
+  }
+
   async function summarize(
     tabId: string,
     options: { force?: boolean; silent?: boolean } = {},
@@ -1523,8 +1564,15 @@ export function createComposer(host: ComposerHost): ComposerApi {
     }
     summarizing.add(conversation.id);
     const snapshot = summaryContextSnapshot(conversation);
+    const controller = new AbortController();
+    summaryAborts.set(conversation.id, controller);
     try {
-      const text = await completeOnce(host.activeApiConfig(), buildSummaryPrompt(conversation.messages, plan, previous));
+      const text = await completeOnce(
+        host.activeApiConfig(),
+        buildSummaryPrompt(conversation.messages, plan, previous),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return false;
       const current = host.getConversations().find((item) => item.id === conversation.id);
       if (!current || isSummaryContextStale(snapshot, current)) {
         host.showToast("对话已变化，本次摘要已丢弃", "info");
@@ -1537,9 +1585,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
       if (!options.silent) host.showToast(`已更新摘要，覆盖 ${plan.messageCount} 条较早消息`);
       return true;
     } catch (error) {
+      // 主动取消不是失败：用户已经发了新消息，这次摘要不再需要。
+      if (controller.signal.aborted) return false;
       if (!options.silent) host.showToast(error instanceof Error ? error.message : "摘要失败", "error");
       return false;
     } finally {
+      if (summaryAborts.get(conversation.id) === controller) summaryAborts.delete(conversation.id);
       summarizing.delete(conversation.id);
     }
   }
@@ -1781,6 +1832,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       tab.title = host.conversationTitle(conversation);
     }
     apiConfig = host.apiConfigForConversation(conversation);
+    // 新消息会改变摘要覆盖区间；旧摘要请求立即中止，不再等待后丢弃。
+    abortSummary(conversation.id);
 
     const prior = [...conversation.messages];
     const priorUpdatedAt = conversation.updatedAt;

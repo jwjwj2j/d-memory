@@ -118,7 +118,6 @@ export interface SummaryContextSnapshot {
   conversationId: string;
   messageCount: number;
   lastMessageId: string | undefined;
-  updatedAt: number;
 }
 
 export function summaryContextSnapshot(conversation: UniversalConversation): SummaryContextSnapshot {
@@ -126,11 +125,14 @@ export function summaryContextSnapshot(conversation: UniversalConversation): Sum
     conversationId: conversation.id,
     messageCount: conversation.messages.length,
     lastMessageId: conversation.messages.at(-1)?.id,
-    updatedAt: conversation.updatedAt,
   };
 }
 
-/** 条数、末条消息或更新时间任一变化，都说明摘要期间对话被改动过。 */
+/**
+ * 条数或末条消息变化才算摘要期间对话被改动。
+ * `updatedAt` 会被改标题、改设置等非消息操作刷新，不能拿它当失效依据，
+ * 否则一次已付费生成的摘要可能因为无关操作被丢弃。
+ */
 export function isSummaryContextStale(
   snapshot: SummaryContextSnapshot,
   conversation: UniversalConversation,
@@ -138,8 +140,7 @@ export function isSummaryContextStale(
   return (
     conversation.id !== snapshot.conversationId ||
     conversation.messages.length !== snapshot.messageCount ||
-    conversation.messages.at(-1)?.id !== snapshot.lastMessageId ||
-    conversation.updatedAt !== snapshot.updatedAt
+    conversation.messages.at(-1)?.id !== snapshot.lastMessageId
   );
 }
 

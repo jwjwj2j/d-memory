@@ -65,13 +65,14 @@ $env:TMP              = "<repo>\.tmp\build-tmp"
 $env:TEMP             = $env:TMP
 $env:TMPDIR           = $env:TMP
 $env:CARGO_HOME       = "<repo>\.tmp\cargo-home"
+$env:JAVA_HOME        = "E:\jdk21"
 $env:CARGO_NET_OFFLINE= "true"
 $env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\Temp\ds-build\target-<ver>"
 $env:CARGO_BUILD_JOBS = "2"
 npx tauri android build --apk --target aarch64
 ```
 
-**为什么**：`CARGO_HOME` 在 `D:\Program Files\.cargo`，不可写，插件 build script 建 `.tauri` 时会 `os error 5`（§4 E2）。复制一份到工作区是唯一不需要提权的解法。
+**为什么**：`CARGO_HOME` 在 `D:\Program Files\.cargo`，不可写，插件 build script 建 `.tauri` 时会 `os error 5`（§4 E2）。复制一份到工作区是唯一不需要提权的解法。`JAVA_HOME` 必须指向 JDK 21：Gradle 8.7 不支持 Java 25，当前机器默认 `E:\Android Studio\jbr` 是 Java 25；`E:\jdk21` 已安装，`gradle.properties` 也写了 `org.gradle.java.home=E:/jdk21`，但启动器仍会按 `JAVA_HOME` 选 JVM。`ndkVersion` 已固定为机器上实际存在的 `26.2.11394342`，避免 AGP 默认 `26.1.10909125` 的 CXX1104 警告。
 
 **产物**：`src-tauri\gen\android\app\build\outputs\apk\universal\release\app-universal-release.apk`
 
@@ -190,10 +191,11 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 - 未做 FTS5 旁路索引与本地 embedding；若要上，注意 SQLite `unicode61` 切不动中文，需 `trigram`（3.34+，`<3` 字查询退化）或外部分词 + 自定义 tokenizer。
 - DeepSeek 上下文缓存按**前缀完整匹配**。2026-11-20 起：本地记忆不再拼成第一条 system（那样每轮前缀都变），而是并入当轮 user 正文（`src/web/v4/request-context.ts` 的 `composeRequestMessages`，顺序为历史→压缩→角色归一→并入记忆→追加 user）；记忆候选按 `conversationId` 稳定排序。剩余的命中率影响因素是同一轮的历史本身是否被改写（编辑/删除/重试会换前缀），不再由记忆注入位置造成。用量侧 `normalizeUsage` 已解析 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，设置页与消息脚注展示命中率。
 - 摘要与大纲的预算截断走码点（`text-boundary.ts` 的 `sliceByCodePoints`），不要再用 `String.slice` 切用户正文；否则 emoji 会被切成半个代理对。
-- 自动摘要受 `capabilities.autoSummary` 与 `capabilities.summaryFrozen` 双重控制；生成期间若对话条数、末条 id 或 `updatedAt` 变化，本次结果丢弃（`summary.ts` 的 `isSummaryContextStale`）。手动「立即摘要」与 `/compact` 不受冻结影响。
+- 自动摘要受 `capabilities.autoSummary` 与 `capabilities.summaryFrozen` 双重控制；生成期间若对话条数或末条消息 id 变化，本次结果丢弃（`summary.ts` 的 `isSummaryContextStale`），只看消息不看 `updatedAt`，避免改标题等无关操作误丢已付费摘要。用户发新消息时会主动 abort 正在生成的摘要。手动「立即摘要」与 `/compact` 不受冻结影响。
 - 长期记忆条目存在 `settings.memoryEntries`（不是 IndexedDB 独立表）：常驻/关键词、主/次关键词、`before`/`after`、总预算 2000 字。它们和检索片段一起并入当轮 user，不新增 system；`after` 条目拼在提问之后。
 - 对话级参数存在 `conversation.params`（`Partial<ModelParameters>`）与 `conversation.systemPrompt`。合并走 `resolveModelParameters(provider, overrides)`，缺省项继续继承提供商；系统提示固定放请求最前，`continueMessage` 也带它。
 - 流式渲染的尾段修补在 `stream-repair.ts`：只补最后一块的围栏/强调/行内代码/半截链接，半截图片隐藏；追加帧用 `plainStreamTail` 去裸标记，整段重排与最终帧仍用 `renderMarkdown`。
+- 输入区预算指示不走「历史 + 草稿」的粗算，而是用 `composeRequestMessages` 组装最终消息后估算，包含长期记忆、滚动摘要、对话系统提示与压缩结果；输入时 120ms 合并一次。它不含自动检索片段，tooltip 已注明。
 
 ## 7. 本机环境事实（换机器需重新验证）
 

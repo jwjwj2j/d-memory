@@ -167,8 +167,14 @@ describe("summary context snapshot", () => {
   it("生成期间新增消息，判定为已变化", () => {
     const base = conversation(20);
     const snapshot = summaryContextSnapshot(base);
-    const changed = { ...base, messages: [...base.messages, message(20)], updatedAt: base.updatedAt + 1 };
+    const changed = { ...base, messages: [...base.messages, message(20)] };
     expect(isSummaryContextStale(snapshot, changed)).toBe(true);
+  });
+
+  it("只改标题或 updatedAt 不算上下文变化", () => {
+    const base = conversation(20);
+    const snapshot = summaryContextSnapshot(base);
+    expect(isSummaryContextStale(snapshot, { ...base, updatedAt: base.updatedAt + 1 })).toBe(false);
   });
 
   it("对话未被改动时允许落库", () => {

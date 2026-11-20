@@ -22,6 +22,7 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 35
+    ndkVersion = "26.2.11394342"
     namespace = "com.deepseek.organizer"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "true"
