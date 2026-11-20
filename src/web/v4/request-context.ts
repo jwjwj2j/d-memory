@@ -27,6 +27,10 @@ export interface ComposeRequestInput {
   memoryPrompt?: string;
   /** 较早对话的滚动摘要；与记忆同位置并入提问。 */
   summaryPrompt?: string;
+  /** 放在提问之后的长期记忆（position=after）；与提问同一条 user。 */
+  memoryAfterPrompt?: string;
+  /** 对话级系统提示 / 作者注；固定放在最前，修改时只失效一次前缀。 */
+  systemPrompt?: string;
   /** 客户端上下文预算（tokens）；0 表示不裁剪。 */
   contextTokens?: number;
 }
@@ -38,21 +42,28 @@ export interface ComposeRequestResult {
   memoryApplied: boolean;
   /** 本次是否把滚动摘要并入了 user 正文。 */
   summaryApplied: boolean;
+  /** 本次是否挂载了对话级系统提示。 */
+  systemApplied: boolean;
 }
 
-/** 把记忆块拼到提问正文前面；多模态时作为第一个 text part，图片原样保留。 */
+/** 把记忆块拼到提问正文前后；多模态时并入第一个 text part，图片原样保留。 */
 export function withMemoryBlock(
   content: string | ChatContentPart[],
   memoryBlock: string,
+  afterBlock = "",
 ): string | ChatContentPart[] {
-  if (!memoryBlock) return content;
-  if (typeof content === "string") return `${memoryBlock}${MEMORY_SEPARATOR}${content}`;
+  const before = memoryBlock.trim();
+  const after = afterBlock.trim();
+  if (!before && !after) return content;
+  const prefix = before ? `${before}${MEMORY_SEPARATOR}` : "";
+  const suffix = after ? `${MEMORY_SEPARATOR}${after}` : "";
+  if (typeof content === "string") return `${prefix}${content}${suffix}`;
   const text = content
     .filter((part): part is { type: "text"; text: string } => part.type === "text")
     .map((part) => part.text)
     .join("\n");
   const images = content.filter((part) => part.type === "image_url");
-  return [{ type: "text", text: `${memoryBlock}${MEMORY_SEPARATOR}${text}` }, ...images];
+  return [{ type: "text", text: `${prefix}${text}${suffix}` }, ...images];
 }
 
 /**
@@ -65,14 +76,20 @@ export function composeRequestMessages(input: ComposeRequestInput): ComposeReque
   const normalized = normalizeMessageRoles(compaction.messages);
   const memoryBlock = input.memoryPrompt?.trim() ?? "";
   const summaryBlock = input.summaryPrompt?.trim() ?? "";
+  const memoryAfter = input.memoryAfterPrompt?.trim() ?? "";
+  const systemPrompt = input.systemPrompt?.trim() ?? "";
   // 摘要与记忆都是「每轮派生」的材料：放在同一条 user 正文里，
   // 不要把摘要另起一条 system，否则归一/下一轮前缀又会错位。
   const contextBlock = [summaryBlock, memoryBlock].filter(Boolean).join("\n\n");
-  const userContent = withMemoryBlock(input.userContent, contextBlock);
+  const userContent = withMemoryBlock(input.userContent, contextBlock, memoryAfter);
+  const messages: ChatMessage[] = [...normalized, { role: "user", content: userContent }];
+  // 对话级系统提示放在最前：内容固定时它是稳定前缀；用户改动后才失效一次。
+  if (systemPrompt) messages.unshift({ role: "system", content: systemPrompt });
   return {
-    messages: [...normalized, { role: "user", content: userContent }],
+    messages,
     compaction,
     memoryApplied: memoryBlock.length > 0,
     summaryApplied: summaryBlock.length > 0,
+    systemApplied: systemPrompt.length > 0,
   };
 }

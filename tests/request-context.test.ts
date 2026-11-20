@@ -107,6 +107,28 @@ describe("composeRequestMessages", () => {
     composeRequestMessages({ history: input, userContent: "追问", memoryPrompt: "记忆块" });
     expect(JSON.stringify(input)).toBe(snapshot);
   });
+
+  it("after 记忆放在提问之后，仍在同一条 user 里", () => {
+    const result = composeRequestMessages({
+      history: [],
+      userContent: "问题",
+      memoryAfterPrompt: "补充设定",
+    });
+    const last = result.messages.at(-1)!;
+    expect(textOf(last)).toBe("问题\n\n---\n\n补充设定");
+  });
+
+  it("对话级系统提示固定在最前，历史前缀仍可缓存", () => {
+    const input = history();
+    const result = composeRequestMessages({
+      history: input,
+      userContent: "追问",
+      systemPrompt: "本对话只回答项目相关问题。",
+    });
+    expect(result.systemApplied).toBe(true);
+    expect(result.messages[0]).toEqual({ role: "system", content: "本对话只回答项目相关问题。" });
+    expect(result.messages.slice(1, input.length + 1)).toEqual(normalizeMessageRoles(input));
+  });
 });
 
 describe("withMemoryBlock", () => {

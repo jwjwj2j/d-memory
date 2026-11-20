@@ -54,6 +54,7 @@ function migrateSettings(settings: AppSettings): AppSettings {
     visual: settings.visual ?? "index",
     appearance,
     capabilities,
+    memoryEntries: Array.isArray(settings.memoryEntries) ? settings.memoryEntries : [],
   };
 }
 

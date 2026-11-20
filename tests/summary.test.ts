@@ -6,8 +6,10 @@ import {
   buildSummaryInsertion,
   buildSummaryPrompt,
   filterSummariesForMessages,
+  isSummaryContextStale,
   planSummary,
   remapSummariesForBranch,
+  summaryContextSnapshot,
 } from "../src/web/v4/summary";
 import { composeRequestMessages } from "../src/web/v4/request-context";
 import type { ConversationSummary, UniversalConversation, UniversalMessage } from "../src/web/v4/types";
@@ -99,6 +101,14 @@ describe("buildSummaryPrompt", () => {
     expect(prompt[1].content).toContain("用户：");
     expect(prompt[1].content.length).toBeLessThan(7000);
   });
+
+  it("长输入按码点截断，不切出半个代理对", () => {
+    const messages = conversation(20).messages.map((item) => ({ ...item, content: "😀".repeat(400) }));
+    const plan = planSummary(messages, undefined)!;
+    const prompt = buildSummaryPrompt(messages, plan);
+    const text = prompt[1].content;
+    expect(text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+  });
 });
 
 describe("applySummary", () => {
@@ -150,6 +160,20 @@ describe("remapSummariesForBranch", () => {
     const result = remapSummariesForBranch(summaries, copied);
     expect(result).toHaveLength(1);
     expect(result[0].coveredThroughMessageId).toBe("fork:m10");
+  });
+});
+
+describe("summary context snapshot", () => {
+  it("生成期间新增消息，判定为已变化", () => {
+    const base = conversation(20);
+    const snapshot = summaryContextSnapshot(base);
+    const changed = { ...base, messages: [...base.messages, message(20)], updatedAt: base.updatedAt + 1 };
+    expect(isSummaryContextStale(snapshot, changed)).toBe(true);
+  });
+
+  it("对话未被改动时允许落库", () => {
+    const base = conversation(20);
+    expect(isSummaryContextStale(summaryContextSnapshot(base), base)).toBe(false);
   });
 });
 

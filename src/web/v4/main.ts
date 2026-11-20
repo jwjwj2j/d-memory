@@ -14,6 +14,8 @@ import { createSidebar } from "./components/sidebar";
 import { messagePairRange, removeMessages } from "./message-ops";
 import { stripBracketCitations } from "./citations";
 import { stripPromptFileBlocks } from "./attached-files";
+import { normalizeMemoryEntries } from "./memory-entries";
+import { codePointLength, sliceByCodePoints } from "./text-boundary";
 import { scrollTopButtonHidden } from "./scroll-affordance";
 import { conversationRevision, buildSearchSummaryContext, SEARCH_SUMMARY_SYSTEM_PROMPT } from "./search-summary";
 import {
@@ -139,6 +141,7 @@ import {
   type CornerStyle,
   type DensityMode,
   type ModelParameters,
+  type MemoryEntry,
   type MotionMode,
   type PaperTexture,
   type PromptTemplate,
@@ -157,6 +160,7 @@ import {
   emptyUsageStats,
   normalizeCapabilitySettings,
   normalizeModelParameters,
+  resolveModelParameters,
 } from "./types";
 import { applyNativeSurfaceAlpha, applyWallpaper, clearWallpaper, normalizeAppearanceSettings, normalizeWallpaperSettings, refreshWallpaperDialogTone, refreshWallpaperTone, setWallpaperEffects, setWallpaperVeil } from "./wallpaper";
 import { wallpaperSettingsHtml, type WallpaperThumbView } from "./components/wallpaper-settings";
@@ -369,6 +373,7 @@ function normalizeSettings(raw: Partial<AppSettings> & { baseUrl?: string; apiKe
     visual,
     appearance: normalizeAppearanceSettings(raw.appearance),
     capabilities: normalizeCapabilitySettings(raw.capabilities),
+    memoryEntries: normalizeMemoryEntries(raw.memoryEntries),
   };
 }
 
@@ -513,16 +518,32 @@ function activeProvider(): ProviderConfig | undefined {
   return enabled.find((provider) => provider.id === settings.activeProviderId) ?? enabled[0];
 }
 
-function activeApiConfig(): ApiConfig {
-  const provider = activeProvider();
-  if (!provider) return { ...DEFAULT_API_CONFIG, apiKey: "" };
-  const parameters = normalizeModelParameters(provider);
+function apiConfigForProvider(
+  provider: ProviderConfig,
+  overrides?: Partial<ModelParameters>,
+): ApiConfig {
+  const base = normalizeModelParameters(provider);
+  // 覆盖是「在提供商默认值上改一项」，不是把缺省项重置成全局默认。
+  const parameters = overrides ? resolveModelParameters(base, overrides) : base;
   return {
     baseUrl: provider.baseUrl,
     apiKey: provider.apiKey,
     model: provider.model,
     ...parameters,
   };
+}
+
+function activeApiConfig(): ApiConfig {
+  const provider = activeProvider();
+  if (!provider) return { ...DEFAULT_API_CONFIG, apiKey: "" };
+  return apiConfigForProvider(provider);
+}
+
+/** 对话级参数优先；旧对话没有覆盖时与全局完全一致。 */
+function conversationApiConfig(conversation?: UniversalConversation): ApiConfig {
+  const provider = activeProvider();
+  if (!provider) return { ...DEFAULT_API_CONFIG, apiKey: "" };
+  return apiConfigForProvider(provider, conversation?.params);
 }
 
 function providerLabel(provider: ProviderConfig): string {
@@ -835,12 +856,14 @@ const composer = createComposer({
   providerOptionsHtml: () => providerOptionsHtml(),
   activeProvider: () => activeProvider(),
   activeApiConfig: () => activeApiConfig(),
+  apiConfigForConversation: (conversation) => conversationApiConfig(conversation),
   providerLabel: (provider) => providerLabel(provider),
   enabledProviderCount: () => settings.providers.filter((provider) => provider.enabled).length,
   getTabs: () => tabs,
   getActiveTab: () => getActiveTab(),
   getConversations: () => conversations,
   getConversation: (tab) => getConversation(tab),
+  memoryEntries: () => settings.memoryEntries,
   getPanel: (tabId) => panelState.get(tabId)?.element,
   streamingTabId: () => streamingTabId,
   setStreamingTabId: (value) => {
@@ -902,6 +925,7 @@ const composer = createComposer({
     return settings.capabilities.asr === true ? "ok" : "capability";
   },
   autoSummaryEnabled: () => settings.capabilities.autoSummary,
+  summaryFrozen: () => settings.capabilities.summaryFrozen,
   startNewConversation: () => createDraftTab(),
   openSearchQuery: (query) => openIntentSearch(query),
   exportActiveConversation: (format) => {
@@ -1972,6 +1996,231 @@ function closeForkDialog(): void {
   document.getElementById("inherit-modal")?.classList.add("hidden");
 }
 
+/* ---------------- 长期记忆条目 ---------------- */
+
+let editingMemoryId: string | null = null;
+
+function memoryKeysValue(keys: string[] | undefined): string {
+  return (keys ?? []).join(", ");
+}
+
+function parseMemoryKeys(value: string): string[] {
+  return value
+    .split(/[,，、]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 20);
+}
+
+function renderMemoryEntries(): void {
+  const containers = document.querySelectorAll<HTMLElement>("[data-memory-list]");
+  if (containers.length === 0) return;
+  const entries = settings.memoryEntries;
+  const html =
+    entries.length === 0
+      ? `<p class="memory-entry-empty">还没有长期记忆条目。把稳定的偏好、项目约定或人物设定写进来，避免每次重复解释。</p>`
+      : entries
+          .map((entry) => {
+            const badges = [
+              entry.constant ? "常驻" : "",
+              entry.position === "after" ? "提问后" : "提问前",
+              entry.enabled ? "" : "已停用",
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            const keys = entry.constant
+              ? "每轮注入"
+              : entry.keys.length > 0
+                ? `关键词：${entry.keys.join(" / ")}`
+                : "无关键词";
+            return `<div class="memory-entry-item${entry.enabled ? "" : " is-disabled"}">
+              <div class="memory-entry-main">
+                <div class="memory-entry-head"><strong>${escapeHtml(entry.title)}</strong><span>${escapeHtml(badges)}</span></div>
+                <p class="memory-entry-meta">${escapeHtml(keys)}</p>
+                <p class="memory-entry-preview">${escapeHtml(sliceByCodePoints(entry.content, 120))}${codePointLength(entry.content) > 120 ? "…" : ""}</p>
+              </div>
+              <div class="memory-entry-actions">
+                <button class="button ghost" type="button" data-memory-edit="${escapeHtml(entry.id)}">编辑</button>
+                <button class="button ghost" type="button" data-memory-toggle="${escapeHtml(entry.id)}">${entry.enabled ? "停用" : "启用"}</button>
+                <button class="button ghost danger-text" type="button" data-memory-delete="${escapeHtml(entry.id)}">删除</button>
+              </div>
+            </div>`;
+          })
+          .join("");
+  containers.forEach((container) => {
+    container.innerHTML = html;
+  });
+}
+
+function openMemoryEditor(id?: string): void {
+  const entry = id ? settings.memoryEntries.find((item) => item.id === id) : undefined;
+  editingMemoryId = entry?.id ?? null;
+  const title = document.getElementById("memory-modal-title");
+  if (title) title.textContent = entry ? "编辑长期记忆" : "新增长期记忆";
+  const setValue = (inputId: string, next: string): void => {
+    const input = document.getElementById(inputId) as HTMLInputElement | HTMLTextAreaElement | null;
+    if (input) input.value = next;
+  };
+  setValue("memory-title", entry?.title ?? "");
+  setValue("memory-keys", memoryKeysValue(entry?.keys));
+  setValue("memory-secondary", memoryKeysValue(entry?.secondaryKeys));
+  setValue("memory-content", entry?.content ?? "");
+  const logic = document.getElementById("memory-logic") as HTMLSelectElement | null;
+  if (logic) logic.value = entry?.logic ?? "any";
+  const position = document.getElementById("memory-position") as HTMLSelectElement | null;
+  if (position) position.value = entry?.position ?? "before";
+  const constant = document.getElementById("memory-constant") as HTMLInputElement | null;
+  if (constant) constant.checked = entry?.constant ?? false;
+  document.getElementById("memory-modal")?.classList.remove("hidden");
+  window.setTimeout(() => (document.getElementById("memory-title") as HTMLInputElement | null)?.focus(), 0);
+}
+
+function closeMemoryEditor(): void {
+  editingMemoryId = null;
+  document.getElementById("memory-modal")?.classList.add("hidden");
+}
+
+function saveMemoryEntry(): void {
+  const title = (document.getElementById("memory-title") as HTMLInputElement | null)?.value.trim() ?? "";
+  const keys = parseMemoryKeys((document.getElementById("memory-keys") as HTMLInputElement | null)?.value ?? "");
+  const secondaryKeys = parseMemoryKeys(
+    (document.getElementById("memory-secondary") as HTMLInputElement | null)?.value ?? "",
+  );
+  const content = (document.getElementById("memory-content") as HTMLTextAreaElement | null)?.value.trim() ?? "";
+  const constant = (document.getElementById("memory-constant") as HTMLInputElement | null)?.checked ?? false;
+  const logicValue = (document.getElementById("memory-logic") as HTMLSelectElement | null)?.value;
+  const positionValue = (document.getElementById("memory-position") as HTMLSelectElement | null)?.value;
+  if (!content) {
+    showToast("记忆正文不能为空", "error");
+    return;
+  }
+  if (!constant && keys.length === 0) {
+    showToast("非常驻条目至少需要一个主关键词", "error");
+    return;
+  }
+  const now = Date.now();
+  const existing = editingMemoryId
+    ? settings.memoryEntries.find((item) => item.id === editingMemoryId)
+    : undefined;
+  const entry: MemoryEntry = {
+    id: existing?.id ?? uid("memory"),
+    title: title.slice(0, 80) || "未命名记忆",
+    content: content.slice(0, 4000),
+    keys,
+    secondaryKeys,
+    logic: logicValue === "all" ? "all" : "any",
+    constant,
+    position: positionValue === "after" ? "after" : "before",
+    enabled: existing?.enabled ?? true,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now,
+  };
+  settings.memoryEntries = existing
+    ? settings.memoryEntries.map((item) => (item.id === entry.id ? entry : item))
+    : [...settings.memoryEntries, entry];
+  saveSettings();
+  renderMemoryEntries();
+  closeMemoryEditor();
+  showToast(existing ? "记忆条目已更新" : "记忆条目已添加");
+}
+
+async function toggleMemoryEntry(id: string): Promise<void> {
+  settings.memoryEntries = settings.memoryEntries.map((entry) =>
+    entry.id === id ? { ...entry, enabled: !entry.enabled, updatedAt: Date.now() } : entry,
+  );
+  saveSettings();
+  renderMemoryEntries();
+}
+
+async function deleteMemoryEntry(id: string): Promise<void> {
+  const entry = settings.memoryEntries.find((item) => item.id === id);
+  if (!entry) return;
+  const confirmed = await confirmAction({
+    title: "删除这条长期记忆？",
+    message: `《${entry.title}》将从之后的每一轮请求中移除。`,
+    confirmLabel: "删除",
+    danger: true,
+  });
+  if (!confirmed) return;
+  settings.memoryEntries = settings.memoryEntries.filter((item) => item.id !== id);
+  saveSettings();
+  renderMemoryEntries();
+  showToast("记忆条目已删除", "info");
+}
+
+/* ---------------- 对话级参数与作者注 ---------------- */
+
+function numberField(id: string): HTMLInputElement | null {
+  return document.getElementById(id) as HTMLInputElement | null;
+}
+
+function setNumberField(id: string, value: number): void {
+  const input = numberField(id);
+  if (input) input.value = String(value);
+}
+
+function openConversationSettings(): void {
+  const tab = getActiveTab();
+  const conversation = tab.kind === "conversation" ? getConversation(tab) : undefined;
+  if (!conversation) {
+    showToast("先打开一段对话，再设置本对话参数", "info");
+    return;
+  }
+  const effective = conversationApiConfig(conversation);
+  setNumberField("conversation-temperature", effective.temperature ?? DEFAULT_MODEL_PARAMETERS.temperature);
+  setNumberField("conversation-top-p", effective.topP ?? DEFAULT_MODEL_PARAMETERS.topP);
+  setNumberField("conversation-max-tokens", effective.maxTokens ?? DEFAULT_MODEL_PARAMETERS.maxTokens);
+  setNumberField("conversation-context-tokens", effective.contextTokens ?? DEFAULT_MODEL_PARAMETERS.contextTokens);
+  const override = document.getElementById("conversation-override") as HTMLInputElement | null;
+  if (override) override.checked = Boolean(conversation.params || conversation.systemPrompt);
+  const prompt = document.getElementById("conversation-system-prompt") as HTMLTextAreaElement | null;
+  if (prompt) prompt.value = conversation.systemPrompt ?? "";
+  const title = document.getElementById("conversation-modal-title");
+  if (title) title.textContent = `本对话参数 · ${conversationTitle(conversation)}`;
+  document.getElementById("conversation-modal")?.classList.remove("hidden");
+}
+
+function closeConversationSettings(): void {
+  document.getElementById("conversation-modal")?.classList.add("hidden");
+}
+
+async function saveConversationSettings(reset = false): Promise<void> {
+  const tab = getActiveTab();
+  const conversation = tab.kind === "conversation" ? getConversation(tab) : undefined;
+  if (!conversation) {
+    closeConversationSettings();
+    return;
+  }
+  const override = document.getElementById("conversation-override") as HTMLInputElement | null;
+  const enabled = !reset && Boolean(override?.checked);
+  if (!enabled) {
+    conversation.params = undefined;
+  } else {
+    conversation.params = normalizeModelParameters({
+      temperature: numberField("conversation-temperature")?.value,
+      topP: numberField("conversation-top-p")?.value,
+      maxTokens: numberField("conversation-max-tokens")?.value,
+      contextTokens: numberField("conversation-context-tokens")?.value,
+    });
+  }
+  const prompt = document.getElementById("conversation-system-prompt") as HTMLTextAreaElement | null;
+  conversation.systemPrompt = enabled ? prompt?.value.trim() || undefined : undefined;
+  conversation.updatedAt = Date.now();
+  try {
+    await putConversation(conversation);
+  } catch (error) {
+    showSaveFailure(error);
+    return;
+  }
+  await reloadConversations(false);
+  closeConversationSettings();
+  refreshConversationHeader(tab);
+  showToast(
+    reset || !override?.checked ? "已恢复继承默认参数" : "本对话参数已保存",
+    "info",
+  );
+}
+
 async function createBranchFrom(messageIndex: number, mode: BranchMode): Promise<void> {
   const conversation = getConversation(getActiveTab());
   if (!conversation) return;
@@ -2013,11 +2262,12 @@ function refreshConversationHeader(tab: TabState): void {
   if (branchLink) { branchLink.hidden = true; branchLink.textContent = ""; }
 
   titleEl.textContent = conversation ? conversationTitle(conversation) : "新对话";
+  const hasOverride = Boolean(conversation?.params || conversation?.systemPrompt);
   metaEl.textContent = conversation
-    ? `${conversation.messages.length} 条消息 · ${conversation.source === "api" ? "API 生成" : "导入历史"} · 更新于 ${formatDate(conversation.updatedAt)}`
+    ? `${conversation.messages.length} 条消息 · ${conversation.source === "api" ? "API 生成" : "导入历史"} · 更新于 ${formatDate(conversation.updatedAt)}${hasOverride ? " · 本对话参数" : ""}`
     : "从一个问题开始，回答会自动沉淀为本地记忆。";
-  badgeEl.textContent = "CONTEXT · 10 MSG";
-  badgeEl.classList.remove("is-summary");
+  badgeEl.textContent = hasOverride ? "CONTEXT · 本对话参数" : "CONTEXT · 10 MSG";
+  badgeEl.classList.toggle("is-summary", hasOverride);
 
   renderConversationOutline(tab, conversation, state.element);
 
@@ -3533,8 +3783,11 @@ function renderCapabilitySettings(): void {
             ? settings.capabilities.asr
             : key === "autoSummary"
               ? settings.capabilities.autoSummary
-              : false;
-    const known = key === "webSearch" || key === "ocr" || key === "asr" || key === "autoSummary";
+              : key === "summaryFrozen"
+                ? settings.capabilities.summaryFrozen
+                : false;
+    const known =
+      key === "webSearch" || key === "ocr" || key === "asr" || key === "autoSummary" || key === "summaryFrozen";
     button.classList.toggle("is-on", known && on);
     button.setAttribute("aria-checked", String(known && on));
     const label = button.querySelector<HTMLElement>("[data-capability-label]");
@@ -4047,6 +4300,7 @@ function openSettings(): void {
   renderProviderList();
   applyTheme();
   renderCapabilitySettings();
+  renderMemoryEntries();
   setSettingsGroup(settingsGroup);
   renderSettingsUsage();
   wallpaperTab = settings.appearance.wallpaper.source === "upload" ? "upload" : "builtin";
@@ -4342,6 +4596,37 @@ function bindEvents(): void {
   // 移动端底部导航栏：视图切换统一在 initMobileShell() 里绑定（见文件末尾）
   document.getElementById("settings-close")?.addEventListener("click", closeSettings);
   document.getElementById("settings-save")?.addEventListener("click", closeSettings);
+  document.querySelectorAll<HTMLElement>("[data-memory-add]").forEach((button) => {
+    button.addEventListener("click", () => openMemoryEditor());
+  });
+  document.getElementById("memory-close")?.addEventListener("click", closeMemoryEditor);
+  document.getElementById("memory-cancel")?.addEventListener("click", closeMemoryEditor);
+  document.getElementById("memory-save")?.addEventListener("click", saveMemoryEntry);
+  document.getElementById("memory-modal")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeMemoryEditor();
+  });
+  document.getElementById("conversation-close")?.addEventListener("click", closeConversationSettings);
+  document.getElementById("conversation-cancel")?.addEventListener("click", closeConversationSettings);
+  document.getElementById("conversation-save")?.addEventListener("click", () => void saveConversationSettings());
+  document.getElementById("conversation-reset")?.addEventListener("click", () => void saveConversationSettings(true));
+  document.getElementById("conversation-modal")?.addEventListener("click", (event) => {
+    if (event.target === event.currentTarget) closeConversationSettings();
+  });
+  document.addEventListener("click", (event) => {
+    const target = event.target as HTMLElement | null;
+    const edit = target?.closest<HTMLElement>("[data-memory-edit]")?.dataset.memoryEdit;
+    if (edit) {
+      openMemoryEditor(edit);
+      return;
+    }
+    const toggle = target?.closest<HTMLElement>("[data-memory-toggle]")?.dataset.memoryToggle;
+    if (toggle) {
+      void toggleMemoryEntry(toggle);
+      return;
+    }
+    const remove = target?.closest<HTMLElement>("[data-memory-delete]")?.dataset.memoryDelete;
+    if (remove) void deleteMemoryEntry(remove);
+  });
   document.querySelectorAll<HTMLElement>("[data-settings-group]").forEach((button) => {
     button.addEventListener("click", () => setSettingsGroup(button.dataset.settingsGroup ?? "appearance"));
   });
@@ -4671,6 +4956,17 @@ function bindEvents(): void {
           settings.capabilities.autoSummary
             ? "已开启自动摘要：达到 12 条或 6000 字后生成一次"
             : "已关闭自动摘要；仍可用 /compact 手动生成",
+          "info",
+        );
+      }
+      if (capability === "summaryFrozen") {
+        settings.capabilities.summaryFrozen = !settings.capabilities.summaryFrozen;
+        saveSettings();
+        renderCapabilitySettings();
+        showToast(
+          settings.capabilities.summaryFrozen
+            ? "已冻结自动摘要；手动「立即摘要」与 /compact 仍可用"
+            : "已解除冻结，自动摘要恢复",
           "info",
         );
       }
@@ -5160,6 +5456,7 @@ function bindEvents(): void {
     }
     if (action === "import-history") fileInput.click();
     if (action === "open-settings") openSettings();
+    if (action === "open-conversation-settings") openConversationSettings();
     if (action === "reset-appearance") resetAppearance();
     if (action === "toggle-export-menu") {
       const menu = target.closest<HTMLElement>(".export-menu-wrap")?.querySelector<HTMLElement>("[data-export-menu]");
@@ -6249,6 +6546,7 @@ function openMobileSettings(): void {
   // 恢复备份 / 桌面端改动后，手机设置页里的模型列表可能是旧的，打开时重画一次。
   refreshMobileProviderList?.();
   renderCapabilitySettings();
+  renderMemoryEntries();
   sidebar.closeDrawer();
   setMobileView("settings");
   const status = document.getElementById("mobile-sync-status");

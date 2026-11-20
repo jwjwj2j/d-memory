@@ -216,6 +216,7 @@ describe("normalizeCapabilitySettings", () => {
       voiceId: "stella",
       autoRead: false,
       autoSummary: false,
+      summaryFrozen: false,
     });
   });
 

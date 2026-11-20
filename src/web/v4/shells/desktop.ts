@@ -35,6 +35,7 @@ export function renderChrome(state: ShellChromeState): string {
   return `<header class="conversation-head">
       ${TITLE_WRAP_HTML(state)}
       <div class="conversation-head-actions">
+        <button class="button secondary has-icon !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="open-conversation-settings" title="本对话参数与作者注">参数</button>
         <div class="export-menu-wrap">
           <button class="button secondary export-toggle has-icon !h-8 !rounded-lg !border-0 !bg-transparent !px-2.5 !text-[11px] !text-muted-foreground hover:!bg-white/5 hover:!text-foreground" type="button" data-action="toggle-export-menu" aria-haspopup="true" aria-expanded="false">导出<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
           <div class="export-menu" data-export-menu hidden>

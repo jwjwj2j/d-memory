@@ -7,17 +7,25 @@
 import { escapeHtml } from "../../html";
 import { completeOnce, messageTerminalFor, streamChat, type ChatContentPart, type ChatMessage } from "../api";
 import { composeRequestMessages } from "../request-context";
+import { buildBudgetView } from "../context-budget";
 import { buildQuoteBlock } from "../quote";
 import { deleteAttachments, putAttachment } from "../db";
 import { deleteConversation as deleteConversationDb, putConversation } from "../data";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGES, imageGateText, type ImageGateReason } from "../image-gating";
 import { buildMemorySystemPrompt, retrieveMemory } from "../memory";
 import {
+  buildMemoryEntriesAfter,
+  buildMemoryEntriesBefore,
+  selectMemoryEntries,
+} from "../memory-entries";
+import {
   applySummary,
   buildSummaryInsertion,
   buildSummaryPrompt,
+  isSummaryContextStale,
   latestValidSummary,
   planSummary,
+  summaryContextSnapshot,
 } from "../summary";
 import { asrErrorText, AsrError, transcribeAudio } from "../asr";
 import { buildOcrContent } from "../ocr-layout";
@@ -42,6 +50,7 @@ import {
 import type {
   ApiConfig,
   MemoryReference,
+  MemoryEntry,
   PendingFile,
   PendingImage,
   ProviderConfig,
@@ -62,12 +71,16 @@ export interface ComposerHost {
   providerOptionsHtml(): string;
   activeProvider(): ProviderConfig | undefined;
   activeApiConfig(): ApiConfig;
+  /** 当前对话的请求配置：合并对话级参数覆盖；无覆盖时等于 activeApiConfig。 */
+  apiConfigForConversation(conversation?: UniversalConversation): ApiConfig;
   providerLabel(provider: ProviderConfig): string;
   enabledProviderCount(): number;
   getTabs(): TabState[];
   getActiveTab(): TabState;
   getConversations(): UniversalConversation[];
   getConversation(tab: TabState): UniversalConversation | undefined;
+  /** 用户手工维护的长期记忆条目；关闭历史记忆挂载时也不注入。 */
+  memoryEntries(): MemoryEntry[];
   getPanel(tabId: string): HTMLElement | undefined;
   streamingTabId(): string | null;
   setStreamingTabId(value: string | null): void;
@@ -111,6 +124,8 @@ export interface ComposerHost {
   asrGateReason(): "ok" | "provider" | "capability";
   /** 自动滚动摘要开关；关闭时只允许手动 /compact。 */
   autoSummaryEnabled(): boolean;
+  /** 自动摘要是否被冻结；手动 /compact 与「立即摘要」不受影响。 */
+  summaryFrozen(): boolean;
   /** 斜杠命令的落点：全部复用既有动作，不新增业务逻辑。 */
   startNewConversation(): void;
   openSearchQuery(query: string): void;
@@ -244,6 +259,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
           <div class="composer-toolbar-right">
             ${host.isMobileLayout() ? `<button type="button" class="text-button voice-retry" data-action="retry-asr" hidden>重试转写</button>
             <button type="button" class="text-button voice-organize" data-action="organize-transcript" hidden>整理成要点</button>` : ""}
+            <span class="composer-budget" data-budget hidden></span>
             <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
             <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tabId)}" title="发送" aria-label="发送">
               <span class="send-key" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>
@@ -404,6 +420,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
     if (organizeButton) organizeButton.hidden = !(tab.inputDraft ?? "").trim();
     renderQuote(tab, section);
     renderAttachmentStrip(tab, section);
+    renderBudget(tab, section);
 
     // 联网开关：非官方地址灰显并说明原因，不假装能开。
     const webToggle = section.querySelector<HTMLButtonElement>('[data-action="toggle-web"]');
@@ -448,6 +465,32 @@ export function createComposer(host: ComposerHost): ComposerApi {
       statusEl.textContent =
         status || (streaming ? "正在生成 · Enter 排队，Ctrl+Enter 插话" : "Enter 发送 · Shift+Enter 换行");
     }
+  }
+
+  /** 输入区预算：只在本轮模型设置了上下文上限时显示，0 表示交给服务端。 */
+  function renderBudget(tab: TabState, section: HTMLElement): void {
+    const el = section.querySelector<HTMLElement>("[data-budget]");
+    if (!el) return;
+    const limit = host.apiConfigForConversation(host.getConversation(tab)).contextTokens ?? 0;
+    const conversation = host.getConversation(tab);
+    const input = section.querySelector<HTMLTextAreaElement>("[data-composer]");
+    const draft = (input?.value ?? tab.inputDraft ?? "").trim();
+    const history = conversation ? toApiMessages(conversation) : [];
+    const messages = draft ? [...history, { role: "user" as const, content: draft }] : history;
+    const view = buildBudgetView(messages, limit);
+    if (!view) {
+      el.hidden = true;
+      el.textContent = "";
+      return;
+    }
+    el.hidden = false;
+    el.textContent = view.text;
+    el.classList.toggle("is-warn", view.level === "warn");
+    el.classList.toggle("is-over", view.level === "over");
+    el.title =
+      view.level === "over"
+        ? `估算 ${view.usedTokens} / ${view.limitTokens} tokens，已超出预算；建议先 /compact`
+        : `估算 ${view.usedTokens} / ${view.limitTokens} tokens（${view.percent}%）`;
   }
 
   /** 队列条：只在有排队消息时显示；按钮带 queue id，避免和消息 id 混淆。 */
@@ -1220,6 +1263,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       tab.inputDraft = input.value;
       // 随输入实时长高/收回：清空或删短时必须缩回去，否则会留下半屏高的空输入框。
       autoGrow(input);
+      const section = host.getPanel(tab.id);
+      if (section) renderBudget(tab, section);
     });
 
     root.addEventListener("click", (event) => {
@@ -1459,6 +1504,10 @@ export function createComposer(host: ComposerHost): ComposerApi {
       return false;
     }
     if (summarizing.has(conversation.id)) return false;
+    if (!options.force && host.summaryFrozen()) {
+      if (!options.silent) host.showToast("自动摘要已冻结；可手动「立即摘要」或 /compact", "info");
+      return false;
+    }
     const previous = latestValidSummary(conversation.messages, conversation.summaries)?.summary.text;
     const plan = planSummary(conversation.messages, conversation.summaries, { force: options.force });
     if (!plan) {
@@ -1473,11 +1522,17 @@ export function createComposer(host: ComposerHost): ComposerApi {
       return false;
     }
     summarizing.add(conversation.id);
+    const snapshot = summaryContextSnapshot(conversation);
     try {
       const text = await completeOnce(host.activeApiConfig(), buildSummaryPrompt(conversation.messages, plan, previous));
-      conversation.summaries = applySummary(conversation, plan, text, Date.now(), provider.model);
-      conversation.updatedAt = Date.now();
-      await putConversation(conversation);
+      const current = host.getConversations().find((item) => item.id === conversation.id);
+      if (!current || isSummaryContextStale(snapshot, current)) {
+        host.showToast("对话已变化，本次摘要已丢弃", "info");
+        return false;
+      }
+      current.summaries = applySummary(current, plan, text, Date.now(), provider.model);
+      current.updatedAt = Date.now();
+      await putConversation(current);
       await host.reloadConversations(false);
       if (!options.silent) host.showToast(`已更新摘要，覆盖 ${plan.messageCount} 条较早消息`);
       return true;
@@ -1557,8 +1612,11 @@ export function createComposer(host: ComposerHost): ComposerApi {
         role: "user",
         content: "请从上面这条回答中断的地方接着写，只写后续内容，不要重复已经写过的部分。",
       });
+      if (conversation.systemPrompt?.trim()) {
+        contextMessages.unshift({ role: "system", content: conversation.systemPrompt.trim() });
+      }
       const result = await streamChat(
-        host.activeApiConfig(),
+        host.apiConfigForConversation(conversation),
         contextMessages,
         { webSearch: false, thinking: false },
         {
@@ -1695,7 +1753,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       host.openSettings();
       return;
     }
-    const apiConfig = host.activeApiConfig();
+    let apiConfig = host.activeApiConfig();
     if (!typed && !tab.quote && pendingImages.length === 0 && pendingFiles.length === 0) return;
     host.stopSpeech?.();
     // 文件正文与输入框文字一起组成这一条消息；输入框本身只留用户自己打的字。
@@ -1722,10 +1780,15 @@ export function createComposer(host: ComposerHost): ComposerApi {
       tab.draft = false;
       tab.title = host.conversationTitle(conversation);
     }
+    apiConfig = host.apiConfigForConversation(conversation);
 
     const prior = [...conversation.messages];
     const priorUpdatedAt = conversation.updatedAt;
     const priorTitle = conversation.title;
+    const entrySelection =
+      tab.memoryMounted !== false
+        ? selectMemoryEntries(host.memoryEntries(), promptText)
+        : { before: [], after: [], usedCodePoints: 0 };
     const memoryRefs: MemoryReference[] =
       tab.memoryMounted !== false ? retrieveMemory(promptText, host.getConversations(), conversation.id, 6) : [];
     // 原图先落附件库；用户消息只存元数据，阅读界面按 key 懒加载。
@@ -1810,10 +1873,17 @@ export function createComposer(host: ComposerHost): ComposerApi {
       // 组装顺序：历史 → 预算压缩 → 角色归一 → 记忆并入本次提问。
       // 记忆不能作为独立 system 夹在历史与提问之间：它不落库，下一轮的历史会与
       // 上一轮的请求前缀错位，DeepSeek 的整段前缀缓存就失效了。
+      const entryBefore = buildMemoryEntriesBefore(entrySelection.before);
+      const entryAfter = buildMemoryEntriesAfter(entrySelection.after);
+      const memoryPrompt = [entryBefore, memoryRefs.length > 0 ? buildMemorySystemPrompt(memoryRefs) : ""]
+        .filter(Boolean)
+        .join("\n\n");
       const composed = composeRequestMessages({
         history: contextMessages,
         userContent,
-        memoryPrompt: memoryRefs.length > 0 ? buildMemorySystemPrompt(memoryRefs) : "",
+        memoryPrompt,
+        memoryAfterPrompt: entryAfter,
+        systemPrompt: conversation.systemPrompt,
         summaryPrompt: buildSummaryInsertion(conversation.messages, conversation.summaries),
         contextTokens: apiConfig.contextTokens ?? 0,
       });

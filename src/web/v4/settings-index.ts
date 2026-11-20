@@ -93,6 +93,14 @@ export const SETTINGS_INDEX: readonly SettingsIndexEntry[] = [
     hint: "按图片/文档分类统计条数与占用，可复制清单后再删",
   },
   {
+    id: "memory-entries",
+    group: "data",
+    title: "长期记忆条目",
+    keywords: ["记忆", "条目", "常驻", "关键词", "设定", "世界书", "memory"],
+    anchorId: "settings-memory-entries",
+    hint: "手工维护的长期背景，按关键词或常驻注入",
+  },
+  {
     id: "providers",
     group: "model",
     title: "模型提供商",

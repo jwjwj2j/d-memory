@@ -3,6 +3,7 @@ import { buildChatBody, estimateMessageTokens, trimMessagesToContext, type ChatM
 import {
   DEFAULT_MODEL_PARAMETERS,
   normalizeModelParameters,
+  resolveModelParameters,
 } from "../src/web/v4/types";
 
 const config = {
@@ -44,6 +45,13 @@ describe("normalizeModelParameters", () => {
       maxTokens: 1024,
       contextTokens: 32769,
     });
+  });
+
+  it("对话覆盖只改提供的字段，其余继续继承提供商", () => {
+    const base = { temperature: 0.3, topP: 0.8, maxTokens: 2048, contextTokens: 32768 };
+    const merged = resolveModelParameters(base, { temperature: 1.1 });
+    expect(merged).toEqual({ ...base, temperature: 1.1 });
+    expect(resolveModelParameters(base, undefined)).toEqual(base);
   });
 });
 

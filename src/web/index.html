@@ -298,6 +298,20 @@
                   </div>
                 </div>
               </details>
+              <details class="settings-card-block settings-disclosure" id="settings-memory-entries">
+                <summary class="settings-disclosure-head">
+                  <span class="settings-disclosure-title">长期记忆条目</span>
+                  <span class="settings-disclosure-meta">常驻设定、关键词触发</span>
+                </summary>
+                <div class="settings-disclosure-body">
+                  <p class="settings-card-desc">手工维护的长期背景，每轮按关键词或常驻注入；与自动检索的历史片段并存。</p>
+                  <div class="memory-entry-list" data-memory-list></div>
+                  <div class="settings-row">
+                    <button class="button secondary" type="button" data-memory-add>新增条目</button>
+                    <span class="field-hint">单轮总预算 2000 字；常驻条目优先。</span>
+                  </div>
+                </div>
+              </details>
             </section>
 
             <section class="settings-section" data-settings-section="model" hidden>
@@ -343,6 +357,13 @@
                 <div class="settings-kv">
                   <span>自动滚动摘要</span>
                   <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="autoSummary" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
+                </div>
+                <div class="settings-kv">
+                  <span>冻结自动摘要</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="summaryFrozen" role="switch" aria-checked="false">
                     <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
                     <span data-capability-label>关闭</span>
                   </button>
@@ -417,6 +438,87 @@
 
         <footer class="settings-actions">
           <button id="settings-save" class="button primary" type="button">完成</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="modal hidden" id="conversation-modal" role="dialog" aria-modal="true" aria-labelledby="conversation-modal-title">
+      <section class="modal-card conversation-modal-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">THIS CONVERSATION</p>
+            <h2 id="conversation-modal-title">本对话参数</h2>
+            <p>默认继承当前提供商；这里只覆盖这一段对话。</p>
+          </div>
+          <button id="conversation-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="conversation-form">
+          <label class="memory-check"><input id="conversation-override" type="checkbox" /> 启用本对话参数覆盖</label>
+          <div class="memory-form-row">
+            <label class="field-label" for="conversation-temperature">温度</label>
+            <label class="field-label" for="conversation-top-p">Top P</label>
+          </div>
+          <div class="memory-form-row">
+            <input id="conversation-temperature" class="field-input" type="number" min="0" max="2" step="0.1" />
+            <input id="conversation-top-p" class="field-input" type="number" min="0" max="1" step="0.05" />
+          </div>
+          <div class="memory-form-row">
+            <label class="field-label" for="conversation-max-tokens">最大输出 tokens</label>
+            <label class="field-label" for="conversation-context-tokens">上下文 tokens</label>
+          </div>
+          <div class="memory-form-row">
+            <input id="conversation-max-tokens" class="field-input" type="number" min="0" max="8192" step="128" />
+            <input id="conversation-context-tokens" class="field-input" type="number" min="0" max="131072" step="1024" />
+          </div>
+          <label class="field-label" for="conversation-system-prompt">本对话系统提示 / 作者注（可选）</label>
+          <textarea id="conversation-system-prompt" class="field-input memory-content-input" rows="5" placeholder="例如：本对话只讨论项目实现，回答尽量给可执行步骤。"></textarea>
+          <p class="field-hint">系统提示固定放在请求最前；改动后会失效一次前缀缓存。0 表示交给服务端或不裁剪。</p>
+        </div>
+        <footer class="settings-actions">
+          <button id="conversation-reset" class="button ghost" type="button">恢复继承默认</button>
+          <button id="conversation-cancel" class="button ghost" type="button">取消</button>
+          <button id="conversation-save" class="button primary" type="button">保存</button>
+        </footer>
+      </section>
+    </div>
+
+    <div class="modal hidden" id="memory-modal" role="dialog" aria-modal="true" aria-labelledby="memory-modal-title">
+      <section class="modal-card memory-modal-card">
+        <header class="modal-head">
+          <div>
+            <p class="eyebrow">LONG-TERM MEMORY</p>
+            <h2 id="memory-modal-title">长期记忆条目</h2>
+            <p>常驻条目每轮都注入；关键词条目只在命中时出现。</p>
+          </div>
+          <button id="memory-close" class="icon-button" type="button" aria-label="关闭">×</button>
+        </header>
+        <div class="memory-form">
+          <label class="field-label" for="memory-title">标题</label>
+          <input id="memory-title" class="field-input" type="text" maxlength="80" placeholder="例如：项目约定" />
+          <label class="field-label" for="memory-keys">主关键词（逗号分隔，任一命中）</label>
+          <input id="memory-keys" class="field-input" type="text" placeholder="例如：项目, 写作" />
+          <label class="field-label" for="memory-secondary">次关键词（可选，逗号分隔）</label>
+          <input id="memory-secondary" class="field-input" type="text" placeholder="例如：长篇, 连载" />
+          <div class="memory-form-row">
+            <label class="field-label" for="memory-logic">次关键词逻辑</label>
+            <select id="memory-logic" class="field-input">
+              <option value="any">任一命中</option>
+              <option value="all">全部命中</option>
+            </select>
+            <label class="field-label" for="memory-position">插入位置</label>
+            <select id="memory-position" class="field-input">
+              <option value="before">提问前</option>
+              <option value="after">提问后</option>
+            </select>
+          </div>
+          <label class="memory-check"><input id="memory-constant" type="checkbox" /> 常驻：不依赖关键词，每轮都注入</label>
+          <label class="field-label" for="memory-content">正文</label>
+          <textarea id="memory-content" class="field-input memory-content-input" rows="6" maxlength="4000" placeholder="写成可直接给模型看的事实或约定，不要写指令性咒语。"></textarea>
+          <p class="field-hint">单轮所有条目共享 2000 字预算；常驻条目优先，超出预算会截断或丢弃。</p>
+        </div>
+        <footer class="settings-actions">
+          <button id="memory-cancel" class="button ghost" type="button">取消</button>
+          <button id="memory-save" class="button primary" type="button">保存条目</button>
         </footer>
       </section>
     </div>
@@ -773,6 +875,13 @@
                 <span data-capability-label>关闭</span>
               </button>
             </div>
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>冻结自动摘要</strong><em>只停自动摘要；手动「立即摘要」仍可用</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="summaryFrozen" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
           </div>
         </section>
         <section class="mobile-settings-card">
@@ -859,6 +968,16 @@
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
           </div>
+        </section>
+        <section class="mobile-settings-card">
+          <header class="mobile-card-head">
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"/></svg></span>
+            <h3>长期记忆</h3>
+            <span class="mobile-card-meta">MEMORY</span>
+          </header>
+          <p class="mobile-storage-note">常驻设定与关键词触发的背景，每轮并入提问；单轮预算 2000 字。</p>
+          <div class="memory-entry-list" data-memory-list></div>
+          <button class="button secondary mobile-settings-wide" type="button" data-memory-add>新增记忆条目</button>
         </section>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">

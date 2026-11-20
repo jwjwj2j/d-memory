@@ -16,6 +16,33 @@ export interface MemoryReference {
 
 export type InheritMode = "recent10" | "all";
 
+/** 长期记忆条目的插入位置：提问前 / 提问后。 */
+export type MemoryEntryPosition = "before" | "after";
+/** 次关键词的匹配方式：任一 / 全部。主关键词始终是「任一」。 */
+export type MemoryEntryLogic = "any" | "all";
+
+/**
+ * 用户手工维护的长期记忆条目（世界书式）。
+ * 与 `memory.ts` 的检索片段并存：条目负责「长期设定」，检索负责「相关历史」。
+ */
+export interface MemoryEntry {
+  id: string;
+  title: string;
+  content: string;
+  /** 主关键词；任一命中即激活，全部为空表示只能常驻。 */
+  keys: string[];
+  /** 次关键词；为空表示不限制。 */
+  secondaryKeys?: string[];
+  /** 次关键词的匹配方式。 */
+  logic: MemoryEntryLogic;
+  /** 常驻：每轮都注入，不受关键词影响。 */
+  constant: boolean;
+  position: MemoryEntryPosition;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
@@ -227,6 +254,10 @@ export interface UniversalConversation {
   messages: UniversalMessage[];
   /** 较早对话的滚动摘要；按覆盖到的消息 id 锚定，旧对话没有该字段。 */
   summaries?: ConversationSummary[];
+  /** 本对话的模型参数覆盖；缺省完全继承当前提供商设置。 */
+  params?: Partial<ModelParameters>;
+  /** 本对话的系统提示 / 作者注；固定放在请求最前，默认空。 */
+  systemPrompt?: string;
   createdAt: number;
   updatedAt: number;
   category?: string;
@@ -292,8 +323,7 @@ function clampNumber(value: unknown, min: number, max: number, fallback: number)
 export type ModelParameterInput = { [K in keyof ModelParameters]?: unknown };
 
 /** 只认四个已知字段；旧配置缺字段补默认，越界值夹到合法范围。 */
-export function normalizeModelParameters(raw?: ModelParameterInput | null): ModelParameters {
-  const source = raw && typeof raw === "object" ? raw : {};
+export function normalizeModelParameters(raw?: ModelParameterInput | null): ModelParameters {  const source = raw && typeof raw === "object" ? raw : {};
   return {
     temperature: clampNumber(
       source.temperature,
@@ -324,6 +354,19 @@ export function normalizeModelParameters(raw?: ModelParameterInput | null): Mode
       ),
     ),
   };
+}
+
+/**
+ * 在提供商默认值上叠加对话覆盖：只改提供的字段，其余继续继承。
+ * 不能用 `normalizeModelParameters(overrides)` 单独算，否则缺省项会被重置成全局默认。
+ */
+export function resolveModelParameters(
+  base?: ModelParameterInput | null,
+  overrides?: ModelParameterInput | null,
+): ModelParameters {
+  const baseParameters = normalizeModelParameters(base);
+  if (!overrides) return baseParameters;
+  return normalizeModelParameters({ ...baseParameters, ...overrides });
 }
 
 export interface ApiConfig {
@@ -422,6 +465,8 @@ export interface CapabilitySettings {
   autoRead: boolean;
   /** 较早对话自动滚动摘要；按次计费，默认关闭。 */
   autoSummary: boolean;
+  /** 冻结自动摘要：手动「立即摘要」/ `/compact` 仍可用。 */
+  summaryFrozen: boolean;
 }
 
 export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
@@ -434,6 +479,7 @@ export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
   voiceId: "stella",
   autoRead: false,
   autoSummary: false,
+  summaryFrozen: false,
 };
 
 /** 只认白名单字段：旧配置缺字段时补默认值，未知字段直接忽略。 */
@@ -449,6 +495,7 @@ export function normalizeCapabilitySettings(raw?: Partial<CapabilitySettings> | 
     voiceId: source.voiceId === "tide" ? "tide" : "stella",
     autoRead: source.autoRead === true,
     autoSummary: source.autoSummary === true,
+    summaryFrozen: source.summaryFrozen === true,
   };
 }
 
@@ -460,6 +507,8 @@ export interface AppSettings {
   visual: VisualSystem;
   appearance: AppearanceSettings;
   capabilities: CapabilitySettings;
+  /** 用户手工维护的长期记忆条目；旧配置没有时为空数组。 */
+  memoryEntries: MemoryEntry[];
 }
 
 export interface TabState {
@@ -568,6 +617,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   visual: "index",
   appearance: { ...DEFAULT_APPEARANCE_SETTINGS, wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS } },
   capabilities: { ...DEFAULT_CAPABILITY_SETTINGS },
+  memoryEntries: [],
 };
 
 export function emptyUsageStats(): UsageStats {

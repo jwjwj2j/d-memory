@@ -1154,6 +1154,42 @@ h1, h2, h3 { line-height: 1.25; }
 .stop-button:hover { background: rgba(248,81,73,.1); }
 .composer-bottom { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 13px 8px; }
 .composer-status { color: var(--text-muted); font-size: 9px; }
+.composer-budget {
+  color: var(--text-muted);
+  font-family: var(--mono);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.composer-budget.is-warn { color: var(--warning); }
+.composer-budget.is-over { color: var(--danger); font-weight: 600; }
+.memory-entry-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.memory-entry-empty { color: var(--text-muted); font-size: 12px; line-height: 1.6; }
+.memory-entry-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-soft);
+}
+.memory-entry-item.is-disabled { opacity: .6; }
+.memory-entry-main { min-width: 0; }
+.memory-entry-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.memory-entry-head strong { font-size: 13px; }
+.memory-entry-head span { color: var(--text-muted); font-size: 10px; }
+.memory-entry-meta, .memory-entry-preview { margin: 3px 0 0; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
+.memory-entry-preview { color: var(--text); opacity: .75; }
+.memory-entry-actions { display: flex; gap: 4px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+.memory-entry-actions .danger-text { color: var(--danger); }
+.memory-modal-card { width: min(560px, calc(100vw - 32px)); }
+.conversation-modal-card { width: min(520px, calc(100vw - 32px)); }
+.conversation-form { display: flex; flex-direction: column; gap: 8px; padding: 0 22px; }
+.memory-form { display: flex; flex-direction: column; gap: 8px; padding: 0 22px; }
+.memory-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.memory-check { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-muted); }
+.memory-content-input { min-height: 120px; resize: vertical; line-height: 1.6; }
 .composer-model { color: var(--text-muted); font-family: var(--mono); font-size: 10px; }
 
 /* ------------------------------------------------------------------ */

@@ -7,6 +7,7 @@
  */
 import type { ChatMessage } from "./api";
 import type { ConversationSummary, UniversalConversation, UniversalMessage } from "./types";
+import { sliceByCodePoints } from "./text-boundary";
 
 /** 最近这么多条消息永不摘要。 */
 export const SUMMARY_KEEP_RECENT = 6;
@@ -97,7 +98,8 @@ export function buildSummaryPrompt(
     .map((message) => `${message.role === "user" ? "用户" : "助手"}：${message.content.replace(/\s+/g, " ").trim()}`)
     .join("\n");
   if (transcript.length > SUMMARY_MAX_INPUT_CHARS) {
-    transcript = `${transcript.slice(0, SUMMARY_MAX_INPUT_CHARS)}…（后略）`;
+    // 按码点截断：UTF-16 下标落在代理对中间会产出半个 emoji。
+    transcript = `${sliceByCodePoints(transcript, SUMMARY_MAX_INPUT_CHARS)}…（后略）`;
   }
   const system =
     "你是对话摘要器。把下面的较早对话压成不超过 200 字的事实摘要：保留人物、目标、已定约定、关键数字与未完成事项；" +
@@ -109,6 +111,36 @@ export function buildSummaryPrompt(
     { role: "system", content: system },
     { role: "user", content: user },
   ];
+}
+
+/** 摘要开始时的对话快照：生成期间对话变了，这次摘要就不能落库。 */
+export interface SummaryContextSnapshot {
+  conversationId: string;
+  messageCount: number;
+  lastMessageId: string | undefined;
+  updatedAt: number;
+}
+
+export function summaryContextSnapshot(conversation: UniversalConversation): SummaryContextSnapshot {
+  return {
+    conversationId: conversation.id,
+    messageCount: conversation.messages.length,
+    lastMessageId: conversation.messages.at(-1)?.id,
+    updatedAt: conversation.updatedAt,
+  };
+}
+
+/** 条数、末条消息或更新时间任一变化，都说明摘要期间对话被改动过。 */
+export function isSummaryContextStale(
+  snapshot: SummaryContextSnapshot,
+  conversation: UniversalConversation,
+): boolean {
+  return (
+    conversation.id !== snapshot.conversationId ||
+    conversation.messages.length !== snapshot.messageCount ||
+    conversation.messages.at(-1)?.id !== snapshot.lastMessageId ||
+    conversation.updatedAt !== snapshot.updatedAt
+  );
 }
 
 /** 生成新摘要数组：保留锚点仍有效的旧摘要，再追加一条。 */

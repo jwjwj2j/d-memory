@@ -60,4 +60,11 @@ describe("buildOutline", () => {
     expect(outline[0].label).not.toContain("**");
     expect(outline[0].label).not.toContain("https://");
   });
+
+  it("emoji 标题按码点截断，不出现半个字符", () => {
+    const emoji = "😀".repeat(20);
+    const outline = buildOutline(conversation([{ role: "user", content: emoji }]));
+    expect(outline).toHaveLength(1);
+    expect(outline[0].label).toBe(`${"😀".repeat(15)}…`);
+  });
 });

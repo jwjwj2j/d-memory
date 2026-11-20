@@ -4,6 +4,7 @@ import { stripBracketCitations } from "../citations";
 import { stripPromptFileBlocks } from "../attached-files";
 import { getAttachment } from "../db";
 import { STREAM_PIN_THRESHOLD_PX, isPinnedToBottom, planStreamRender } from "../stream-render";
+import { plainStreamTail, repairStreamingMarkdown } from "../stream-repair";
 import { cacheHitRate } from "../usage";
 import type { UniversalMessage } from "../types";
 import { memoryRefsHtml } from "./memory-refs";
@@ -915,9 +916,10 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     target: HTMLElement,
     text: string,
     state: { renderedLength: number; lastFullAt: number },
+    final = false,
   ): void {
     const { md, tail } = streamParts(target);
-    md.innerHTML = renderMarkdown(text);
+    md.innerHTML = renderMarkdown(final ? text : repairStreamingMarkdown(text));
     hardenCodeBlocks(md);
     tail.textContent = "";
     state.renderedLength = text.length;
@@ -944,7 +946,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       if (mode === "full") {
         renderStreamFull(target, state.latest, state);
       } else {
-        streamParts(target).tail.textContent = state.latest.slice(state.renderedLength);
+        streamParts(target).tail.textContent = plainStreamTail(state.latest.slice(state.renderedLength));
       }
       followStream(tabId);
     });
@@ -957,7 +959,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     state.frame = 0;
     const target = streamingContent(tabId);
     if (target && state.latest) {
-      renderStreamFull(target, state.latest, state);
+      renderStreamFull(target, state.latest, state, true);
     }
     streams.delete(tabId);
     scrollToBottom(tabId);

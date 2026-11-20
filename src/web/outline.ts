@@ -1,4 +1,5 @@
 import type { DeepSeekConversation } from "../types";
+import { codePointLength, truncateByCodePoints } from "./v4/text-boundary";
 
 export interface OutlineItem {
   /** 对应 conversation.messages 的下标，用于滚动定位。 */
@@ -42,10 +43,10 @@ export function buildOutline(conversation: Pick<DeepSeekConversation, "messages"
     const fullText = cleanText(message.content ?? "");
     if (!fullText) continue;
     if (IGNORED_SHORT_MESSAGES.test(fullText)) continue;
-    if (fullText.length < 2) continue;
+    if (codePointLength(fullText) < 2) continue;
     const label =
-      fullText.length > MAX_LABEL_LENGTH
-        ? `${fullText.slice(0, MAX_LABEL_LENGTH)}…`
+      codePointLength(fullText) > MAX_LABEL_LENGTH
+        ? truncateByCodePoints(fullText, MAX_LABEL_LENGTH)
         : fullText;
     items.push({ messageIndex, label, fullText });
   }

@@ -189,6 +189,11 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 - `jszip` 仍被 `src/web/dataset.ts` 静态引用，未进动态 chunk（E6）。
 - 未做 FTS5 旁路索引与本地 embedding；若要上，注意 SQLite `unicode61` 切不动中文，需 `trigram`（3.34+，`<3` 字查询退化）或外部分词 + 自定义 tokenizer。
 - DeepSeek 上下文缓存按**前缀完整匹配**。2026-11-20 起：本地记忆不再拼成第一条 system（那样每轮前缀都变），而是并入当轮 user 正文（`src/web/v4/request-context.ts` 的 `composeRequestMessages`，顺序为历史→压缩→角色归一→并入记忆→追加 user）；记忆候选按 `conversationId` 稳定排序。剩余的命中率影响因素是同一轮的历史本身是否被改写（编辑/删除/重试会换前缀），不再由记忆注入位置造成。用量侧 `normalizeUsage` 已解析 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，设置页与消息脚注展示命中率。
+- 摘要与大纲的预算截断走码点（`text-boundary.ts` 的 `sliceByCodePoints`），不要再用 `String.slice` 切用户正文；否则 emoji 会被切成半个代理对。
+- 自动摘要受 `capabilities.autoSummary` 与 `capabilities.summaryFrozen` 双重控制；生成期间若对话条数、末条 id 或 `updatedAt` 变化，本次结果丢弃（`summary.ts` 的 `isSummaryContextStale`）。手动「立即摘要」与 `/compact` 不受冻结影响。
+- 长期记忆条目存在 `settings.memoryEntries`（不是 IndexedDB 独立表）：常驻/关键词、主/次关键词、`before`/`after`、总预算 2000 字。它们和检索片段一起并入当轮 user，不新增 system；`after` 条目拼在提问之后。
+- 对话级参数存在 `conversation.params`（`Partial<ModelParameters>`）与 `conversation.systemPrompt`。合并走 `resolveModelParameters(provider, overrides)`，缺省项继续继承提供商；系统提示固定放请求最前，`continueMessage` 也带它。
+- 流式渲染的尾段修补在 `stream-repair.ts`：只补最后一块的围栏/强调/行内代码/半截链接，半截图片隐藏；追加帧用 `plainStreamTail` 去裸标记，整段重排与最终帧仍用 `renderMarkdown`。
 
 ## 7. 本机环境事实（换机器需重新验证）
 
