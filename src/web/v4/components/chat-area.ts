@@ -1,8 +1,10 @@
 import { escapeHtml } from "../../html";
 import { hardenCodeBlocks, renderMarkdown } from "../../markdown";
 import { stripBracketCitations } from "../citations";
+import { stripPromptFileBlocks } from "../attached-files";
 import { getAttachment } from "../db";
 import { STREAM_PIN_THRESHOLD_PX, isPinnedToBottom, planStreamRender } from "../stream-render";
+import { cacheHitRate } from "../usage";
 import type { UniversalMessage } from "../types";
 import { memoryRefsHtml } from "./memory-refs";
 import { sourceCardsHtml } from "./source-card";
@@ -82,6 +84,10 @@ export interface ChatAreaHost {
 
 export interface ChatAreaOptions {
   onCopyMessage(index: number): void;
+  /** 把这条回复作为引用块放进输入框，供下一条提问引用。 */
+  onQuote(index: number): void;
+  /** 输出触顶后，从已写内容接着生成。 */
+  onContinue(index: number): void;
   onRegenerate(index: number): void;
   onDeleteMessage(index: number): void;
   onFork(index: number): void;
@@ -109,6 +115,8 @@ export interface ChatAreaApi {
   revealMessage(tabId: string, index: number): void;
   /** 插入流式占位气泡（打字点动画）。model 用于卡页眉提前显示模型名。 */
   beginStream(tabId: string, index: number, model?: string): void;
+  /** 重新生成：复用该条已有气泡，按流式逐字刷新，不新插一条。 */
+  beginStreamAt(tabId: string, index: number, model?: string): void;
   /** 增量追加流式文本，内部按帧节流。 */
   appendStreamChunk(tabId: string, chunk: string): void;
   /** 增量刷新流式工具步骤。 */
@@ -290,13 +298,20 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
   }
 
   function watchGrowth(tabId: string, messagesEl: HTMLElement): void {
-    if (growthWatchers.has(tabId)) return;
+    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll") ?? null;
+    // 面板重建会换成新的 DOM：旧观察器盯的是已卸载的节点，必须重新挂。
+    const existing = growthWatchers.get(tabId);
+    if (existing) {
+      existing.disconnect();
+      existing.observe(messagesEl);
+      if (scroller) existing.observe(scroller);
+      return;
+    }
     const observer = new ResizeObserver(() => {
       if (stickyBottom.get(tabId)) pinNow(tabId);
     });
     observer.observe(messagesEl);
     // 输入框长高、底部导航变高都会压缩视口高度，同样要重新贴底。
-    const scroller = panelOf(tabId)?.querySelector<HTMLElement>(".conv-scroll");
     if (scroller) observer.observe(scroller);
     growthWatchers.set(tabId, observer);
   }
@@ -311,6 +326,17 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     const clear = (): void => markUserScrolled(tabId);
     scroller.addEventListener("wheel", clear, { passive: true });
     scroller.addEventListener("touchstart", clear, { passive: true });
+    // 拖滚动条、拖滚动条滑块、触控板惯性、外部脚本定位都不会发 wheel/touchstart，
+    // 只靠这两条会漏判「用户已经离开底部」，之后内容一长高就把人拽回底部。
+    // 贴底是「scrollTop 到底」这一事实：程序性贴底永远落在 gap≈0，所以任何
+    // gap > 阈值的 scroll 事件都只可能来自用户的主动移动。
+    scroller.addEventListener(
+      "scroll",
+      () => {
+        if (!isPinnedToBottom(scroller.scrollTop, scroller.scrollHeight, scroller.clientHeight)) clear();
+      },
+      { passive: true },
+    );
     scroller.addEventListener("keydown", (event) => {
       if (["ArrowUp", "PageUp", "Home"].includes(event.key)) clear();
     });
@@ -331,7 +357,8 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     };
     jump();
     window.requestAnimationFrame(() => {
-      jump();
+      // 这一帧里用户可能已经上翻，贴底意图没了就不再抢滚动条。
+      if (stickyBottom.get(tabId) === true) jump();
       scroller.style.scrollBehavior = previous;
     });
   }
@@ -342,15 +369,31 @@ export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): Ch
     if (scroller) scroller.scrollTop = 0;
   }
 
-function messageHtml(message: UniversalMessage, index: number, tabId = host.getActiveTabId()): string {
-    const isUser = message.role === "user";
+/** 非正常结束的尾部提示；正常 stop 不渲染。 */
+function terminalNoticeHtml(terminal: UniversalMessage["terminal"]): string {
+  switch (terminal) {
+    case "empty":
+      return `<p class="message-terminal-notice">本轮已结束，但没有可显示的答复。</p>`;
+    case "refusal":
+      return `<p class="message-terminal-notice">服务方拒绝了本次请求，已生成的部分保留。</p>`;
+    case "content_filter":
+      return `<p class="message-terminal-notice">内容被安全过滤，回答可能不完整。</p>`;
+    case "length":
+      return `<p class="message-terminal-notice">输出达到上限，回答可能不完整。</p>`;
+    default:
+      return "";
+  }
+}
+
+/** 气泡只显示用户自己打的字；文件块由 stripPromptFileBlocks 剥离。 */
+function messageHtml(message: UniversalMessage, index: number, tabId = host.getActiveTabId()): string {    const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const refs = !isUser && !isSystem ? message.memoryRefs ?? [] : [];
     // 联网来源只做底部来源卡，不再参与正文编号。
     const sources = !isUser && !isSystem ? message.sources ?? [] : [];
     // 工具时间线独立于正文与思考；没有工具事件时不渲染。
     const toolSteps = !isUser && !isSystem ? message.toolSteps ?? [] : [];
-    const toolStepsHtml = toolStepsCollapsedHtml(toolSteps);
+    const toolStepsHtml = toolStepsCollapsedHtml(toolSteps, sources.length);
     // 来源条不带编号：普通对话不显示 [1][2]，只说明参考了哪几条记录。
     const memoryRefs = memoryRefsHtml(refs);
     const thinking = message.thinking?.trim()
@@ -376,9 +419,11 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     const sourcesHtml = sourceCardsHtml(sources);
     const usage = message.usage;
     const tokens = usage ? usage.promptTokens + usage.completionTokens : 0;
+    const hitRate = usage ? cacheHitRate(usage) : null;
     const stopped = stoppedMessageIds.has(message.id);
     // 卡页眉统一口径：模型名 + 「推理完成 · N tokens」+ 时间；停止时改「已停止」。
-    const tokenText = tokens > 0 ? `${stopped ? "已停止" : "推理完成"} · ${formatTokenCount(tokens)} tokens` : "";
+    const cacheText = hitRate === null ? "" : ` · 缓存 ${Math.round(hitRate * 100)}%`;
+    const tokenText = tokens > 0 ? `${stopped ? "已停止" : "推理完成"} · ${formatTokenCount(tokens)} tokens${cacheText}` : "";
     const ocrMeta = message.ocr ? `${message.ocr.pages} 页 · ${formatTokenCount(message.ocr.chars)} 字` : "";
     const metaInfo = isUser || isSystem
       ? ""
@@ -395,7 +440,13 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
         <button type="button" class="msg-action speech-stop" data-action="stop-speech" data-message-index="${index}" title="停止朗读" aria-label="停止朗读" hidden>${ICONS.stop}</button>
         <button type="button" class="msg-action speech-retry" data-action="retry-speech" data-message-index="${index}" title="重试失败段落" aria-label="重试失败段落" hidden>${ICONS.refresh}</button>
         <button type="button" class="msg-action" data-action="copy-message" data-message-index="${index}" title="复制文本" aria-label="复制">${ICONS.copy}</button>
+        <button type="button" class="msg-action" data-action="quote-message" data-message-index="${index}" title="引用这段回复继续追问" aria-label="引用">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H5a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2v3H4"/><path d="M20 7h-4a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h2v3h-3"/></svg>
+        </button>
         <button type="button" class="msg-action" data-action="regenerate-message" data-message-index="${index}" title="重新生成这条回复" aria-label="重新生成">${ICONS.refresh}</button>
+        ${message.terminal === "length" ? `<button type="button" class="msg-action" data-action="continue-message" data-message-index="${index}" title="接着写，不重复已生成内容" aria-label="继续生成">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h13"/><path d="m13 6 6 6-6 6"/></svg>
+        </button>` : ""}
         <button type="button" class="msg-action" data-action="fork-message" data-message-index="${index}" title="从这条回复创建分支" aria-label="创建分支">${ICONS.branch}</button>
         <button type="button" class="msg-action" data-action="select-message" data-message-index="${index}" title="多选消息" aria-label="多选消息">${ICONS.select}</button>
         <button type="button" class="msg-action is-danger" data-action="delete-message" data-message-index="${index}" title="删除这条消息及对应问答" aria-label="删除">${ICONS.trash}</button>
@@ -461,11 +512,32 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       </div>`
       : "";
     // 正文里模型自带的 [1] [2] 一律删掉；普通对话不出现任何数字角标。
-    const cleanContent = stripBracketCitations(shownContent);
+    // 本地文本附件：正文仍留在 content（重说、导出靠它复现），气泡只显示文件条。
+    const files = message.files ?? [];
+    const bodyText = files.length ? stripPromptFileBlocks(stripBracketCitations(shownContent)) : stripBracketCitations(shownContent);
+    const cleanContent = bodyText;
+    const filesHtml = files.length
+      ? `<div class="message-files">${files
+          .map((file) => {
+            const size = formatFileSize(file.size);
+            const chars = file.chars ? `${file.chars.toLocaleString("zh-CN")} 字` : "";
+            const meta = [size, chars, file.clipped ? "已截断" : ""].filter(Boolean).join(" · ");
+            return `<span class="message-file-chip"><span class="message-file-icon" aria-hidden="true">${ICONS.file}</span><span class="message-file-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span><span class="message-file-meta">${escapeHtml(meta)}</span></span>`;
+          })
+          .join("")}</div>`
+      : "";
     const contentHtml =
-      cleanContent.trim() || !attachmentsHtml
+      cleanContent.trim() || (!attachmentsHtml && !filesHtml)
         ? `<div class="message-content ${bubbleClass}">${renderMarkdown(cleanContent)}</div>`
         : "";
+    const terminalNotice =
+      isUser || isSystem
+        ? ""
+        : `${terminalNoticeHtml(message.terminal)}${
+            message.streamState === "interrupted"
+              ? `<p class="message-terminal-notice">上次生成已中断，已保留写出的部分。可点“重说”重新生成。</p>`
+              : ""
+          }`;
     const picked = messageSelection.get(tabId)?.has(index) ?? false;
     return `<article class="message ${isUser ? "is-user" : isSystem ? "is-system" : "is-assistant"}${picked ? " is-picked" : ""}" data-message-index="${index}" data-message-id="${escapeHtml(message.id)}" data-longpress-message="${index}">
     <span class="message-pick" aria-hidden="true">${ICONS.check}</span>
@@ -481,7 +553,9 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       ${ocrProgress}
       ${ocrError}
       ${toolStepsHtml}
+      ${filesHtml}
       ${contentHtml}
+      ${terminalNotice}
       ${sourcesHtml}
       ${attachmentsHtml}
       ${variantsHtml}
@@ -556,14 +630,25 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       messages.slice(start, end).map((message, index) => messageHtml(message, start + index, tabId)).join("") +
       newerButton;
     if (scroller) {
-      if (pinnedGap < STREAM_PIN_THRESHOLD_PX) {
-        stickyBottom.set(tabId, true);
-        watchGrowth(tabId, messagesEl);
-        scroller.scrollTop = scroller.scrollHeight;
-      } else {
-        stickyBottom.set(tabId, false);
-        scroller.scrollTop = previousTop;
-      }
+      // 「贴底」是用户意图，不是一次测量结果：输入框收缩、图片落位都会让
+      // 重建前的 gap 短暂变大，只看 gap 会把用户的贴底状态误判成上翻，
+      // 之后把 scrollTop 复原到旧值，表现就是发送后视口回到上面。
+      const wasPinned = stickyBottom.get(tabId) === true;
+      const pinned = wasPinned || pinnedGap < STREAM_PIN_THRESHOLD_PX;
+      stickyBottom.set(tabId, pinned);
+      const apply = (): void => {
+        if (!scroller.isConnected) return;
+        if (pinned) {
+          if (stickyBottom.get(tabId) !== true) return;
+          scroller.scrollTop = scroller.scrollHeight;
+        } else if (stickyBottom.get(tabId) === false) {
+          scroller.scrollTop = previousTop;
+        }
+      };
+      apply();
+      // 下一帧再对一次：字体、图片与输入框高度常在同步阶段之后才定稿。
+      window.requestAnimationFrame(apply);
+      if (pinned) watchGrowth(tabId, messagesEl);
     }
     const earlier = messagesEl.querySelector<HTMLButtonElement>("[data-load-earlier]");
     earlier?.addEventListener("click", () => {
@@ -738,6 +823,12 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     const messagesEl = messagesOf(tabId);
     if (!messagesEl) return;
     messagesEl.querySelector(".conversation-empty")?.remove();
+    prepareStreamState(tabId);
+    messagesEl.insertAdjacentHTML("beforeend", streamArticleHtml(index, model));
+    scrollToBottom(tabId);
+  }
+
+  function prepareStreamState(tabId: string): void {
     streams.set(tabId, {
       latest: "",
       frame: 0,
@@ -746,17 +837,33 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
       renderedLength: 0,
       lastFullAt: 0,
     });
-    messagesEl.insertAdjacentHTML(
-      "beforeend",
-      `<article class="message is-assistant is-streaming" data-message-index="${index}">
+  }
+
+  function streamArticleHtml(index: number, model?: string): string {
+    return `<article class="message is-assistant is-streaming" data-message-index="${index}">
         <div class="message-body">
           <header class="message-meta"><span class="message-index" aria-label="消息编号">${String(index + 1).padStart(2, "0")}</span><span class="message-role">MEMORY AI</span><span class="message-model">${escapeHtml(model || "本地记忆")}</span><time>正在生成</time></header>
           <div class="message-tool-steps-slot" data-stream-steps hidden></div>
           <div class="message-content"><span class="typing-dots"><i></i><i></i><i></i></span></div>
         </div>
-      </article>`,
-    );
-    scrollToBottom(tabId);
+      </article>`;
+  }
+
+  /**
+   * 在指定消息位置开始流式输出：换掉原气泡的外壳但保留同一编号，
+   * 后续 append/finish 与发送流程共用同一套状态，不会留下「两条同号气泡」。
+   */
+  function beginStreamAt(tabId: string, index: number, model?: string): void {
+    const messagesEl = messagesOf(tabId);
+    if (!messagesEl) return;
+    const existing = messagesEl.querySelector<HTMLElement>(`.message[data-message-index="${index}"]`);
+    prepareStreamState(tabId);
+    if (!existing) {
+      messagesEl.insertAdjacentHTML("beforeend", streamArticleHtml(index, model));
+      scrollToBottom(tabId);
+      return;
+    }
+    existing.outerHTML = streamArticleHtml(index, model);
   }
 
   /** 流式工具步骤整体替换；步骤只增不减，空列表隐藏整块。 */
@@ -928,8 +1035,14 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
         case "copy-message":
           options.onCopyMessage(index);
           break;
+        case "quote-message":
+          options.onQuote(index);
+          break;
         case "regenerate-message":
           options.onRegenerate(index);
+          break;
+        case "continue-message":
+          options.onContinue(index);
           break;
         case "delete-message":
           options.onDeleteMessage(index);
@@ -955,6 +1068,7 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     updateMessage,
     revealMessage,
     beginStream,
+    beginStreamAt,
     appendStreamChunk,
     updateStreamSteps,
     finishStream,

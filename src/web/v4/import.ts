@@ -1,6 +1,7 @@
 import type { ChatPlatform } from "../../types";
 import { importDatasetFile } from "../dataset";
 import { hasAndroidBackupBridge } from "./android-bridge";
+import { decodeDataUrl, inlineAttachmentKey } from "./attachment-inline";
 import { putAttachment } from "./db";
 import type { UniversalConversation, UniversalMessage, UniversalRole } from "./types";
 
@@ -78,6 +79,46 @@ function hashId(value: string): string {
   return (hash >>> 0).toString(36);
 }
 
+/**
+ * 把导出 JSON 里内嵌的原图（`attachment.dataUrl`）写回附件库并换成 key。
+ * 写不进去（内存不足/超大图）只是这张图看不了，不影响对话本身入库。
+ */
+export async function storeInlineAttachments(
+  conversations: UniversalConversation[],
+  persist: (attachment: Parameters<typeof putAttachment>[0]) => Promise<void> = putAttachment,
+): Promise<void> {
+  for (const conversation of conversations) {
+    for (const message of conversation.messages) {
+      for (const attachment of message.attachments ?? []) {
+        const dataUrl = attachment.dataUrl;
+        if (!dataUrl) continue;
+        // base64 不留在对话记录里，否则每次列表加载都要把这几十 MB 读出来。
+        delete attachment.dataUrl;
+        const decoded = decodeDataUrl(dataUrl);
+        if (!decoded) continue;
+        const mime = attachment.mime && attachment.mime !== "application/octet-stream" ? attachment.mime : decoded.mime;
+        const key = attachment.key ?? inlineAttachmentKey(dataUrl);
+        try {
+          await persist({
+            key,
+            name: attachment.name,
+            size: attachment.size ?? decoded.bytes.byteLength,
+            mime,
+            createdAt: Date.now(),
+            blob: new Blob([decoded.bytes as unknown as BlobPart], { type: mime }),
+          });
+          attachment.key = key;
+          attachment.mime = mime;
+          attachment.size ??= decoded.bytes.byteLength;
+          if (!attachment.kind && mime.startsWith("image/")) attachment.kind = "image";
+        } catch {
+          // 单张失败不影响整批导入。
+        }
+      }
+    }
+  }
+}
+
 export interface ImportResult {
   conversations: UniversalConversation[];
   skipped: number;
@@ -130,6 +171,8 @@ export async function importHistoryFile(
               ...(attachment.mime ? { mime: attachment.mime } : {}),
               ...(attachment.kind ? { kind: attachment.kind } : {}),
               ...(attachment.pages !== undefined ? { pages: attachment.pages } : {}),
+              // 导出 JSON 内嵌的原图先带进来，入库后换成 key，不把 base64 留在对话记录里。
+              ...(attachment.dataUrl ? { dataUrl: attachment.dataUrl } : {}),
             }));
           return {
             id:
@@ -139,6 +182,11 @@ export async function importHistoryFile(
             content: message.content,
             createdAt: message.createdAt ?? item.createdAt ?? Date.now(),
             ...(message.thinking ? { thinking: message.thinking } : {}),
+            // 来源此前在导入这一步被整段丢掉：导入后联网搜索的卡片全部消失，
+            // 只剩一句正文。官方导出里这条信息本来就在，保持原样带进来。
+            ...(message.sources && message.sources.length > 0
+              ? { sources: message.sources.filter((source) => source && source.url) }
+              : {}),
             ...(attachments && attachments.length > 0 ? { attachments } : {}),
             source: "import" as const,
           };
@@ -175,6 +223,7 @@ export async function importHistoryFile(
       });
     }
 
+    await storeInlineAttachments(conversations);
     return {
       conversations,
       skipped: source.skipped ?? 0,

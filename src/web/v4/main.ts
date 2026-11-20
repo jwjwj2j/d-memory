@@ -5,7 +5,7 @@ import { hardenCodeBlocks, renderMarkdown } from "../markdown";
 import { PLATFORM_ICONS } from "../platform-icons";
 import { localDateKey } from "../stats";
 import { PLATFORM_META, type ChatPlatform } from "../../types";
-import { ApiError, apiErrorText, testConnection, completeOnce, isDeepSeekEndpoint, modelSupportsThinking, modelSupportsVision, type ChatMessage } from "./api";
+import { ApiError, apiErrorText, testConnection, completeOnce, isDeepSeekEndpoint, modelSupportsThinking, modelSupportsVision, streamChat, type ChatMessage } from "./api";
 import { createChatArea } from "./components/chat-area";
 import { createComposer } from "./components/composer";
 import { createInsightsView, type InsightsRange } from "./components/insights-view";
@@ -13,7 +13,9 @@ import { formatCompactNumber } from "./components/insights-data";
 import { createSidebar } from "./components/sidebar";
 import { messagePairRange, removeMessages } from "./message-ops";
 import { stripBracketCitations } from "./citations";
-import { SEARCH_SUMMARY_SYSTEM_PROMPT, buildSearchSummaryContext } from "./search-summary";
+import { stripPromptFileBlocks } from "./attached-files";
+import { scrollTopButtonHidden } from "./scroll-affordance";
+import { conversationRevision, buildSearchSummaryContext, SEARCH_SUMMARY_SYSTEM_PROMPT } from "./search-summary";
 import {
   MODEL_PARAMETER_HINTS,
   MODEL_PARAMETER_INTRO,
@@ -22,6 +24,7 @@ import {
   type ModelParameterKey,
 } from "./model-param-hints";
 import { openExternalUrl } from "./external";
+import { clipQuoteText, buildQuoteBlock } from "./quote";
 import { imageGateReason, imageGateText } from "./image-gating";
 import { FetchPageError, fetchFallbackText, fetchPage, summarizePage } from "./fetch-page";
 import { mergeSearchHits, searchWeb, type MergedSearchHit, type SearchHit } from "./search";
@@ -67,6 +70,11 @@ import {
   conversationAttachmentBytes,
   formatBytes,
   listUnreferencedAttachmentKeys,
+  inspectUnreferencedAttachments,
+  inspectAttachmentHealth,
+  markInterruptedStreams,
+  inventoryListText,
+  inventorySummaryText,
   purgeUnreferencedAttachments,
   listPromptTemplates,
   loadNativeSettings,
@@ -102,7 +110,9 @@ import {
   statusBarHeightCss,
 } from "./android-bridge";
 import { retrieveMemory } from "./memory";
-import { createDemoConversations } from "./demo";
+import { accumulateUsage, cacheHitRate, equivalentSavedTokens } from "./usage";
+import { isSettingsGroup, searchSettings, settingsGroupLabel } from "./settings-index";
+import { auditListText, auditSummaryText, type AttachmentAudit } from "./attachment-audit";
 import {
   buildBranchConversation,
   type BranchMode,
@@ -138,6 +148,8 @@ import {
   type TabState,
   type UniversalConversation,
   type UniversalMessage,
+  type WebSource,
+  type ToolStep,
   type TokenUsage,
   type UsageStats,
   type VisualSystem,
@@ -803,7 +815,9 @@ const chatArea = createChatArea(
   },
   {
     onCopyMessage: (index) => copyMessageAt(getActiveTab().id, index),
+    onQuote: (index) => quoteMessageAt(getActiveTab().id, index),
     onRegenerate: (index) => void regenerateMessage(getActiveTab().id, index),
+    onContinue: (index) => void composer.continueMessage(getActiveTab().id, index),
     onDeleteMessage: (index) => void deleteMessageAt(getActiveTab().id, index),
     onFork: (index) => openForkDialog(index),
     onChangeVariant: (index, direction) => changeMessageVariant(getActiveTab().id, index, direction),
@@ -886,6 +900,16 @@ const composer = createComposer({
     const config = activeApiConfig();
     if (!isDeepSeekEndpoint(config.baseUrl)) return "provider";
     return settings.capabilities.asr === true ? "ok" : "capability";
+  },
+  autoSummaryEnabled: () => settings.capabilities.autoSummary,
+  startNewConversation: () => createDraftTab(),
+  openSearchQuery: (query) => openIntentSearch(query),
+  exportActiveConversation: (format) => {
+    void exportActiveConversation(format);
+  },
+  focusModelSwitcher: (tabId) => {
+    const select = panelState.get(tabId)?.element.querySelector<HTMLSelectElement>("[data-provider-select]");
+    select?.focus();
   },
   imageGateReason: () => {
     const config = activeApiConfig();
@@ -1133,24 +1157,7 @@ function updateFooterState(): void {
 }
 
 function recordUsage(provider: ProviderConfig, usage: TokenUsage): void {
-  const key = localDateKey(Date.now());
-  const day = usageStats.daily[key] ?? {
-    date: key,
-    promptTokens: 0,
-    completionTokens: 0,
-    requests: 0,
-    models: {},
-  };
-  day.promptTokens += usage.promptTokens;
-  day.completionTokens += usage.completionTokens;
-  day.requests += 1;
-  day.models[provider.model] = (day.models[provider.model] ?? 0) + 1;
-  usageStats.daily[key] = day;
-  usageStats.promptTokens += usage.promptTokens;
-  usageStats.completionTokens += usage.completionTokens;
-  usageStats.requests += 1;
-  usageStats.models[provider.model] = (usageStats.models[provider.model] ?? 0) + 1;
-  usageStats.updatedAt = Date.now();
+  usageStats = accumulateUsage(usageStats, usage, provider.model, localDateKey(Date.now()));
   void saveUsageStats(usageStats).catch(() => undefined);
 }
 
@@ -1349,6 +1356,7 @@ function invalidateSearchSummary(tab: TabState): void {
   tab.searchCachedQuery = undefined;
   tab.searchCachedHtml = undefined;
   tab.searchCachedKey = undefined;
+  tab.searchCachedRevision = undefined;
   // 筛选变了，正在飞的旧摘要立刻作废：既避免旧结果覆盖新筛选，也省一次无用的模型调用。
   searchAbortController?.abort();
   searchAbortController = null;
@@ -1412,6 +1420,8 @@ function ensureSearchPanel(tab: TabState): HTMLElement {
       return;
     }
     if (target.closest("[data-search-resummarize]")) {
+      // 重新总结：先清掉旧缓存键/版本，避免 dataChanged 再次拦回过期提示。
+      invalidateSearchSummary(tab);
       tab.searchSummaryDirty = false;
       refreshSearchPanel(tab);
     }
@@ -1440,7 +1450,12 @@ function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = 
   const filtered = filterConversations(conversations, searchFilters);
   const refs = query ? retrieveMemory(query, filtered, undefined, 6) : [];
   const filterCount = searchFilterCount(searchFilters);
-  const cacheKey = `${query}|${searchFilterSignature(searchFilters)}`;
+  const baseKey = `${query}|${searchFilterSignature(searchFilters)}`;
+  const revision = conversationRevision(conversations);
+  const dataChanged =
+    tab.searchCachedKey === baseKey &&
+    tab.searchCachedRevision !== undefined &&
+    tab.searchCachedRevision !== revision;
   queryEl.textContent = query
     ? filterCount > 0
       ? `「${query}」· 本地筛选后 ${filtered.length}/${conversations.length} 条记忆，再交给模型总结。`
@@ -1451,10 +1466,11 @@ function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = 
     ? refs
         .map((ref, refIndex) => {
           const conversation = conversations.find((item) => item.id === ref.conversationId);
+          const cardText = ref.cardSnippet ?? ref.snippet;
           // 旧索引没有 messageIndex 时才退回片段匹配；新索引由 memory.ts 精确给出。
           const hitIndex =
             ref.messageIndex ??
-            (conversation?.messages.findIndex((message) => message.content.includes(ref.snippet.slice(0, 24))) ??
+            (conversation?.messages.findIndex((message) => message.content.includes(cardText.slice(0, 24))) ??
               -1);
           const platform = conversation ? platformLabel(conversation.platform) : "本地";
           const date = conversation ? formatDate(conversation.updatedAt) : "";
@@ -1470,7 +1486,7 @@ function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = 
               <strong><span class="search-hit-bracket">[${refIndex + 1}]</span>${escapeHtml(ref.title)}</strong>
               <span class="search-hit-score">${ref.score.toFixed(2)}</span>
             </div>
-            <span class="search-hit-snippet">${highlightSnippet(ref.snippet, query)}</span>
+            <span class="search-hit-snippet">${highlightSnippet(cardText, query)}</span>
             <div class="search-hit-meta">
               <span>本地对话/记忆 · ${escapeHtml(meta)}</span>
               <span>${escapeHtml(date)}</span>
@@ -1511,8 +1527,16 @@ function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = 
     </div>`;
     return;
   }
-  // 同一 query + 同一筛选复用上次摘要：切回标签/重复刷新都不再发起付费请求。
-  if (tab.searchCachedKey === cacheKey && tab.searchCachedHtml) {
+  // 数据版本变了但筛选没变：旧摘要只标过期，不自动重算，避免后台烧 token。
+  if (dataChanged) {
+    summaryEl.innerHTML = `<div class="search-empty-block search-summary-stale">
+      <p>本地记忆已更新，旧摘要可能已经过期。</p>
+      <button class="button" type="button" data-search-resummarize>按当前记忆重新总结</button>
+    </div>`;
+    return;
+  }
+  // 同一 query + 同一筛选 + 同一数据版本才复用：切回标签/重复刷新都不再付费。
+  if (tab.searchCachedKey === baseKey && tab.searchCachedRevision === revision && tab.searchCachedHtml) {
     summaryEl.innerHTML = tab.searchCachedHtml;
     hardenCodeBlocks(summaryEl);
     return;
@@ -1544,9 +1568,11 @@ function refreshSearchPanel(tab: TabState, options: { skipSummary?: boolean } = 
       summaryEl.innerHTML = html;
       hardenCodeBlocks(summaryEl);
       tab.searchCachedQuery = query;
-      tab.searchCachedKey = cacheKey;
+      tab.searchCachedKey = baseKey;
+      tab.searchCachedRevision = revision;
       tab.searchCachedHtml = html;
-      tab.searchSummaryDirty = false;
+      // 请求飞的过程中如果又导入/新增了消息，本次摘要只对旧版本负责。
+      tab.searchSummaryDirty = conversationRevision(conversations) !== revision;
     })
     .catch((error) => {
       if (seq !== searchRequestSeq) return;
@@ -1567,6 +1593,7 @@ function openIntentSearch(query: string): void {
     // query 变了才作废缓存；同一 query 切回标签直接复用结果，不再付费请求。
     tab.searchCachedQuery = undefined;
     tab.searchCachedKey = undefined;
+  tab.searchCachedRevision = undefined;
     tab.searchCachedHtml = undefined;
     tab.searchQuery = text;
     tab.searchSummaryDirty = false;
@@ -1748,10 +1775,9 @@ function ensureDashboardPanel(): HTMLElement {
         <section class="onboarding-card" data-onboarding hidden>
           <p class="eyebrow">FIRST RUN / 三十秒开始</p>
           <h2>让本地记忆开始生长</h2>
-          <p>你的对话只保存在本机。先导入自己的历史，或加载一份内置示例记忆看看它如何工作。</p>
+          <p>你的对话只保存在本机。导入自己的历史后，洞察会按真实数据生成。</p>
           <div class="onboarding-actions">
             <button class="button primary" type="button" data-action="import-history">导入历史 JSON / ZIP</button>
-            <button class="button secondary" type="button" data-action="load-demo">加载内置示例记忆</button>
           </div>
           <span class="onboarding-foot">不联网 · 不上传 · 不需要扩展或本地服务</span>
         </section>
@@ -1854,7 +1880,7 @@ function syncScrollTopButton(panel: HTMLElement): void {
   const scroller = panel.querySelector<HTMLElement>(".conv-scroll");
   if (!button || !scroller) return;
   const fromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-  button.hidden = fromBottom <= scroller.clientHeight;
+  button.hidden = scrollTopButtonHidden({ scrollTop: scroller.scrollTop, fromBottom, viewport: scroller.clientHeight });
 }
 
 function renderConversationOutline(tab: TabState, conversation: UniversalConversation | undefined, section: HTMLElement): void {
@@ -1875,11 +1901,15 @@ function renderConversationOutline(tab: TabState, conversation: UniversalConvers
     ${userMessages.length === 0
       ? `<p class="outline-empty">还没有用户提问</p>`
       : `<div class="outline-list">${userMessages
-          .map(
-            (item, order) => `<button type="button" class="outline-item" data-outline-index="${item.index}" title="${escapeHtml(item.message.content.slice(0, 80))}">
-        <span>${String(order + 1).padStart(2, "0")}</span>${escapeHtml(item.message.content.replace(/\s+/g, " ").slice(0, 52))}
-      </button>`,
-          )
+          .map((item, order) => {
+            // 带文件的提问：大纲只显示用户输入与文件名，不把整篇附件铺进目录。
+            const label = item.message.files?.length
+              ? stripPromptFileBlocks(item.message.content) || `📄 ${item.message.files[0]?.name ?? "附件"}`
+              : item.message.content;
+            return `<button type="button" class="outline-item" data-outline-index="${item.index}" title="${escapeHtml(label.slice(0, 80))}">
+        <span>${String(order + 1).padStart(2, "0")}</span>${escapeHtml(label.replace(/\s+/g, " ").slice(0, 52))}
+      </button>`;
+          })
           .join("")}</div>`}`;
   if (userMessages.length === 0) return;
   const items = Array.from(outline.querySelectorAll<HTMLButtonElement>(".outline-item"));
@@ -2014,6 +2044,17 @@ function refreshConversationPanel(tab: TabState): void {
   }
 }
 
+/**
+ * 能力开关（联网 / OCR / 语音）改变的是输入框入口的可用态。
+ * 只重渲染设置页不够——已打开的会话要等切换才解禁，用户会以为开关没生效。
+ */
+function syncComposerGates(): void {
+  for (const tab of tabs) {
+    const element = panelState.get(tab.id)?.element;
+    if (element) composer.syncPanel(tab, element);
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* 记忆挂载 / 错误提示                                                */
 /* ------------------------------------------------------------------ */
@@ -2042,28 +2083,6 @@ function showApiError(tabId: string, error: unknown): void {
   el.innerHTML = `<span>${escapeHtml(text)}</span><span class="api-error-actions">${settingsAction}${recharge}</span>`;
   el.hidden = false;
   showToast(text);
-}
-
-async function loadDemoData(): Promise<void> {
-  if (
-    conversations.length > 0 &&
-    !(await confirmAction({
-      title: "加载示例记忆",
-      message: "当前已有本地记忆。加载内置示例记忆会追加示例对话，是否继续？",
-      confirmLabel: "继续加载",
-    }))
-  ) {
-    return;
-  }
-  const demo = createDemoConversations();
-  try {
-    await putConversations(demo);
-  } catch (error) {
-    showSaveFailure(error);
-    return;
-  }
-  await reloadConversations();
-  showToast(`已加载 ${demo.length} 条内置示例记忆`);
 }
 
 async function deleteCurrentConversation(tabId: string): Promise<void> {
@@ -2199,6 +2218,34 @@ function copyMessageAt(tabId: string, index: number): void {
     () => showToast("已复制到剪贴板"),
     () => showToast("复制失败", "error"),
   );
+}
+
+/** 把回复正文截成引用块放进输入框；只取前 500 码点，避免把整篇答案塞进去。 */
+function quoteMessageAt(tabId: string, index: number): void {
+  const tab = tabs.find((item) => item.id === tabId);
+  const conversation = tab ? getConversation(tab) : undefined;
+  const message = conversation?.messages[index];
+  if (!tab || !conversation || !message) return;
+  const section = panelState.get(tabId)?.element;
+  const contentEl = section?.querySelector<HTMLElement>(
+    `[data-message-index="${index}"] .message-content`,
+  );
+  const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
+  const selected = selection?.toString().trim() ?? "";
+  const inMessage =
+    !!selection?.anchorNode && !!contentEl?.contains(selection.anchorNode);
+  // 有选区就只引用选中的那句；否则取整条正文，最多 500 码点。
+  const text = clipQuoteText(inMessage && selected ? selected : message.content);
+  const block = buildQuoteBlock(text);
+  if (!text || !block) {
+    showToast("这条消息没有可引用的正文", "info");
+    return;
+  }
+  tab.quote = { text, messageId: message.id, title: conversation.title };
+  if (section) composer.syncPanel(tab, section);
+  section?.querySelector<HTMLTextAreaElement>("[data-composer]")?.focus();
+  selection?.removeAllRanges();
+  showToast(inMessage && selected ? "已引用选中的文字，继续输入问题" : "已引用这段回复，继续输入问题", "info");
 }
 
 /** 朗读只支持助手消息；状态在 main，操作栏只负责渲染按钮。 */
@@ -2530,18 +2577,54 @@ async function regenerateMessage(tabId: string, index: number): Promise<void> {
 
   regeneratingMessages.add(key);
   chatArea.setRegenerating(tabId, index, true);
+  const controller = new AbortController();
+  const config = activeApiConfig();
+  const thinkOn = isDeepSeekEndpoint(config.baseUrl) && modelSupportsThinking(config.model) && tab.thinking !== false;
+  let sources: WebSource[] = [];
+  let steps: ToolStep[] = [];
   let usage: TokenUsage | undefined;
+  streamingTabId = tabId;
+  activeAbort = controller;
   try {
-    const answer = await completeOnce(activeApiConfig(), context, undefined, (value) => {
-      usage = value;
-    });
-    if (!answer.trim()) throw new Error("模型没有返回内容");
+    // 就地复用这一条气泡逐字流出，而不是等整段生成完再一次性替换。
+    chatArea.beginStreamAt(tab.id, index, provider.model);
+    const result = await streamChat(
+      config,
+      context,
+      { webSearch: false, thinking: thinkOn },
+      {
+        onDelta: (text) => {
+          chatArea.appendStreamChunk(tab.id, text);
+        },
+        onSources: (value) => {
+          sources = value;
+        },
+        onSteps: (value) => {
+          steps = value;
+          chatArea.updateStreamSteps(tab.id, value);
+        },
+        onUsage: (value) => {
+          usage = value;
+        },
+      },
+      controller.signal,
+    );
+    const answer = result.content;
+    if (!answer) {
+      chatArea.finishStream(tab.id);
+      if (!chatArea.updateMessage(tab.id, index, message)) refreshConversationPanel(tab);
+      if (result.finishReason === "refusal") showToast("服务方拒绝了这次重新生成，已保留上一版回答", "error");
+      else if (result.finishReason === "content_filter") showToast("内容被安全过滤，已保留上一版回答", "error");
+      else showToast("本轮没有可显示的答复，已保留上一版回答", "info");
+      return;
+    }
+    if (result.finishReason === "length") showToast("输出达到上限，这一版回答可能不完整", "info");
     const previous = message.alternatives?.length
       ? message.alternatives
       : [{ id: `${message.id}:v1`, content: message.content, createdAt: message.createdAt, model: message.model }];
     const candidate = {
       id: uid("alt"),
-      content: answer.trim(),
+      content: answer,
       createdAt: Date.now(),
       model: provider.model,
     };
@@ -2550,12 +2633,15 @@ async function regenerateMessage(tabId: string, index: number): Promise<void> {
     message.content = candidate.content;
     message.model = message.model ?? provider.model;
     message.providerName = message.providerName ?? providerLabel(provider);
+    message.sources = sources.length ? sources : undefined;
+    message.toolSteps = steps.length ? steps : undefined;
     if (usage) {
       message.usage = usage;
       recordUsage(provider, usage);
     }
     conversation.updatedAt = Date.now();
     await putConversation(conversation);
+    chatArea.finishStream(tab.id);
     // 重新生成的落点就是这一条：单条重绘 + 头部刷新，不整段重建，
     // 否则 scrollTop 归零、视口停在首条，几十个气泡重排还会明显卡一下。
     if (!chatArea.updateMessage(tab.id, index, message)) refreshConversationPanel(tab);
@@ -2564,8 +2650,14 @@ async function regenerateMessage(tabId: string, index: number): Promise<void> {
     refreshDashboard();
     showToast(`已生成第 ${message.alternatives.length} 版回答`);
   } catch (error) {
-    showApiError(tabId, error);
+    chatArea.finishStream(tab.id);
+    // 中断或失败时把这一条还原成重说前的样子，不留半截流式气泡。
+    if (!chatArea.updateMessage(tab.id, index, message)) refreshConversationPanel(tab);
+    if (controller.signal.aborted) showToast("已停止重新生成，保留上一版回答", "info");
+    else showApiError(tabId, error);
   } finally {
+    streamingTabId = null;
+    activeAbort = null;
     regeneratingMessages.delete(key);
     chatArea.setRegenerating(tabId, index, false);
   }
@@ -2988,9 +3080,9 @@ async function refreshMobileBackupTime(): Promise<void> {
     const ts = await invoke<number | null>("get_last_backup_time");
     if (ts) {
       const d = new Date(ts * 1000);
-      el.textContent = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+      el.textContent = `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     } else {
-      el.textContent = "从未备份";
+      el.textContent = "未备份";
     }
   } catch {
     el.textContent = "读取失败";
@@ -3320,6 +3412,77 @@ function setSettingsGroup(group: string): void {
   }
 }
 
+/** 跳到某个设置项：切分组、展开折叠块、滚到中间。 */
+function jumpToSettingsEntry(group: string, anchorId: string): void {
+  setSettingsGroup(isSettingsGroup(group) ? group : "appearance");
+  const anchor = document.getElementById(anchorId);
+  if (!anchor) return;
+  const details = anchor.closest("details");
+  if (details) details.open = true;
+  requestAnimationFrame(() => anchor.scrollIntoView({ block: "center", behavior: "smooth" }));
+}
+
+/** 设置搜索：输入过滤、回车选第一项、Esc 关闭；点结果直接定位。 */
+function bindSettingsSearch(): void {
+  const root = document.getElementById("settings-search");
+  const input = document.getElementById("settings-search-input") as HTMLInputElement | null;
+  const results = document.getElementById("settings-search-results");
+  if (!root || !input || !results) return;
+  const close = (): void => {
+    results.hidden = true;
+    results.innerHTML = "";
+  };
+  const render = (): void => {
+    const query = input.value.trim();
+    if (!query) {
+      close();
+      return;
+    }
+    const entries = searchSettings(query);
+    results.hidden = false;
+    if (entries.length === 0) {
+      results.innerHTML = `<p class="settings-search-empty">没有匹配的设置项</p>`;
+      return;
+    }
+    results.innerHTML = entries
+      .map(
+        (entry) => `<button type="button" class="settings-search-item" data-settings-target="${entry.group}" data-settings-anchor="${escapeHtml(entry.anchorId)}">
+          <span class="settings-search-item-main">
+            <span class="settings-search-item-title">${escapeHtml(entry.title)}</span>
+            <span class="settings-search-item-hint">${escapeHtml(entry.hint)}</span>
+          </span>
+          <span class="settings-search-item-group">${escapeHtml(settingsGroupLabel(entry.group))}</span>
+        </button>`,
+      )
+      .join("");
+  };
+  input.addEventListener("input", render);
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      input.value = "";
+      close();
+      input.blur();
+      return;
+    }
+    if (event.key === "Enter") {
+      const first = results.querySelector<HTMLElement>(".settings-search-item");
+      if (!first) return;
+      event.preventDefault();
+      first.click();
+    }
+  });
+  results.addEventListener("click", (event) => {
+    const item = (event.target as HTMLElement).closest<HTMLElement>(".settings-search-item");
+    if (!item) return;
+    jumpToSettingsEntry(item.dataset.settingsTarget ?? "appearance", item.dataset.settingsAnchor ?? "");
+    input.value = "";
+    close();
+  });
+  document.addEventListener("click", (event) => {
+    if (!root.contains(event.target as Node)) close();
+  });
+}
+
 function renderSettingsUsage(): void {
   const el = document.getElementById("settings-usage");
   if (!el) return;
@@ -3329,10 +3492,14 @@ function renderSettingsUsage(): void {
   }
   const models = Object.entries(usageStats.models).slice(0, 5);
   const max = Math.max(1, ...models.map(([, count]) => count));
+  const hitRate = cacheHitRate(usageStats);
+  const savedTokens = equivalentSavedTokens(usageStats);
   el.innerHTML = `
     <div class="settings-kv"><span>累计请求</span><strong>${usageStats.requests}</strong></div>
     <div class="settings-kv"><span>Prompt tokens</span><strong>${formatCompactNumber(usageStats.promptTokens)}</strong></div>
     <div class="settings-kv"><span>Completion tokens</span><strong>${formatCompactNumber(usageStats.completionTokens)}</strong></div>
+    <div class="settings-kv"><span>缓存命中率</span><strong>${hitRate === null ? "—" : `${Math.round(hitRate * 100)}%`}</strong></div>
+    <div class="settings-kv"><span>等价省下</span><strong>${hitRate === null ? "—" : `${formatCompactNumber(savedTokens)} tokens`}</strong></div>
     <div class="settings-usage-models">
       ${models
         .map(
@@ -3364,8 +3531,10 @@ function renderCapabilitySettings(): void {
           ? settings.capabilities.ocr
           : key === "asr"
             ? settings.capabilities.asr
-            : false;
-    const known = key === "webSearch" || key === "ocr" || key === "asr";
+            : key === "autoSummary"
+              ? settings.capabilities.autoSummary
+              : false;
+    const known = key === "webSearch" || key === "ocr" || key === "asr" || key === "autoSummary";
     button.classList.toggle("is-on", known && on);
     button.setAttribute("aria-checked", String(known && on));
     const label = button.querySelector<HTMLElement>("[data-capability-label]");
@@ -3441,14 +3610,16 @@ async function refreshMobileLicense(): Promise<void> {
 async function refreshMobileStorageInfo(): Promise<void> {
   const pathEl = document.getElementById("mobile-storage-path");
   const countEl = document.getElementById("mobile-index-count");
+  const conversationsEl = document.getElementById("mobile-stat-conversations");
   if (pathEl) {
     if (!isTauriRuntime()) {
-      pathEl.textContent = "IndexedDB · 本机浏览器";
+      pathEl.textContent = "浏览器本地存储";
     } else {
       try {
         const { invoke } = await import("@tauri-apps/api/core");
         const info = await invoke<{ path: string }>("get_storage_info");
         pathEl.textContent = info.path;
+        pathEl.title = info.path;
       } catch {
         pathEl.textContent = "无法读取数据目录";
       }
@@ -3456,8 +3627,9 @@ async function refreshMobileStorageInfo(): Promise<void> {
   }
   if (countEl) {
     const nodes = conversations.reduce((total, conversation) => total + conversation.messages.length, 0);
-    countEl.textContent = `已索引 ${nodes} 条交互记忆节点`;
+    countEl.textContent = String(nodes);
   }
+  if (conversationsEl) conversationsEl.textContent = String(conversations.length);
 }
 
 /** 移动端「本地数据」卡片：图片占用空间 + 未引用图片数量。 */
@@ -3471,13 +3643,11 @@ async function refreshMobileAttachmentStats(): Promise<void> {
       (sum, item) => sum + conversationAttachmentBytes(item),
       0,
     );
-    const unreferenced = await listUnreferencedAttachmentKeys();
+    const inventory = await inspectUnreferencedAttachments();
     if (sizeEl) sizeEl.textContent = formatBytes(bytes);
     if (statsEl) {
       statsEl.textContent =
-        unreferenced.length > 0
-          ? `发现 ${unreferenced.length} 张未引用图片，可清理`
-          : "图片附件均在对话中使用中";
+        inventory.count > 0 ? `${inventorySummaryText(inventory)}，可清理` : "图片附件均在对话中使用中";
     }
   } catch {
     if (statsEl) statsEl.textContent = "无法统计图片占用";
@@ -3960,32 +4130,91 @@ async function renderTrashList(): Promise<void> {
     .join("");
 }
 
-/** 设置页「本地图片附件」提示：当前有多少张图片已没有对话引用。 */
+/** 设置页「本地图片附件」提示：分类、条数与占用。 */
 async function refreshAttachmentStats(): Promise<void> {
   const el = document.getElementById("attachment-stats");
+  const copy = document.getElementById("copy-attachment-list") as HTMLButtonElement | null;
   if (!el) return;
   try {
-    const keys = await listUnreferencedAttachmentKeys();
-    el.textContent = keys.length > 0 ? `发现 ${keys.length} 张未引用图片` : "没有未引用图片";
+    const inventory = await inspectUnreferencedAttachments();
+    el.textContent = inventorySummaryText(inventory);
+    if (copy) copy.disabled = inventory.count === 0;
   } catch {
     el.textContent = "";
   }
 }
 
-/** 维护项：清理重复导入/删除后残留在附件库里的旧图片。 */
+let lastAttachmentAudit: AttachmentAudit | null = null;
+
+/** 只读扫描：未引用 / 仅回收站引用 / 记录缺失；不删除、不改库。 */
+async function scanAttachmentHealth(): Promise<void> {
+  const el = document.getElementById("attachment-audit-stats");
+  const copy = document.getElementById("copy-attachment-audit") as HTMLButtonElement | null;
+  const button = document.getElementById("scan-attachment-health") as HTMLButtonElement | null;
+  if (!el) return;
+  if (button) button.disabled = true;
+  el.textContent = "正在扫描…";
+  try {
+    lastAttachmentAudit = await inspectAttachmentHealth();
+    el.textContent = auditSummaryText(lastAttachmentAudit);
+    if (copy) copy.disabled = lastAttachmentAudit.orphan.length + lastAttachmentAudit.trashOnly.length + lastAttachmentAudit.missing.length === 0;
+  } catch (error) {
+    lastAttachmentAudit = null;
+    el.textContent = `扫描失败：${error instanceof Error ? error.message : String(error)}`;
+    if (copy) copy.disabled = true;
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+/** 复制只读扫描清单：类别 + key + 引用方。 */
+async function copyAttachmentAudit(): Promise<void> {
+  if (!lastAttachmentAudit) {
+    showToast("先扫描一次附件引用，再复制清单", "info");
+    return;
+  }
+  try {
+    const text = auditListText(lastAttachmentAudit);
+    if (!text) {
+      showToast("没有需要复制的异常附件", "info");
+      return;
+    }
+    await navigator.clipboard.writeText(text);
+    showToast("已复制附件引用扫描清单");
+  } catch (error) {
+    showToast(`复制失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** 复制盘点清单：一行一个附件，带原始字节数，便于删除前核对。 */
+async function copyAttachmentInventory(): Promise<void> {  try {
+    const inventory = await inspectUnreferencedAttachments();
+    if (inventory.count === 0) {
+      showToast("没有未引用的附件可复制", "info");
+      return;
+    }
+    const text = inventoryListText(inventory);
+    await navigator.clipboard.writeText(text);
+    showToast(`已复制 ${inventory.count} 条附件清单`);
+  } catch (error) {
+    showToast(`复制失败：${error instanceof Error ? error.message : String(error)}`, "error");
+  }
+}
+
+/** 维护项：清理重复导入/删除后残留在附件库里的旧附件。 */
 async function cleanupUnreferencedAttachments(): Promise<void> {
   try {
-    const keys = await listUnreferencedAttachmentKeys();
-    if (keys.length === 0) {
-      showToast("没有发现未引用的图片", "info");
+    const inventory = await inspectUnreferencedAttachments();
+    if (inventory.count === 0) {
+      showToast("没有发现未引用的附件", "info");
       await refreshAttachmentStats();
       await refreshMobileAttachmentStats();
       return;
     }
     if (
       !(await confirmAction({
-        title: "清理未引用图片",
-        message: `发现 ${keys.length} 张已没有对话引用的图片，清理后无法恢复。`,
+        title: "清理未引用附件",
+        message: `发现 ${inventorySummaryText(inventory)}。\n清理后无法恢复，建议先「复制清单」核对。`,
         confirmLabel: "立即清理",
         danger: true,
       }))
@@ -3993,7 +4222,7 @@ async function cleanupUnreferencedAttachments(): Promise<void> {
       return;
     }
     const removed = await purgeUnreferencedAttachments();
-    showToast(`已清理 ${removed} 张未引用图片`);
+    showToast(`已清理 ${removed} 个未引用附件`);
     await refreshAttachmentStats();
     await refreshMobileAttachmentStats();
   } catch (error) {
@@ -4079,6 +4308,9 @@ async function reloadConversations(render = true): Promise<void> {
   if (render) {
     sidebar.renderList();
     refreshDashboard();
+    // 移动端首页是独立列表（抽屉里的历史不是它）；导入/删除/恢复后不重绘就一直是旧列表，
+    // 得切页或杀进程才刷新——用户会以为「导入的对话没进来」。
+    if (isMobileLayout()) renderMobileHome();
   }
   updateMobileEmptyState();
 }
@@ -4116,6 +4348,7 @@ function bindEvents(): void {
   document.querySelectorAll<HTMLElement>("[data-mobile-settings-group-target]").forEach((button) => {
     button.addEventListener("click", () => setSettingsGroup(button.dataset.mobileSettingsGroupTarget ?? "appearance"));
   });
+  bindSettingsSearch();
   providerList.addEventListener("click", (event) => {
     if ((event.target as HTMLElement).closest("[data-provider-add]")) openProviderEditor();
   });
@@ -4172,6 +4405,9 @@ function bindEvents(): void {
   // 回收站
   document.getElementById("open-trash")?.addEventListener("click", () => void openTrash());
   document.getElementById("cleanup-attachments")?.addEventListener("click", () => void cleanupUnreferencedAttachments());
+  document.getElementById("copy-attachment-list")?.addEventListener("click", () => void copyAttachmentInventory());
+  document.getElementById("scan-attachment-health")?.addEventListener("click", () => void scanAttachmentHealth());
+  document.getElementById("copy-attachment-audit")?.addEventListener("click", () => void copyAttachmentAudit());
   document.getElementById("selection-delete")?.addEventListener("click", () => void moveSelectedToTrash());
   // 通用确认弹窗
   document.getElementById("confirm-ok")?.addEventListener("click", () => settleConfirm(true));
@@ -4179,6 +4415,18 @@ function bindEvents(): void {
   confirmModal?.addEventListener("click", (event) => {
     if (event.target === confirmModal) settleConfirm(false);
   });
+  // 来源卡站点图标：CDN 图标可能 404，加载失败时退回「首字」占位。
+  // CSP 禁内联 onerror，只能靠捕获阶段的 error 监听（img 的 error 不冒泡）。
+  document.addEventListener(
+    "error",
+    (event) => {
+      const target = event.target;
+      if (target instanceof HTMLImageElement && target.classList.contains("message-source-icon-img")) {
+        target.closest(".message-source-icon")?.classList.add("is-missing");
+      }
+    },
+    true
+  );
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && confirmResolve) {
       // 只关闭确认框，不要让后续的 Esc 处理（例如关闭设置）也执行。
@@ -4361,16 +4609,34 @@ function bindEvents(): void {
   // 所以必须挂在 document 上，否则移动端点了没有反应。
   document.addEventListener("click", (event) => {
     const button = (event.target as HTMLElement | null)?.closest<HTMLElement>(
-      '[data-action="toggle-capability"], [data-action="toggle-auto-read"]',
+      '[data-action="toggle-capability"], [data-action="toggle-auto-read"], [data-action="summarize-now"]',
     );
     if (!button) return;
     const action = button.dataset.action;
+    if (action === "summarize-now") {
+      const activeTab = getActiveTab();
+      const target =
+        activeTab.kind === "conversation" && getConversation(activeTab)
+          ? activeTab
+          : [...tabs].reverse().find((tab) => tab.kind === "conversation" && getConversation(tab));
+      if (!target) {
+        showToast("当前没有可摘要的对话", "info");
+        return;
+      }
+      void composer.summarize(target.id, { force: true });
+      return;
+    }
     if (action === "toggle-capability") {
       const capability = button.dataset.capability;
+      // 开关变了，输入框里的麦克风/联网/插图入口要立刻跟着变，不然得切一次会话才生效。
+      const afterToggle = (): void => {
+        syncComposerGates();
+      };
       if (capability === "webSearch") {
         settings.capabilities.webSearch = !settings.capabilities.webSearch;
         saveSettings();
         renderCapabilitySettings();
+        afterToggle();
         const activeSearch = tabs.find((tab) => tab.kind === "search");
         if (activeSearch) {
           activeSearch.searchWebQuery = "";
@@ -4387,13 +4653,26 @@ function bindEvents(): void {
         settings.capabilities.ocr = !settings.capabilities.ocr;
         saveSettings();
         renderCapabilitySettings();
+        afterToggle();
         showToast(settings.capabilities.ocr ? "已开启文档 OCR" : "已关闭文档 OCR", "info");
       }
       if (capability === "asr") {
         settings.capabilities.asr = !settings.capabilities.asr;
         saveSettings();
         renderCapabilitySettings();
+        afterToggle();
         showToast(settings.capabilities.asr ? "已开启语音输入" : "已关闭语音输入", "info");
+      }
+      if (capability === "autoSummary") {
+        settings.capabilities.autoSummary = !settings.capabilities.autoSummary;
+        saveSettings();
+        renderCapabilitySettings();
+        showToast(
+          settings.capabilities.autoSummary
+            ? "已开启自动摘要：达到 12 条或 6000 字后生成一次"
+            : "已关闭自动摘要；仍可用 /compact 手动生成",
+          "info",
+        );
       }
     }
     if (action === "toggle-auto-read") {
@@ -4880,7 +5159,6 @@ function bindEvents(): void {
       setMobileView("conversation");
     }
     if (action === "import-history") fileInput.click();
-    if (action === "load-demo") void loadDemoData();
     if (action === "open-settings") openSettings();
     if (action === "reset-appearance") resetAppearance();
     if (action === "toggle-export-menu") {
@@ -4912,7 +5190,7 @@ function bindEvents(): void {
     if (action === "toggle-web") composer.toggleWeb(active);
     if (action === "delete-conversation") void deleteCurrentConversation(active.id);
     if (action === "send") {
-      void composer.send(active.id);
+      composer.sendOrQueue(active.id);
     }
     if (action === "stop") composer.stop();
     const memoryRef = target.closest<HTMLElement>("[data-memory-conversation]");
@@ -5187,6 +5465,13 @@ function setMobileView(view: MobileView): void {
   app.dataset.mobileView = view;
   const home = document.getElementById("mobile-home");
   if (home) home.hidden = view !== "chats";
+  // 二级页是各自独立的 `hidden` 开关，只靠 open/close 成对调用很容易漏：
+  // 从首页列表点开对话走的是 setActiveTab → setMobileView("conversation")，
+  // 统计页不会被关，手机上表现为「对话气泡浮在统计页上」。
+  const insightsPage = document.getElementById("mobile-insights");
+  if (insightsPage && view !== "insights") insightsPage.hidden = true;
+  const settingsPage = document.getElementById("mobile-settings");
+  if (settingsPage && view !== "settings") settingsPage.hidden = true;
   document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((button) => {
     const tabName = view === "settings" ? "settings" : view === "insights" ? "insights" : "chats";
     button.classList.toggle("is-active", button.dataset.mobileTab === tabName);
@@ -6233,7 +6518,11 @@ async function boot(): Promise<void> {
         if (purged > 0) console.log(`自动清理回收站：已永久删除 ${purged} 条过期对话`);
       });
       await bootStep("加载对话", async () => {
+        const interrupted = await markInterruptedStreams().catch(() => 0);
         await reloadConversations(false);
+        if (interrupted > 0) {
+          showToast(`上次有 ${interrupted} 条回答生成到一半，已保留写出的部分`, "info");
+        }
       });
       await bootStep("迁移旧数据", async () => {
         await migrateLegacyIndexedDatabase();

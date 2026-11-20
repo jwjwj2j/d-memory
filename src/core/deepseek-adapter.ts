@@ -140,7 +140,20 @@ function collectSources(value: unknown): MessageSource[] {
     if (!isRecord(item)) continue;
     const url = firstString(item.url, item.link, item.source_url);
     if (!url) continue;
-    sources.push({ url, title: firstString(item.title, item.name, item.site_name) || url });
+    // 官方载荷除了标题还带站点名/图标/摘要/发布时间；此前只留 title+url，
+    // 卡片就只能显示首字、也没有摘要，看起来像「来源信息缺一半」。
+    const site = firstString(item.site_name, item.site, item.sitename);
+    const siteIcon = firstString(item.site_icon, item.icon, item.favicon);
+    const snippet = firstString(item.snippet, item.summary, item.description, item.content);
+    const publishedAt = firstString(item.published_at, item.publish_time, item.date);
+    sources.push({
+      url,
+      title: firstString(item.title, item.name, item.site_name) || url,
+      ...(site ? { site } : {}),
+      ...(siteIcon ? { siteIcon } : {}),
+      ...(snippet ? { snippet } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
+    });
   }
   return sources;
 }
@@ -156,10 +169,16 @@ function collectAttachments(value: unknown): MessageAttachment[] {
     const size = typeof rawSize === "number" && Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : undefined;
     // export_path 指向 ZIP 里的原始文件（chat_sessions/<id>_files/...），导入图片时靠它取字节。
     const path = firstString(item.export_path, item.path, item.file_path);
+    const fileId = firstString(item.file_id, item.fileId, item.id);
+    const fileType = firstString(item.file_type, item.mime);
     attachments.push({
       name,
       ...(size === undefined ? {} : { size }),
       ...(path ? { path } : {}),
+      ...(fileId ? { fileId } : {}),
+      ...(fileType
+        ? { mime: fileType, ...(fileType.startsWith("image/") ? { kind: "image" as const } : {}) }
+        : {}),
     });
   }
   return attachments;

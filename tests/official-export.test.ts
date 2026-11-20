@@ -196,7 +196,8 @@ describe("parseOfficialExport", () => {
 
     const messages = parseOfficialExport(raw).conversations[0].messages;
     expect(messages).toHaveLength(2);
-    expect(messages[0].attachments).toEqual([{ name: "报告.pdf", size: 2048 }]);
+    // file_id 必须留在附件上：ZIP 里图片可能按 id 命名，导入原图时靠它兜底定位。
+    expect(messages[0].attachments).toEqual([{ name: "报告.pdf", size: 2048, fileId: "f1" }]);
     expect(messages[1].sources).toEqual([{ title: "示例 A", url: "https://example.com/a" }]);
 
     const markdown = formatAsMarkdown(parseOfficialExport(raw).conversations[0]);

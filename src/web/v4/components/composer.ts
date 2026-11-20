@@ -5,19 +5,44 @@
  * 所有应用状态都通过 host 访问，模块内不保存任何全局变量，便于后续独立测试。
  */
 import { escapeHtml } from "../../html";
-import { compactMessagesToContext, completeOnce, normalizeMessageRoles, streamChat, type ChatContentPart, type ChatMessage } from "../api";
+import { completeOnce, messageTerminalFor, streamChat, type ChatContentPart, type ChatMessage } from "../api";
+import { composeRequestMessages } from "../request-context";
+import { buildQuoteBlock } from "../quote";
 import { deleteAttachments, putAttachment } from "../db";
-import { putConversation } from "../data";
+import { deleteConversation as deleteConversationDb, putConversation } from "../data";
 import { MAX_IMAGE_BYTES, MAX_MESSAGE_IMAGES, imageGateText, type ImageGateReason } from "../image-gating";
 import { buildMemorySystemPrompt, retrieveMemory } from "../memory";
+import {
+  applySummary,
+  buildSummaryInsertion,
+  buildSummaryPrompt,
+  latestValidSummary,
+  planSummary,
+} from "../summary";
 import { asrErrorText, AsrError, transcribeAudio } from "../asr";
 import { buildOcrContent } from "../ocr-layout";
-import { normalizeRecording, VOICE_MAX_SECONDS, VOICE_MIN_SECONDS, VOICE_SILENCE_RMS, voicePermissionText } from "../voice";
+import { parseSlashCommand, slashHelpText } from "../slash-commands";
+import { dequeueSend, enqueueSend, promoteQueuedSend, removeQueuedSend } from "../queue";
+import {
+  normalizeRecording,
+  VOICE_MAX_SECONDS,
+  VOICE_MIN_SECONDS,
+  VOICE_SILENCE_RMS,
+  voicePermissionText,
+} from "../voice";
 import { ocrDocument, ocrErrorText, OcrError, type OcrErrorReason, inspectOcrFile, isOcrCandidate, ocrPreflightText } from "../ocr";
 import { classifyFile, extractFileText, FileExtractError, SUPPORTED_FILE_HINT } from "../file-extract";
+import {
+  clipFileText,
+  composePromptWithFiles,
+  MAX_PENDING_FILES,
+  MAX_TOTAL_FILE_CHARS,
+  pendingFileMeta,
+} from "../attached-files";
 import type {
   ApiConfig,
   MemoryReference,
+  PendingFile,
   PendingImage,
   ProviderConfig,
   TabState,
@@ -84,6 +109,13 @@ export interface ComposerHost {
   ocrGateReason(): "ok" | "provider" | "capability";
   /** 语音输入入口状态；官方地址 + 设置开关。 */
   asrGateReason(): "ok" | "provider" | "capability";
+  /** 自动滚动摘要开关；关闭时只允许手动 /compact。 */
+  autoSummaryEnabled(): boolean;
+  /** 斜杠命令的落点：全部复用既有动作，不新增业务逻辑。 */
+  startNewConversation(): void;
+  openSearchQuery(query: string): void;
+  exportActiveConversation(format: "json" | "markdown" | "word"): void;
+  focusModelSwitcher(tabId: string): void;
 }
 
 export interface ComposerApi {
@@ -96,6 +128,12 @@ export interface ComposerApi {
   /** 绑定输入框的输入与回车发送（在 panelsEl 上做一次委托）。 */
   bindPanelEvents(root: HTMLElement): void;
   send(tabId: string): Promise<void>;
+  /** 输出触顶后从已写内容接着生成；只更新指定回答。 */
+  continueMessage(tabId: string, index: number): Promise<void>;
+  /** 生成中入队，空闲时直接发送。 */
+  sendOrQueue(tabId: string): void;
+  /** 生成较早对话摘要；force 对应 /compact，自动触发时 force=false。 */
+  summarize(tabId: string, options?: { force?: boolean; silent?: boolean }): Promise<boolean>;
   stop(): void;
   /** 会话级深度思考开关；不写入全局设置，切标签各自保留。 */
   toggleThinking(tab: TabState): void;
@@ -138,6 +176,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
   }
   let voiceSession: VoiceSession | null = null;
   let voicePermissionDenied = false;
+  /** 正在生成摘要的会话 id，避免自动与手动同时打两次模型。 */
+  const summarizing = new Set<string>();
+  let voiceGlobalCleanup: (() => void) | null = null;
   let lastVoice: { blob: Blob; tabId: string } | null = null;
   let asrAbort: AbortController | null = null;
   const voiceTimers = new Map<string, number>();
@@ -156,8 +197,13 @@ export function createComposer(host: ComposerHost): ComposerApi {
   function renderMarkup(tabId: string): string {
     return `<div class="composer-wrap">
       <div class="api-error" data-api-error hidden></div>
+      <div class="composer-queue" data-composer-queue hidden></div>
       <div class="composer-shell">
         <div class="composer">
+        <div class="composer-quote" data-composer-quote hidden>
+          <div class="composer-quote-head"><span>引用</span><button type="button" class="text-button" data-action="clear-quote">移除</button></div>
+          <div class="composer-quote-text" data-composer-quote-text></div>
+        </div>
         <div class="composer-attachments" data-composer-attachments hidden></div>
         <textarea class="composer-input" data-composer rows="1" placeholder="继续这段记忆，或直接问一个问题…"></textarea>
         <div class="composer-inline-hints">
@@ -174,9 +220,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18a15 15 0 0 1 0-18"/></svg>
               <span class="web-label">联网</span>
             </button>
-            <button type="button" class="voice-toggle" data-action="toggle-voice" title="按住说话，转成文字" aria-label="语音输入">
+            ${host.isMobileLayout() ? `<button type="button" class="voice-toggle" data-action="toggle-voice" title="按住说话，转成文字" aria-label="语音输入">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/></svg>
-            </button>
+            </button>` : ""}
             <div class="attach-wrap">
               <button type="button" class="attach-toggle" data-action="toggle-attach" title="添加图片或文件" aria-label="添加图片或文件" aria-expanded="false">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -196,8 +242,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
             <input type="file" accept=".txt,.text,.md,.markdown,.mdx,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.toml,.ini,.cfg,.conf,.log,.srt,.vtt,.tex,.sql,.sh,.ps1,.py,.js,.ts,.tsx,.jsx,.java,.kt,.go,.rs,.c,.h,.cpp,.hpp,.cs,.php,.rb,.swift,.lua,.dart,.vue,.html,.htm,.svg,.rtf,.eml,.ics,.vcf,.docx,.xlsx,.pptx,.odt,.ods,.odp,.pdf,.epub,.doc,.xls,.ppt,.wps,.et,.dps,.png,.jpg,.jpeg,.webp,.gif,.bmp,.tif,.tiff,.heic,.avif" multiple hidden data-file-input />
           </div>
           <div class="composer-toolbar-right">
-            <button type="button" class="text-button voice-retry" data-action="retry-asr" hidden>重试转写</button>
-            <button type="button" class="text-button voice-organize" data-action="organize-transcript" hidden>整理成要点</button>
+            ${host.isMobileLayout() ? `<button type="button" class="text-button voice-retry" data-action="retry-asr" hidden>重试转写</button>
+            <button type="button" class="text-button voice-organize" data-action="organize-transcript" hidden>整理成要点</button>` : ""}
             <span data-stream-status class="composer-status">Enter 发送 · Shift+Enter 换行</span>
             <button class="send-button" type="button" data-action="send" data-tab="${escapeHtml(tabId)}" title="发送" aria-label="发送">
               <span class="send-key" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></span>
@@ -263,12 +309,22 @@ export function createComposer(host: ComposerHost): ComposerApi {
     return new Blob([bytes], { type: mime });
   }
 
+  function renderQuote(tab: TabState, section: HTMLElement): void {
+    const wrap = section.querySelector<HTMLElement>("[data-composer-quote]");
+    const body = section.querySelector<HTMLElement>("[data-composer-quote-text]");
+    if (!wrap || !body) return;
+    wrap.hidden = !tab.quote;
+    body.textContent = tab.quote?.text ?? "";
+    body.title = tab.quote?.title ? `引自《${tab.quote.title}》` : "引自当前对话";
+  }
+
   function renderAttachmentStrip(tab: TabState, section: HTMLElement): void {
     const strip = section.querySelector<HTMLElement>("[data-composer-attachments]");
     if (!strip) return;
     const images = tab.pendingImages ?? [];
-    strip.hidden = images.length === 0;
-    strip.innerHTML = images
+    const files = tab.pendingFiles ?? [];
+    strip.hidden = images.length === 0 && files.length === 0;
+    const imageHtml = images
       .map(
         (image, index) => `<div class="composer-attachment">
           <img src="${image.dataUrl}" alt="${escapeHtml(image.name)}" />
@@ -276,6 +332,19 @@ export function createComposer(host: ComposerHost): ComposerApi {
         </div>`,
       )
       .join("");
+    const fileHtml = files
+      .map(
+        (file, index) => `<div class="composer-file" title="${escapeHtml(file.name)}">
+          <span class="composer-file-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span>
+          <span class="composer-file-body">
+            <span class="composer-file-name">${escapeHtml(file.name)}</span>
+            <span class="composer-file-meta">${escapeHtml(pendingFileMeta(file))}</span>
+          </span>
+          <button type="button" class="composer-file-remove" data-action="remove-file" data-file-index="${index}" title="移除这个文件" aria-label="移除 ${escapeHtml(file.name)}">×</button>
+        </div>`,
+      )
+      .join("");
+    strip.innerHTML = imageHtml + fileHtml;
   }
 
   function syncPanel(tab: TabState, section: HTMLElement): void {
@@ -313,8 +382,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
       imageEntry.disabled = gate !== "ok";
       imageEntry.title = imageGateText(gate);
     }
-    // 语音入口：官方地址 + asr 开关；录音中显示红点态。
+    // 语音入口：官方地址 + asr 开关；录音中显示红点态。语音输入只在手机端提供。
     const voiceEntry = section.querySelector<HTMLButtonElement>('[data-action="toggle-voice"]');
+    if (voiceEntry && !host.isMobileLayout()) voiceEntry.remove();
     if (voiceEntry) {
       const gate = host.asrGateReason();
       voiceEntry.disabled = gate !== "ok";
@@ -332,6 +402,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
     if (retryButton) retryButton.hidden = !lastVoice || lastVoice.tabId !== tab.id;
     const organizeButton = section.querySelector<HTMLButtonElement>('[data-action="organize-transcript"]');
     if (organizeButton) organizeButton.hidden = !(tab.inputDraft ?? "").trim();
+    renderQuote(tab, section);
     renderAttachmentStrip(tab, section);
 
     // 联网开关：非官方地址灰显并说明原因，不假装能开。
@@ -349,13 +420,14 @@ export function createComposer(host: ComposerHost): ComposerApi {
         : "仅 DeepSeek 官方地址支持联网搜索";
     }
 
+    renderQueue(tab, section);
     if (!input) return;
     const streaming = host.streamingTabId() === tab.id;
     if (tab.inputDraft && input.value !== tab.inputDraft && !streaming) {
       input.value = tab.inputDraft;
     }
     autoGrow(input);
-    input.disabled = streaming;
+    input.disabled = false;
   }
 
   function updateStreamingUi(tabId: string, streaming: boolean, status = ""): void {
@@ -365,10 +437,40 @@ export function createComposer(host: ComposerHost): ComposerApi {
     const stopButton = section.querySelector<HTMLButtonElement>('[data-action="stop"]');
     const input = section.querySelector<HTMLTextAreaElement>("[data-composer]");
     const statusEl = section.querySelector<HTMLElement>("[data-stream-status]");
-    if (sendButton) sendButton.hidden = streaming;
+    if (sendButton) {
+      sendButton.hidden = false;
+      sendButton.title = streaming ? "加入队列" : "发送";
+      sendButton.setAttribute("aria-label", streaming ? "加入队列" : "发送");
+    }
     if (stopButton) stopButton.hidden = !streaming;
-    if (input) input.disabled = streaming;
-    if (statusEl) statusEl.textContent = status || (streaming ? "正在生成…" : "Enter 发送 · Shift+Enter 换行");
+    if (input) input.disabled = false;
+    if (statusEl) {
+      statusEl.textContent =
+        status || (streaming ? "正在生成 · Enter 排队，Ctrl+Enter 插话" : "Enter 发送 · Shift+Enter 换行");
+    }
+  }
+
+  /** 队列条：只在有排队消息时显示；按钮带 queue id，避免和消息 id 混淆。 */
+  function renderQueue(tab: TabState, section: HTMLElement): void {
+    const el = section.querySelector<HTMLElement>("[data-composer-queue]");
+    if (!el) return;
+    const queue = tab.queue ?? [];
+    el.hidden = queue.length === 0;
+    if (queue.length === 0) {
+      el.innerHTML = "";
+      return;
+    }
+    el.innerHTML = queue
+      .map((item, index) => {
+        const preview = item.text.length > 60 ? `${item.text.slice(0, 60)}…` : item.text;
+        return `<div class="composer-queue-item">
+          <span class="composer-queue-index">${index + 1}</span>
+          <span class="composer-queue-text" title="${escapeHtml(item.text)}">${escapeHtml(preview)}</span>
+          <button type="button" class="composer-queue-action" data-action="queue-promote" data-tab="${escapeHtml(tab.id)}" data-queue-id="${escapeHtml(item.id)}">立即发送</button>
+          <button type="button" class="composer-queue-action" data-action="queue-drop" data-tab="${escapeHtml(tab.id)}" data-queue-id="${escapeHtml(item.id)}">撤回</button>
+        </div>`;
+      })
+      .join("");
   }
 
   async function addImages(files: File[], tab: TabState, section: HTMLElement): Promise<void> {
@@ -409,17 +511,38 @@ export function createComposer(host: ComposerHost): ComposerApi {
     renderAttachmentStrip(tab, section);
   }
 
-  /** 把解出来的正文塞进输入框；正文太长时只带前 20000 字并说明。 */
-  function fillFromFile(file: File, text: string, tab: TabState, section: HTMLElement): void {
-    const input = section.querySelector<HTMLTextAreaElement>("[data-composer]");
-    if (!input) return;
-    const clipped = text.slice(0, 20_000);
-    input.value = input.value.trim() ? `${input.value.trim()}\n\n${clipped}` : clipped;
-    tab.inputDraft = input.value;
-    autoGrow(input);
-    input.focus();
+  /**
+   * 文本文件不再灌进输入框：进附件区，发送时随正文一起给模型。
+   * 这样输入框不会被几万字撑到半屏，正文也不会在编辑时被误删。
+   */
+  function addPendingFile(file: File, raw: string, tab: TabState, section: HTMLElement): void {
+    const files = [...(tab.pendingFiles ?? [])];
+    if (files.length >= MAX_PENDING_FILES) {
+      host.showToast(`一条消息最多带 ${MAX_PENDING_FILES} 个文件`, "info");
+      return;
+    }
+    const clipped = clipFileText(raw);
+    if (!clipped.text.trim()) {
+      host.showToast(`${file.name} 里没有可直接读取的文字`, "error");
+      return;
+    }
+    const total = files.reduce((sum, item) => sum + item.text.length, 0);
+    if (total + clipped.text.length > MAX_TOTAL_FILE_CHARS) {
+      host.showToast(`文件合计超过 ${MAX_TOTAL_FILE_CHARS.toLocaleString("zh-CN")} 字，请分次发送`, "error");
+      return;
+    }
+    files.push({
+      key: host.uid("file"),
+      name: file.name,
+      size: file.size,
+      text: clipped.text,
+      clipped: clipped.clipped,
+      chars: clipped.chars,
+    });
+    tab.pendingFiles = files;
+    renderAttachmentStrip(tab, section);
     host.showToast(
-      text.length > 20_000 ? `已导入 ${file.name} 前 20000 字` : `已导入 ${file.name}`,
+      clipped.clipped ? `已添加 ${file.name}（超出上限，只带前 20000 字）` : `已添加 ${file.name}，发送时一并给模型`,
     );
   }
 
@@ -441,7 +564,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
     try {
       const result = await extractFileText(file);
       if (result.text?.trim()) {
-        fillFromFile(file, result.text, tab, section);
+        addPendingFile(file, result.text, tab, section);
         return;
       }
     } catch (error) {
@@ -634,6 +757,148 @@ export function createComposer(host: ComposerHost): ComposerApi {
     if (status) status.textContent = text;
   }
 
+  /* ---------------------------- 长按录音浮层 ---------------------------- */
+
+  interface VoiceOverlay {
+    root: HTMLElement;
+    canvas: HTMLCanvasElement;
+    timer: HTMLElement;
+    hint: HTMLElement;
+    state: "recording" | "transcribing";
+  }
+
+  let voiceOverlay: VoiceOverlay | null = null;
+  let waveFrame = 0;
+  let analyser: AnalyserNode | null = null;
+  let waveContext: AudioContext | null = null;
+  let waveColor = "";
+
+  function ensureVoiceOverlay(): VoiceOverlay {
+    if (voiceOverlay) return voiceOverlay;
+    const root = document.createElement("div");
+    root.className = "voice-overlay";
+    root.hidden = true;
+    root.setAttribute("aria-hidden", "true");
+    root.innerHTML = `
+      <div class="voice-overlay-panel" role="dialog" aria-modal="true" aria-label="语音输入">
+        <p class="voice-overlay-kicker">语音输入</p>
+        <canvas class="voice-wave" data-voice-wave aria-hidden="true"></canvas>
+        <p class="voice-overlay-timer" data-voice-timer>0.0s</p>
+        <p class="voice-overlay-hint" data-voice-hint>松开发送，转成文字后可直接编辑</p>
+      </div>`;
+    document.body.append(root);
+    voiceOverlay = {
+      root,
+      canvas: root.querySelector<HTMLCanvasElement>("[data-voice-wave]")!,
+      timer: root.querySelector<HTMLElement>("[data-voice-timer]")!,
+      hint: root.querySelector<HTMLElement>("[data-voice-hint]")!,
+      state: "recording",
+    };
+    return voiceOverlay;
+  }
+
+  /** 示波器曲线：时域采样直接画成一条左右跑动的波浪线，比等高的柱状更像「在听」。 */
+  function drawWave(samples: Uint8Array): void {
+    const overlay = voiceOverlay;
+    if (!overlay) return;
+    const canvas = overlay.canvas;
+    const context = canvas.getContext("2d");
+    if (!context) return;
+    const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+    const cssWidth = canvas.clientWidth || 320;
+    const cssHeight = canvas.clientHeight || 96;
+    const pixelWidth = Math.round(cssWidth * dpr);
+    const pixelHeight = Math.round(cssHeight * dpr);
+    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+      canvas.width = pixelWidth;
+      canvas.height = pixelHeight;
+    }
+    context.setTransform(dpr, 0, 0, dpr, 0, 0);
+    context.clearRect(0, 0, cssWidth, cssHeight);
+    if (!waveColor) {
+      waveColor = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim() || "#4D6BFE";
+    }
+    const mid = cssHeight / 2;
+    const amplitude = mid - 6;
+    context.lineWidth = 2;
+    context.lineJoin = "round";
+    context.strokeStyle = waveColor;
+    context.beginPath();
+    // 采样比像素多，横向按像素取最近的样本，画出来就是连续的波浪而不是锯齿柱。
+    for (let x = 0; x <= cssWidth; x += 1) {
+      const index = Math.min(samples.length - 1, Math.round((x / cssWidth) * (samples.length - 1)));
+      const deviation = (samples[index] - 128) / 128;
+      const y = mid + Math.max(-1, Math.min(1, deviation * 1.6)) * amplitude;
+      if (x === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    }
+    context.stroke();
+  }
+
+  function stopWaveLoop(): void {
+    if (waveFrame) {
+      window.cancelAnimationFrame(waveFrame);
+      waveFrame = 0;
+    }
+    analyser = null;
+    const context = waveContext;
+    waveContext = null;
+    if (context) void context.close().catch(() => undefined);
+  }
+
+  /** 用真实麦克风流画波形：没有 analyser 时保持一条静音直线，不假装有声音。 */
+  function startWaveLoop(stream: MediaStream): void {
+    stopWaveLoop();
+    drawWave(new Uint8Array(256).fill(128));
+    try {
+      const context = new AudioContext();
+      waveContext = context;
+      const source = context.createMediaStreamSource(stream);
+      const node = context.createAnalyser();
+      node.fftSize = 1024;
+      node.smoothingTimeConstant = 0.6;
+      source.connect(node);
+      analyser = node;
+      const buffer = new Uint8Array(node.fftSize);
+      const tick = (): void => {
+        if (!analyser) return;
+        analyser.getByteTimeDomainData(buffer);
+        drawWave(buffer);
+        waveFrame = window.requestAnimationFrame(tick);
+      };
+      waveFrame = window.requestAnimationFrame(tick);
+    } catch {
+      // 例：老浏览器不支持 WebAudio，留一条直线即可。
+      analyser = null;
+    }
+  }
+
+  function showVoiceOverlay(state: VoiceOverlay["state"], timerText?: string): void {
+    const overlay = ensureVoiceOverlay();
+    overlay.state = state;
+    overlay.root.hidden = false;
+    overlay.root.setAttribute("aria-hidden", "false");
+    overlay.root.classList.toggle("is-transcribing", state === "transcribing");
+    overlay.hint.textContent =
+      state === "transcribing" ? "正在转写…" : "松开发送，转成文字后可直接编辑";
+    if (timerText !== undefined) overlay.timer.textContent = timerText;
+    // 主题切换后线条颜色要跟着走，每次打开重新取一次。
+    waveColor = "";
+  }
+
+  function updateVoiceOverlayTimer(seconds: number): void {
+    if (!voiceOverlay || voiceOverlay.root.hidden || voiceOverlay.state !== "recording") return;
+    voiceOverlay.timer.textContent = `${seconds.toFixed(1)}s`;
+  }
+
+  function hideVoiceOverlay(): void {
+    stopWaveLoop();
+    if (!voiceOverlay) return;
+    voiceOverlay.root.hidden = true;
+    voiceOverlay.root.setAttribute("aria-hidden", "true");
+    voiceOverlay.root.classList.remove("is-transcribing");
+  }
+
   async function startVoice(tab: TabState, section: HTMLElement): Promise<void> {
     if (voiceSession) {
       await stopVoice(false);
@@ -691,6 +956,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
     session.tickTimer = window.setInterval(() => {
       if (voiceSession !== session) return;
       const elapsed = Math.floor((Date.now() - startedAt) / 1000);
+      updateVoiceOverlayTimer((Date.now() - startedAt) / 1000);
       if (elapsed >= 100) {
         const remain = Math.max(0, VOICE_MAX_SECONDS - elapsed);
         setVoiceStatus(tab.id, `录音中 · ${remain} 秒后自动截断`);
@@ -704,16 +970,44 @@ export function createComposer(host: ComposerHost): ComposerApi {
       void stopVoice(true);
     }, VOICE_MAX_SECONDS * 1000);
     voiceSession = session;
+    // 长按期间手指滑出按钮、或在别处松开，都要能停止录音；
+    // 只靠面板上的 pointerup 在移动端会漏掉（浮层已经盖住了面板）。
+    const onRelease = (): void => {
+      if (voiceSession) void stopVoice(false);
+    };
+    const onCancel = (): void => {
+      if (voiceSession) cancelVoice("录音已取消");
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === "Escape" && voiceSession) cancelVoice("录音已取消");
+    };
+    window.addEventListener("pointerup", onRelease, true);
+    window.addEventListener("pointercancel", onCancel, true);
+    window.addEventListener("keydown", onKey, true);
+    voiceGlobalCleanup = () => {
+      window.removeEventListener("pointerup", onRelease, true);
+      window.removeEventListener("pointercancel", onCancel, true);
+      window.removeEventListener("keydown", onKey, true);
+      voiceGlobalCleanup = null;
+    };
+    showVoiceOverlay("recording", "0.0s");
+    startWaveLoop(stream);
     syncPanel(tab, section);
     setVoiceStatus(tab.id, "录音中 · 0 秒");
   }
 
   async function stopVoice(autoTruncated = false): Promise<void> {
     const session = voiceSession;
-    if (!session) return;
+    if (!session) {
+      hideVoiceOverlay();
+      return;
+    }
     voiceSession = null;
+    voiceGlobalCleanup?.();
     window.clearInterval(session.tickTimer);
     window.clearTimeout(session.maxTimer);
+    showVoiceOverlay("transcribing");
+    stopWaveLoop();
     const blob = await new Promise<Blob>((resolve) => {
       const finish = () => resolve(new Blob(session.chunks, { type: session.recorder.mimeType || "audio/webm" }));
       if (session.recorder.state === "inactive") {
@@ -733,11 +1027,13 @@ export function createComposer(host: ComposerHost): ComposerApi {
       const normalized = await normalizeRecording(blob);
       if (normalized.durationMs < VOICE_MIN_SECONDS * 1000) {
         setVoiceStatus(session.tabId, "录音太短，未上传");
+        hideVoiceOverlay();
         host.showToast("录音太短，至少说 1 秒再试", "info");
         return;
       }
       if (normalized.rms < VOICE_SILENCE_RMS) {
         setVoiceStatus(session.tabId, "没有检测到声音，未上传");
+        hideVoiceOverlay();
         host.showToast("没有检测到声音，请检查麦克风后重试", "info");
         return;
       }
@@ -745,6 +1041,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       await runAsr(session.tabId, normalized.wav, autoTruncated);
     } catch (error) {
       setVoiceStatus(session.tabId, "音频处理失败");
+      hideVoiceOverlay();
       host.showToast(error instanceof Error ? error.message : "音频处理失败", "error");
     }
   }
@@ -768,13 +1065,18 @@ export function createComposer(host: ComposerHost): ComposerApi {
       }
       lastVoice = null;
       setVoiceStatus(tabId, autoTruncated ? `已转写（录音已截断到 ${VOICE_MAX_SECONDS} 秒）` : "已转写，可编辑后发送");
+      hideVoiceOverlay();
       const panel = host.getPanel(tabId);
       if (panel) syncPanel(tab, panel);
       host.showToast("语音已转成文字，可修改后再发送", "success");
     } catch (error) {
-      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        hideVoiceOverlay();
+        return;
+      }
       const reason = error instanceof AsrError ? error.reason : "network";
       setVoiceStatus(tabId, "转写失败，可重试");
+      hideVoiceOverlay();
       const tab = host.getTabs().find((item) => item.id === tabId);
       if (tab) {
         const panel = host.getPanel(tabId);
@@ -785,6 +1087,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
   }
 
   function cancelVoice(reason: string): void {
+    hideVoiceOverlay();
+    voiceGlobalCleanup?.();
     if (voiceSession) {
       const session = voiceSession;
       session.cancelled = true;
@@ -871,6 +1175,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
 
   function bindPanelEvents(root: HTMLElement): void {
     root.addEventListener("pointerdown", (event) => {
+      if (!host.isMobileLayout()) return;
       const target = event.target as HTMLElement;
       const button = target.closest<HTMLElement>('[data-action="toggle-voice"]');
       if (!button) return;
@@ -896,7 +1201,13 @@ export function createComposer(host: ComposerHost): ComposerApi {
       if (!target.matches("[data-composer]")) return;
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        void send(host.getActiveTab().id);
+        const active = host.getActiveTab();
+        if (host.streamingTabId() === active.id) {
+          if (event.ctrlKey || event.metaKey) interruptWithMessage(active.id);
+          else queueMessage(active.id);
+        } else {
+          void send(active.id);
+        }
       }
       host.getActiveTab().inputDraft = (target as HTMLTextAreaElement).value;
     });
@@ -905,7 +1216,10 @@ export function createComposer(host: ComposerHost): ComposerApi {
       const target = event.target as HTMLElement;
       if (!target.matches("[data-composer]")) return;
       const tab = host.getActiveTab();
-      tab.inputDraft = (target as HTMLTextAreaElement).value;
+      const input = target as HTMLTextAreaElement;
+      tab.inputDraft = input.value;
+      // 随输入实时长高/收回：清空或删短时必须缩回去，否则会留下半屏高的空输入框。
+      autoGrow(input);
     });
 
     root.addEventListener("click", (event) => {
@@ -917,6 +1231,26 @@ export function createComposer(host: ComposerHost): ComposerApi {
       if (!section) return;
       const menu = section.querySelector<HTMLElement>("[data-attach-menu]");
       const toggle = section.querySelector<HTMLElement>('[data-action="toggle-attach"]');
+      if (action === "clear-quote") {
+        tab.quote = undefined;
+        renderQuote(tab, section);
+        return;
+      }
+      if (action === "queue-promote" || action === "queue-drop") {
+        const tabId = element?.dataset.tab;
+        const queueId = element?.dataset.queueId;
+        if (!tabId || !queueId) return;
+        const queueTab = host.getTabs().find((item) => item.id === tabId);
+        if (!queueTab) return;
+        if (action === "queue-drop") {
+          queueTab.queue = removeQueuedSend(queueTab.queue, queueId);
+          const queueSection = host.getPanel(tabId);
+          if (queueSection) renderQueue(queueTab, queueSection);
+        } else {
+          sendQueuedNow(tabId, queueId);
+        }
+        return;
+      }
       if (action === "toggle-attach") {
         if (!menu) return;
         menu.hidden = !menu.hidden;
@@ -944,6 +1278,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
         const index = Number(element?.dataset.imageIndex);
         if (!Number.isFinite(index)) return;
         tab.pendingImages = (tab.pendingImages ?? []).filter((_, itemIndex) => itemIndex !== index);
+        renderAttachmentStrip(tab, section);
+      }
+      if (action === "remove-file") {
+        const index = Number(element?.dataset.fileIndex);
+        if (!Number.isFinite(index)) return;
+        tab.pendingFiles = (tab.pendingFiles ?? []).filter((_, itemIndex) => itemIndex !== index);
         renderAttachmentStrip(tab, section);
       }
     });
@@ -1005,9 +1345,350 @@ export function createComposer(host: ComposerHost): ComposerApi {
     return /user aborted|signal is aborted|aborted a request/i.test(text);
   }
 
+  /** 生成中把当前输入放进队列；空闲时等价于点发送。 */
+  function sendOrQueue(tabId: string): void {
+    if (host.streamingTabId() === tabId) {
+      queueMessage(tabId);
+      return;
+    }
+    void send(tabId);
+  }
+
+  function queueMessage(tabId: string): void {
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    if (!tab) return;
+    if ((tab.pendingImages?.length ?? 0) + (tab.pendingFiles?.length ?? 0) > 0) {
+      host.showToast("生成中不能排队带附件的消息，等本轮结束后再发", "info");
+      return;
+    }
+    const section = host.getPanel(tabId);
+    const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
+    const typed = (input?.value ?? tab.inputDraft ?? "").trim();
+    const result = enqueueSend(tab.queue, typed, host.uid("queue"), Date.now());
+    if (!result.ok) {
+      host.showToast(result.reason === "full" ? "队列已满，先发一条或撤回一条" : "先输入内容再排队", "info");
+      return;
+    }
+    tab.queue = result.queue;
+    if (input) {
+      input.value = "";
+      autoGrow(input);
+    }
+    tab.inputDraft = "";
+    if (section) renderQueue(tab, section);
+    host.showToast(`已加入队列（第 ${result.queue.length} 条），本轮结束后发送`, "info");
+  }
+
+  /** Ctrl+Enter：把当前输入插到队首并中断当前生成。 */
+  function interruptWithMessage(tabId: string): void {
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    if (!tab) return;
+    if ((tab.pendingImages?.length ?? 0) + (tab.pendingFiles?.length ?? 0) > 0) {
+      host.showToast("生成中不能插话带附件的消息，等本轮结束后再发", "info");
+      return;
+    }
+    const section = host.getPanel(tabId);
+    const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
+    const typed = (input?.value ?? tab.inputDraft ?? "").trim();
+    const id = host.uid("queue");
+    const result = enqueueSend(tab.queue, typed, id, Date.now());
+    if (!result.ok) {
+      host.showToast("先输入内容再插话", "info");
+      return;
+    }
+    tab.queue = promoteQueuedSend(result.queue, id);
+    if (input) {
+      input.value = "";
+      autoGrow(input);
+    }
+    tab.inputDraft = "";
+    if (section) renderQueue(tab, section);
+    if (host.streamingTabId() === tabId) {
+      host.abortController()?.abort();
+      host.showToast("正在中断当前生成，随后发送这条", "info");
+    } else {
+      resumeQueue(tabId);
+    }
+  }
+
+  /** 成功后或停止后只取队首一条，避免并发两次 send。 */
+  function resumeQueue(tabId: string): void {
+    if (host.streamingTabId()) return;
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    if (!tab) return;
+    const { next, rest } = dequeueSend(tab.queue);
+    if (!next) return;
+    tab.queue = rest;
+    const section = host.getPanel(tabId);
+    const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
+    if (input) {
+      input.value = next.text;
+      autoGrow(input);
+    }
+    tab.inputDraft = next.text;
+    if (section) renderQueue(tab, section);
+    void send(tabId);
+  }
+
+  function sendQueuedNow(tabId: string, queueId: string): void {
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    if (!tab) return;
+    const section = host.getPanel(tabId);
+    if (host.streamingTabId() === tabId) {
+      tab.queue = promoteQueuedSend(tab.queue, queueId);
+      if (section) renderQueue(tab, section);
+      host.abortController()?.abort();
+      host.showToast("正在中断当前生成，随后发送这条", "info");
+      return;
+    }
+    tab.queue = promoteQueuedSend(tab.queue, queueId);
+    resumeQueue(tabId);
+  }
+
+  async function summarize(
+    tabId: string,
+    options: { force?: boolean; silent?: boolean } = {},
+  ): Promise<boolean> {
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    if (!tab || tab.kind !== "conversation") return false;
+    const conversation = host.getConversation(tab);
+    if (!conversation) return false;
+    const provider = host.activeProvider();
+    if (!provider?.apiKey.trim()) {
+      if (!options.silent) host.showToast("请先在设置中配置模型提供商", "error");
+      return false;
+    }
+    if (summarizing.has(conversation.id)) return false;
+    const previous = latestValidSummary(conversation.messages, conversation.summaries)?.summary.text;
+    const plan = planSummary(conversation.messages, conversation.summaries, { force: options.force });
+    if (!plan) {
+      if (!options.silent) {
+        host.showToast(
+          options.force
+            ? "没有可摘要的内容：最近 6 条会保留原文，至少还需要 2 条更早的消息"
+            : "内容还不够，达到 12 条或 6000 字后会自动摘要",
+          "info",
+        );
+      }
+      return false;
+    }
+    summarizing.add(conversation.id);
+    try {
+      const text = await completeOnce(host.activeApiConfig(), buildSummaryPrompt(conversation.messages, plan, previous));
+      conversation.summaries = applySummary(conversation, plan, text, Date.now(), provider.model);
+      conversation.updatedAt = Date.now();
+      await putConversation(conversation);
+      await host.reloadConversations(false);
+      if (!options.silent) host.showToast(`已更新摘要，覆盖 ${plan.messageCount} 条较早消息`);
+      return true;
+    } catch (error) {
+      if (!options.silent) host.showToast(error instanceof Error ? error.message : "摘要失败", "error");
+      return false;
+    } finally {
+      summarizing.delete(conversation.id);
+    }
+  }
+
+  /** 输出触顶后接着写：只更新这条回答，不新增用户消息，也不重复已写内容。 */
+  async function continueMessage(tabId: string, index: number): Promise<void> {
+    const tab = host.getTabs().find((item) => item.id === tabId);
+    const conversation = tab ? host.getConversation(tab) : undefined;
+    const message = conversation?.messages[index];
+    if (!tab || !conversation || !message) return;
+    if (message.role !== "assistant" || message.terminal !== "length") return;
+    if (index !== conversation.messages.length - 1) {
+      host.showToast("只能继续最后一条回答；后面的消息会打乱上下文", "info");
+      return;
+    }
+    if (host.streamingTabId()) {
+      host.showToast("当前还有回答在生成，先停止再继续写", "info");
+      return;
+    }
+    const provider = host.activeProvider();
+    if (!provider) {
+      host.showToast("先在设置里添加模型提供商", "error");
+      return;
+    }
+    const base = message.content;
+    if (!base.trim()) {
+      host.showToast("这条回答没有可接着写的内容，请用“重说”", "info");
+      return;
+    }
+
+    const controller = new AbortController();
+    host.setAbortController(controller);
+    host.setStreamingTabId(tabId);
+    let latest = base;
+    let lastPersistAt = 0;
+    let tokenUsage: TokenUsage | undefined;
+    const flush = (force = false): void => {
+      const now = Date.now();
+      if (!force && now - lastPersistAt < 1000) return;
+      lastPersistAt = now;
+      message.content = latest;
+      message.streamState = "streaming";
+      conversation.updatedAt = now;
+      void putConversation(conversation).catch((error) => {
+        console.warn("[continue] 草稿落盘失败", error);
+      });
+    };
+
+    message.terminal = undefined;
+    message.streamState = "streaming";
+    conversation.updatedAt = Date.now();
+    try {
+      await putConversation(conversation);
+    } catch (error) {
+      message.streamState = undefined;
+      message.terminal = "length";
+      host.setAbortController(null);
+      host.setStreamingTabId(null);
+      host.showSaveFailure(error);
+      return;
+    }
+    host.beginStream(tabId, index, message.model);
+    host.appendStreamChunk(tabId, base);
+    updateStreamingUi(tabId, true, "正在接着写…");
+    host.renderTabs();
+
+    try {
+      const contextMessages = toApiMessages(conversation);
+      contextMessages.push({
+        role: "user",
+        content: "请从上面这条回答中断的地方接着写，只写后续内容，不要重复已经写过的部分。",
+      });
+      const result = await streamChat(
+        host.activeApiConfig(),
+        contextMessages,
+        { webSearch: false, thinking: false },
+        {
+          onUsage: (value) => {
+            tokenUsage = value;
+          },
+          onDelta: (textNow) => {
+            latest = base + textNow;
+            flush();
+            host.appendStreamChunk(tabId, latest);
+          },
+        },
+        controller.signal,
+      );
+      latest = base + result.content;
+      host.appendStreamChunk(tabId, latest);
+      host.finishStream(tabId);
+      message.content = latest;
+      message.terminal = messageTerminalFor(result.finishReason, latest);
+      message.streamState = undefined;
+      message.usage = tokenUsage;
+      conversation.updatedAt = Date.now();
+      if (tokenUsage) host.recordUsage(provider, tokenUsage);
+      await putConversation(conversation);
+      host.setAbortController(null);
+      host.setStreamingTabId(null);
+      await host.reloadConversations(false);
+      host.refreshConversationPanel(tab);
+      updateStreamingUi(tabId, false);
+      host.renderSidebar();
+      host.renderTabs();
+      host.refreshDashboard();
+      host.scrollToBottom(tabId);
+      if (message.terminal === "length") {
+        host.showToast("又到输出上限了，可以再点一次继续写", "info");
+      }
+    } catch (error) {
+      host.finishStream(tabId);
+      host.setAbortController(null);
+      host.setStreamingTabId(null);
+      if (isAbortError(error)) {
+        message.content = latest;
+        message.terminal = "length";
+        message.streamState = undefined;
+        conversation.updatedAt = Date.now();
+        try {
+          await putConversation(conversation);
+        } catch (saveError) {
+          host.showSaveFailure(saveError);
+        }
+        await host.reloadConversations(false);
+        host.refreshConversationPanel(tab);
+        updateStreamingUi(tabId, false);
+        host.scrollToBottom(tabId);
+        host.showToast("已停止续写，已保留写出的部分", "info");
+        return;
+      }
+      message.content = base;
+      message.terminal = "length";
+      message.streamState = undefined;
+      conversation.updatedAt = Date.now();
+      try {
+        await putConversation(conversation);
+      } catch (saveError) {
+        host.showSaveFailure(saveError);
+      }
+      await host.reloadConversations(false);
+      host.refreshConversationPanel(tab);
+      updateStreamingUi(tabId, false, "继续生成失败");
+      host.showApiError(tabId, error);
+    }
+  }
+
   async function send(tabId: string): Promise<void> {
     const tab = host.getTabs().find((item) => item.id === tabId);
-    if (!tab || host.streamingTabId()) return;
+    if (!tab) return;
+    const section = host.getPanel(tabId);
+    const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
+    const typed = (input?.value ?? tab.inputDraft ?? "").trim();
+    const pendingImages = [...(tab.pendingImages ?? [])];
+    const pendingFiles = [...(tab.pendingFiles ?? [])];
+    const clearComposer = (): void => {
+      if (input) {
+        input.value = "";
+        autoGrow(input);
+      }
+      tab.inputDraft = "";
+    };
+    // 斜杠命令：只走既有动作；带附件时不解析，避免把文件内容当命令。
+    if (pendingImages.length === 0 && pendingFiles.length === 0) {
+      const parsed = parseSlashCommand(typed);
+      if (parsed.kind === "unknown") {
+        host.showToast(`没有 /${parsed.name} 这个命令。可用：\n${slashHelpText()}`, "info");
+        return;
+      }
+      if (parsed.kind === "command") {
+        const { command, args } = parsed;
+        if (command.name === "compact") {
+          clearComposer();
+          void summarize(tabId, { force: true });
+          return;
+        }
+        if (command.name === "export") {
+          const format = args === "json" || args === "word" ? args : "markdown";
+          clearComposer();
+          host.exportActiveConversation(format);
+          return;
+        }
+        if (command.name === "model") {
+          clearComposer();
+          host.focusModelSwitcher(tabId);
+          return;
+        }
+        if (command.name === "new") {
+          clearComposer();
+          host.startNewConversation();
+          return;
+        }
+        if (command.name === "search") {
+          if (!args) {
+            host.showToast("用法：/search 关键词", "info");
+            return;
+          }
+          clearComposer();
+          host.openSearchQuery(args);
+          return;
+        }
+      }
+    }
+    if (host.streamingTabId()) return;
     const provider = host.activeProvider();
     if (!provider?.apiKey.trim()) {
       host.showToast("请先在设置中添加并配置模型提供商", "error");
@@ -1015,13 +1696,12 @@ export function createComposer(host: ComposerHost): ComposerApi {
       return;
     }
     const apiConfig = host.activeApiConfig();
-    const section = host.getPanel(tabId);
-    const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
-    const text = (input?.value ?? tab.inputDraft ?? "").trim();
-    const pendingImages = [...(tab.pendingImages ?? [])];
-    if (!text && pendingImages.length === 0) return;
+    if (!typed && !tab.quote && pendingImages.length === 0 && pendingFiles.length === 0) return;
     host.stopSpeech?.();
-    const promptText = text || "请描述这张图片";
+    // 文件正文与输入框文字一起组成这一条消息；输入框本身只留用户自己打的字。
+    const quoteBlock = tab.quote ? buildQuoteBlock(tab.quote.text) : "";
+    const promptText = `${quoteBlock}${composePromptWithFiles(typed, pendingFiles) || "请描述这张图片"}`;
+    const titleSource = typed || tab.quote?.text.slice(0, 34) || pendingFiles[0]?.name || "";
 
     let conversation = host.getConversation(tab);
     const isNew = !conversation;
@@ -1029,7 +1709,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       const now = Date.now();
       conversation = {
         id: host.uid("api"),
-        title: text.slice(0, 34) || "新对话",
+        title: titleSource.slice(0, 34) || "新对话",
         platform: "deepseek",
         source: "api",
         model: provider.model,
@@ -1072,15 +1752,21 @@ export function createComposer(host: ComposerHost): ComposerApi {
     const userMessage: UniversalMessage = {
       id: host.uid("msg"),
       role: "user",
-      content: text,
+      // 正文包含附件文字：历史、重说与导出都靠它，删掉就无法复现当时的内容。
+      content: promptText,
       createdAt: now,
       source: "api",
       model: provider.model,
       attachments: attachments.length ? attachments : undefined,
+      files: pendingFiles.length
+        ? pendingFiles.map((file) => ({ name: file.name, size: file.size, chars: file.chars, clipped: file.clipped }))
+        : undefined,
     };
     conversation.messages.push(userMessage);
     conversation.updatedAt = now;
-    if (isNew) conversation.title = text.slice(0, 34) || (pendingImages.length ? "图片对话" : "新对话");
+    if (isNew) {
+      conversation.title = titleSource.slice(0, 34) || (pendingImages.length ? "图片对话" : "新对话");
+    }
 
     host.clearApiError(tabId);
     if (input) {
@@ -1088,6 +1774,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       autoGrow(input);
     }
     tab.inputDraft = "";
+    tab.quote = undefined;
+    if (section) renderQuote(tab, section);
     // 只追加这一条用户消息，不整段重建消息流（重建会让发送按钮按下去卡一帧）。
     host.appendMessage(tab, userMessage);
     host.scrollToBottom(tabId);
@@ -1105,6 +1793,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       : promptText;
     let assistantMessage: UniversalMessage | null = null;
     let latest = "";
+    let lastStreamPersistAt = 0;
+    let startPersisted = false;
     let tokenUsage: TokenUsage | undefined;
     let webSources: WebSource[] = [];
     let toolSteps: ToolStep[] = [];
@@ -1117,18 +1807,20 @@ export function createComposer(host: ComposerHost): ComposerApi {
     host.setAbortController(controller);
     host.setStreamingTabId(tabId);
     try {
-      contextMessages = [...contextMessages, { role: "user", content: userContent }];
-      if (memoryRefs.length > 0) {
-        contextMessages = [{ role: "system", content: buildMemorySystemPrompt(memoryRefs) }, ...contextMessages];
+      // 组装顺序：历史 → 预算压缩 → 角色归一 → 记忆并入本次提问。
+      // 记忆不能作为独立 system 夹在历史与提问之间：它不落库，下一轮的历史会与
+      // 上一轮的请求前缀错位，DeepSeek 的整段前缀缓存就失效了。
+      const composed = composeRequestMessages({
+        history: contextMessages,
+        userContent,
+        memoryPrompt: memoryRefs.length > 0 ? buildMemorySystemPrompt(memoryRefs) : "",
+        summaryPrompt: buildSummaryInsertion(conversation.messages, conversation.summaries),
+        contextTokens: apiConfig.contextTokens ?? 0,
+      });
+      contextMessages = composed.messages;
+      if (composed.compaction.digestApplied) {
+        host.showToast(`已压缩 ${composed.compaction.dropped} 条较早消息以适配上下文预算`, "info");
       }
-      // 上下文预算按 token 估算；0 表示不限制。压缩只影响本次请求，不改动本地会话。
-      const compaction = compactMessagesToContext(contextMessages, apiConfig.contextTokens ?? 0);
-      contextMessages = compaction.messages;
-      if (compaction.digestApplied) {
-        host.showToast(`已压缩 ${compaction.dropped} 条较早消息以适配上下文预算`, "info");
-      }
-      // 导入会话可能把回答拆成多条 assistant；请求前必须合并成交替序列。
-      contextMessages = normalizeMessageRoles(contextMessages);
 
       assistantMessage = {
         id: host.uid("msg"),
@@ -1142,6 +1834,24 @@ export function createComposer(host: ComposerHost): ComposerApi {
       };
       conversation.messages.push(assistantMessage);
       const assistantIndex = conversation.messages.length - 1;
+      assistantMessage.streamState = "streaming";
+      conversation.updatedAt = Date.now();
+      // 先把用户消息与助手占位落库：进程被杀后至少能看到这一轮和空回答。
+      await putConversation(conversation);
+      startPersisted = true;
+      /** 流式期间最多每秒落一次盘；不刷新列表，避免打断生成。 */
+      const flushStream = (force = false): void => {
+        if (!assistantMessage) return;
+        const now = Date.now();
+        if (!force && now - lastStreamPersistAt < 1000) return;
+        lastStreamPersistAt = now;
+        assistantMessage.content = latest || assistantMessage.content;
+        assistantMessage.streamState = "streaming";
+        conversation.updatedAt = now;
+        void putConversation(conversation).catch((error) => {
+          console.warn("[stream] 草稿落盘失败", error);
+        });
+      };
       host.beginStream(tabId, assistantIndex, provider.model);
 
       updateStreamingUi(tabId, true, webSearch ? "正在联网搜索并生成…" : "正在生成…");
@@ -1157,6 +1867,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
           },
           onDelta: (textNow) => {
             latest = textNow;
+            flushStream();
             host.appendStreamChunk(tabId, textNow);
           },
           onSources: (value) => {
@@ -1171,8 +1882,10 @@ export function createComposer(host: ComposerHost): ComposerApi {
       );
       host.finishStream(tabId);
       const answer = result.content;
-      assistantMessage.content = answer || latest || "（模型没有返回内容）";
+      assistantMessage.content = answer;
       assistantMessage.thinking = result.thinking?.trim() || undefined;
+      assistantMessage.terminal = messageTerminalFor(result.finishReason, answer);
+      assistantMessage.streamState = undefined;
       assistantMessage.sources = webSources.length > 0 ? webSources : undefined;
       assistantMessage.toolSteps = toolSteps.length > 0 ? toolSteps : undefined;
       assistantMessage.createdAt = Date.now();
@@ -1194,6 +1907,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       host.setStreamingTabId(null);
       host.setAbortController(null);
       tab.pendingImages = [];
+      tab.pendingFiles = [];
+      if (section) renderAttachmentStrip(tab, section);
       host.clearApiError(tabId);
       await host.reloadConversations(false);
       host.refreshConversationPanel(tab);
@@ -1202,6 +1917,8 @@ export function createComposer(host: ComposerHost): ComposerApi {
       host.renderSidebar();
       host.renderTabs();
       host.scrollToBottom(tabId);
+      window.setTimeout(() => resumeQueue(tabId), 0);
+      if (host.autoSummaryEnabled()) void summarize(tabId, { silent: true });
       if (host.autoReadAssistant) host.autoReadAssistant(tabId, assistantIndex);
     } catch (error) {
       host.setStreamingTabId(null);
@@ -1212,6 +1929,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
         const partial = (latest || assistantMessage?.content || "").trim();
         if (assistantMessage && partial) {
           assistantMessage.content = partial;
+          assistantMessage.streamState = undefined;
           assistantMessage.createdAt = Date.now();
           assistantMessage.sources = webSources.length > 0 ? webSources : undefined;
           assistantMessage.toolSteps = toolSteps.length > 0 ? toolSteps : undefined;
@@ -1240,9 +1958,11 @@ export function createComposer(host: ComposerHost): ComposerApi {
         host.refreshDashboard();
         host.scrollToBottom(tabId);
         if (persisted) host.showToast(partial ? "已停止生成，已保留上面的内容" : "已停止生成", "info");
+        if (persisted) window.setTimeout(() => resumeQueue(tabId), 0);
         return;
       }
       const message = error instanceof Error ? error.message : String(error);
+      if (assistantMessage) assistantMessage.streamState = undefined;
       // 带图消息失败：整条回滚用户消息、助手占位与已写附件，图片留在待重试区。
       // 重试时只会有重新插入的一条用户消息，不会出现两条带同一张图的旧消息。
       if (pendingImages.length > 0) {
@@ -1256,15 +1976,24 @@ export function createComposer(host: ComposerHost): ComposerApi {
           tab.conversationId = undefined;
           tab.draft = true;
           tab.title = "新对话";
+          if (startPersisted) {
+            try {
+              await deleteConversationDb(conversation.id);
+            } catch {
+              // 回滚失败不掩盖原始报错；启动扫描会把残留回答标成中断。
+            }
+          }
         } else {
           conversation.title = previousTitle;
         }
         tab.pendingImages = pendingImages;
+        tab.pendingFiles = pendingFiles;
         if (input) {
-          input.value = text;
+          input.value = typed;
           autoGrow(input);
         }
-        tab.inputDraft = text;
+        tab.inputDraft = typed;
+        if (section) renderAttachmentStrip(tab, section);
         if (writtenAttachmentKeys.length) {
           try {
             await deleteAttachments(writtenAttachmentKeys);
@@ -1276,7 +2005,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
         conversation.messages = conversation.messages.filter((item) => item.id !== assistantMessage?.id);
       }
       conversation.updatedAt = Date.now();
-      if (!isNew) {
+      if (!isNew || startPersisted) {
         try {
           await putConversation(conversation);
         } catch (saveError) {
@@ -1327,6 +2056,9 @@ export function createComposer(host: ComposerHost): ComposerApi {
     updateStreamingUi,
     bindPanelEvents,
     send,
+    sendOrQueue,
+    continueMessage,
+    summarize,
     stop,
     toggleThinking,
     toggleWeb,

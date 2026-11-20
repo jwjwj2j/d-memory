@@ -140,7 +140,19 @@ function collectSources(fragment: OfficialFragment): MessageSource[] {
     const url = asString(item.url);
     if (!url || seen.has(url)) continue;
     seen.add(url);
-    sources.push({ title: asString(item.title) || url, url });
+    // 站点名/图标/摘要能取到就一起留下，否则导入后来源卡只剩一个首字。
+    const site = asString(item.site_name) || asString(item.site);
+    const siteIcon = asString(item.site_icon) || asString(item.icon);
+    const snippet = asString(item.snippet) || asString(item.description) || asString(item.content);
+    const publishedAt = asString(item.published_at) || asString(item.date);
+    sources.push({
+      title: asString(item.title) || url,
+      url,
+      ...(site ? { site } : {}),
+      ...(siteIcon ? { siteIcon } : {}),
+      ...(snippet ? { snippet } : {}),
+      ...(publishedAt ? { publishedAt } : {}),
+    });
   }
   return sources;
 }
@@ -150,10 +162,22 @@ function collectAttachments(fragment: OfficialFragment): MessageAttachment[] {
   const attachments: MessageAttachment[] = [];
   for (const item of fragment.files) {
     if (!isRecord(item)) continue;
-    const name = asString(item.file_name);
+    const name = asString(item.file_name) || asString(item.filename) || asString(item.name);
     if (!name) continue;
     const size = typeof item.file_size === "number" ? item.file_size : undefined;
-    attachments.push({ name, size });
+    // 这三个字段决定「原图能不能从 ZIP 里取出来」：
+    // export_path 是包内相对路径；file_id 是包内文件名（部分导出用 id 命名）；
+    // file_type 让「没有扩展名/名字被改写」的图片也能被认出来。
+    const path = asString(item.export_path) || asString(item.path) || asString(item.file_path);
+    const fileId = asString(item.file_id) || asString(item.fileId);
+    const fileType = asString(item.file_type) || asString(item.mime);
+    attachments.push({
+      name,
+      ...(size === undefined ? {} : { size }),
+      ...(path ? { path } : {}),
+      ...(fileId ? { fileId } : {}),
+      ...(fileType ? { mime: fileType, ...(fileType.startsWith("image/") ? { kind: "image" as const } : {}) } : {}),
+    });
   }
   return attachments;
 }
@@ -298,4 +322,24 @@ export function parseOfficialExport(
   }
 
   return { conversations, skipped };
+}
+
+/**
+ * 单条 mapping 结构的会话（ZIP 里的 `chat_sessions/<id>.json` 也可能是这种形状）。
+ * 官网「导出我的数据」的 conversations.json 用 mapping 树，而 ZIP 分片导出沿用同一套
+ * 结构；只按 messages/chat_messages 解析会把整条会话当坏包跳过，带图的对话因此整条消失。
+ */
+export function parseMappingConversation(
+  raw: unknown,
+  fallbackId?: string,
+): DeepSeekConversation | null {
+  if (!isRecord(raw) || !isRecord(raw.mapping)) return null;
+  const parsed = parseConversation(raw as OfficialConversation, {
+    includeThinking: true,
+    includeSources: true,
+    includeAttachments: true,
+  });
+  if (!parsed) return null;
+  const sessionId = asString(raw.id) || asString(raw.session_id) || parsed.sessionId || fallbackId;
+  return sessionId ? { ...parsed, sessionId } : parsed;
 }

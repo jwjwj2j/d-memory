@@ -188,7 +188,7 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 
 - `jszip` 仍被 `src/web/dataset.ts` 静态引用，未进动态 chunk（E6）。
 - 未做 FTS5 旁路索引与本地 embedding；若要上，注意 SQLite `unicode61` 切不动中文，需 `trigram`（3.34+，`<3` 字查询退化）或外部分词 + 自定义 tokenizer。
-- DeepSeek 上下文缓存按**前缀完整匹配**：片段按 `conversationId` 稳定排序可提高命中率，目前未做。
+- DeepSeek 上下文缓存按**前缀完整匹配**。2026-11-20 起：本地记忆不再拼成第一条 system（那样每轮前缀都变），而是并入当轮 user 正文（`src/web/v4/request-context.ts` 的 `composeRequestMessages`，顺序为历史→压缩→角色归一→并入记忆→追加 user）；记忆候选按 `conversationId` 稳定排序。剩余的命中率影响因素是同一轮的历史本身是否被改写（编辑/删除/重试会换前缀），不再由记忆注入位置造成。用量侧 `normalizeUsage` 已解析 `prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`，设置页与消息脚注展示命中率。
 
 ## 7. 本机环境事实（换机器需重新验证）
 

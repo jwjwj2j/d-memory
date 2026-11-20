@@ -3,9 +3,11 @@ import type {
   ChatPlatform,
   DeepSeekConversation,
   DeepSeekMessage,
+  MessageAttachment,
   MessageRole,
 } from "../types";
 import { normalizeHistoryRecord } from "../core/deepseek-adapter";
+import { parseMappingConversation } from "../core/official-export";
 import { parseUniversalItem } from "../core/platform-adapters";
 import { classifyConversation } from "../core/classifier-rules";
 import { dedupeConversations } from "./dedup";
@@ -119,14 +121,17 @@ async function extractConversationImages(
   for (const message of conversation.messages) {
     for (const attachment of message.attachments ?? []) {
       if (attachment.key && stored.has(attachment.key)) continue;
-      const candidate = attachment.path ?? attachment.name;
-      if (!IMAGE_PATH.test(candidate) && !IMAGE_PATH.test(attachment.name)) continue;
-      const entry = attachment.path
-        ? findZipEntry(zip, attachment.path, byBase)
-        : byBase.get(zipBaseName(attachment.name));
+      // 官方导出的图片不一定带扩展名（file_name 可能被改写，包内按 file_id 命名），
+      // 所以「是不是图片」优先看 FILE 片段给的类型，最后才退回扩展名。
+      const isImage =
+        attachment.kind === "image" ||
+        /^image\//i.test(attachment.mime ?? "") ||
+        IMAGE_PATH.test(attachment.path ?? "") ||
+        IMAGE_PATH.test(attachment.name);
+      if (!isImage) continue;
+      const entry = findAttachmentEntry(zip, attachment, byBase);
       if (!entry) continue;
       const name = attachment.name || zipBaseName(entry.name);
-      if (!IMAGE_PATH.test(name) && !IMAGE_PATH.test(entry.name)) continue;
       const key = attachment.path ?? entry.name;
       if (failed.has(key)) continue;
       try {
@@ -135,7 +140,7 @@ async function extractConversationImages(
           key,
           name,
           size: attachment.size ?? bytes.byteLength,
-          mime: attachmentMime(name),
+          mime: attachment.mime && /^image\//i.test(attachment.mime) ? attachment.mime : attachmentMime(name),
           bytes,
         });
         stored.add(key);
@@ -145,6 +150,34 @@ async function extractConversationImages(
       }
     }
   }
+}
+
+/**
+ * 在包里定位附件条目：先按 export_path，再按原文件名，最后按 file_id。
+ * 三者都要试——不同批次的导出，包内文件名与 FILE 片段里的名字对不上。
+ */
+function findAttachmentEntry(
+  zip: JSZip,
+  attachment: MessageAttachment,
+  byBase: Map<string, JSZip.JSZipObject>,
+): JSZip.JSZipObject | undefined {
+  if (attachment.path) {
+    const direct = findZipEntry(zip, attachment.path, byBase);
+    if (direct) return direct;
+  }
+  if (attachment.name) {
+    const byName = byBase.get(zipBaseName(attachment.name)) ?? findZipEntry(zip, attachment.name, byBase);
+    if (byName) return byName;
+  }
+  if (attachment.fileId) {
+    // 包内常见命名：`<file_id>.png`，或 `<file_id>` 本身。
+    const exact = byBase.get(attachment.fileId);
+    if (exact) return exact;
+    for (const [base, entry] of byBase) {
+      if (base.startsWith(`${attachment.fileId}.`)) return entry;
+    }
+  }
+  return undefined;
 }
 
 const VALID_ROLES = new Set<MessageRole>(["user", "assistant", "system", "other"]);
@@ -685,7 +718,7 @@ async function importDeepSeekZip(
       const bytes = await entry.async("uint8array");
       const decoded = decodeJsonBytes(bytes);
       const raw = await parseImportedJson(decoded.text, decoded.fallbackText);
-      const conversation = normalizeHistoryRecord(raw, fallbackId);
+      const conversation = normalizeHistoryRecord(raw, fallbackId) ?? parseMappingConversation(raw, fallbackId);
       if (!conversation) {
         skipped += 1;
       } else {

@@ -7,6 +7,14 @@ export type MessageRole = "user" | "assistant" | "system" | "other";
 export interface MessageSource {
   title: string;
   url: string;
+  /** 站点名；官方载荷给 `site_name`，缺省时渲染层回退成域名。 */
+  site?: string;
+  /** 站点图标直链（官方载荷的 `site_icon`）。 */
+  siteIcon?: string;
+  /** 发布时间（ISO 字符串）。 */
+  publishedAt?: string;
+  /** 结果摘要；载荷没给就不显示。 */
+  snippet?: string;
 }
 
 /** 附件（官方导出里的 FILE 片段） */
@@ -15,6 +23,8 @@ export interface MessageAttachment {
   size?: number;
   /** 官方导出 ZIP 内的相对路径（FILE 片段的 export_path）。 */
   path?: string;
+  /** 官方导出的文件 id；包内按 id 命名时用它兜底找到原图。 */
+  fileId?: string;
   /** 已写入本地附件库的键；有值时前端可懒加载原图。 */
   key?: string;
   /** MIME 类型；图片请求需要它拼 data URL。 */
@@ -23,6 +33,8 @@ export interface MessageAttachment {
   kind?: "image" | "document";
   /** 文档页数；仅 kind=document 有意义，非负整数。 */
   pages?: number;
+  /** 导出包内嵌的原图（data URL）；导入时换写成附件库 key。 */
+  dataUrl?: string;
 }
 
 /** 支持导入的 AI 平台。 */

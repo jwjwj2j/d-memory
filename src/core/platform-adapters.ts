@@ -2,7 +2,9 @@ import type {
   ChatConversation,
   ChatPlatform,
   DeepSeekMessage,
+  MessageAttachment,
   MessageRole,
+  MessageSource,
 } from "../types";
 import { normalizeHistoryRecord } from "./deepseek-adapter";
 import { parseOfficialExport } from "./official-export";
@@ -239,6 +241,55 @@ function parseClaude(item: JsonRecord, fallback: ChatPlatform): ChatConversation
   };
 }
 
+/** 通用适配器也要保留来源与附件：否则「导出 JSON 再导入」会静默丢掉联网来源和图片。 */
+function readSources(value: unknown): MessageSource[] {
+  if (!Array.isArray(value)) return [];
+  const sources: MessageSource[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const url = firstString(item.url, item.link);
+    if (!url) continue;
+    sources.push({
+      url,
+      title: firstString(item.title, item.name, item.site) || url,
+      ...(firstString(item.site) ? { site: firstString(item.site) } : {}),
+      ...(firstString(item.siteIcon, item.site_icon) ? { siteIcon: firstString(item.siteIcon, item.site_icon) } : {}),
+      ...(firstString(item.snippet, item.description) ? { snippet: firstString(item.snippet, item.description) } : {}),
+      ...(firstString(item.publishedAt, item.published_at) ? { publishedAt: firstString(item.publishedAt, item.published_at) } : {}),
+    });
+  }
+  return sources;
+}
+
+function readAttachments(value: unknown): MessageAttachment[] {
+  if (!Array.isArray(value)) return [];
+  const attachments: MessageAttachment[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const name = firstString(item.name, item.file_name, item.filename);
+    if (!name) continue;
+    const rawSize = item.size ?? item.file_size;
+    const size = typeof rawSize === "number" && Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : undefined;
+    const key = firstString(item.key);
+    const path = firstString(item.path, item.export_path);
+    const fileId = firstString(item.fileId, item.file_id);
+    const mime = firstString(item.mime, item.file_type);
+    const dataUrl = firstString(item.dataUrl, item.data_url);
+    const kind = item.kind === "image" || item.kind === "document" ? item.kind : undefined;
+    attachments.push({
+      name,
+      ...(size === undefined ? {} : { size }),
+      ...(key ? { key } : {}),
+      ...(path ? { path } : {}),
+      ...(fileId ? { fileId } : {}),
+      ...(mime ? { mime } : {}),
+      ...(kind ? { kind } : {}),
+      ...(dataUrl ? { dataUrl } : {}),
+    });
+  }
+  return attachments;
+}
+
 /** Kimi / 豆包 / 通义千问等导出结构较杂，用通用 messages 适配器。 */
 function parseGeneric(item: JsonRecord, fallback: ChatPlatform): ChatConversation | null {
   const rawMessages = Array.isArray(item.messages)
@@ -255,7 +306,10 @@ function parseGeneric(item: JsonRecord, fallback: ChatPlatform): ChatConversatio
     if (!isRecord(value)) continue;
     const role = normalizeRole(value.role ?? value.sender ?? value.author);
     const content = textOf(value.content ?? value.text ?? value.message);
-    if (!content) continue;
+    const attachments = readAttachments(value.attachments ?? value.files);
+    // 只带附件的消息（常见于「发一张图不说话」）此前被 if(!content) 直接丢掉，
+    // 于是导出的对话再导入时图片消息整条消失。
+    if (!content && attachments.length === 0) continue;
     const message: DeepSeekMessage = {
       id: messageId(value, index),
       role,
@@ -267,6 +321,9 @@ function parseGeneric(item: JsonRecord, fallback: ChatPlatform): ChatConversatio
     if (createdAt) message.createdAt = createdAt;
     const thinking = firstString(value.thinking, value.reasoning);
     if (thinking) message.thinking = thinking;
+    const sources = readSources(value.sources ?? value.search_results ?? value.references);
+    if (sources.length > 0) message.sources = sources;
+    if (attachments.length > 0) message.attachments = attachments;
     messages.push(message);
   }
   if (messages.length === 0) return null;

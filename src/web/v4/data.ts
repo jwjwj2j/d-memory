@@ -5,7 +5,9 @@ import type {
   UsageStats,
 } from "./types";
 import { emptyUsageStats } from "./types";
-import { deleteAttachment, deleteAttachments, listAttachmentKeys } from "./db";
+import { deleteAttachment, deleteAttachments, getAttachment, listAttachmentKeys } from "./db";
+import { auditAttachments, type AttachmentAudit } from "./attachment-audit";
+import { countStreamingMessages, markConversationInterrupted } from "./stream-recovery";
 import { parseJsonOffMainThread } from "../off-main-thread";
 
 export interface DatabaseFile {
@@ -183,6 +185,95 @@ export async function listUnreferencedAttachmentKeys(): Promise<string[]> {
   }
   const stored = await listAttachmentKeys();
   return stored.filter((key) => !referenced.has(key));
+}
+
+export type AttachmentKind = "image" | "document";
+
+export interface AttachmentInventoryItem {
+  key: string;
+  name: string;
+  size: number;
+  mime: string;
+  kind: AttachmentKind;
+}
+
+export interface AttachmentInventory {
+  count: number;
+  totalBytes: number;
+  images: number;
+  documents: number;
+  items: AttachmentInventoryItem[];
+}
+
+/** 按 MIME 与扩展名判定图片/文档；旧记录缺 MIME 时靠扩展名。 */
+export function attachmentKind(name: string, mime: string): AttachmentKind {
+  if (mime.toLowerCase().startsWith("image/")) return "image";
+  const ext = (name.split(".").pop() ?? "").toLowerCase();
+  return ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "heic", "avif", "svg"].includes(ext)
+    ? "image"
+    : "document";
+}
+
+/** 「3 张图片 / 1 个文档，共 12.4 MB」；空清单给出可读的零值。 */
+export function inventorySummaryText(inventory: AttachmentInventory): string {
+  if (inventory.count === 0) return "没有未引用的附件";
+  const parts: string[] = [];
+  if (inventory.images > 0) parts.push(`${inventory.images} 张图片`);
+  if (inventory.documents > 0) parts.push(`${inventory.documents} 个文档`);
+  return `${parts.join(" / ")}，共 ${formatBytes(inventory.totalBytes)}`;
+}
+
+/** 可复制的清单：一行一个附件，带原始字节数，便于用户核对后再删。 */
+export function inventoryListText(inventory: AttachmentInventory): string {
+  if (inventory.items.length === 0) return "";
+  return inventory.items
+    .map((item) => `${item.kind === "image" ? "图片" : "文档"}	${item.name}	${formatBytes(item.size)}	${item.size} B	${item.key}`)
+    .join("\n");
+}
+
+/** 盘点未引用附件：先读元数据算字节，不碰被引用的附件。 */
+export async function inspectUnreferencedAttachments(): Promise<AttachmentInventory> {
+  const keys = await listUnreferencedAttachmentKeys();
+  const items: AttachmentInventoryItem[] = [];
+  for (const key of keys) {
+    const stored = await getAttachment(key);
+    if (!stored) continue;
+    const size = Number.isFinite(stored.size) ? Math.max(0, stored.size) : 0;
+    items.push({
+      key,
+      name: stored.name || key,
+      size,
+      mime: stored.mime ?? "",
+      kind: attachmentKind(stored.name ?? "", stored.mime ?? ""),
+    });
+  }
+  const totalBytes = items.reduce((sum, item) => sum + item.size, 0);
+  return {
+    count: items.length,
+    totalBytes,
+    images: items.filter((item) => item.kind === "image").length,
+    documents: items.filter((item) => item.kind === "document").length,
+    items,
+  };
+}
+
+/** 只读扫描附件库与对话引用，不删除任何记录。 */
+export async function inspectAttachmentHealth(): Promise<AttachmentAudit> {
+  const [db, storedKeys] = await Promise.all([loadDatabase(), listAttachmentKeys()]);
+  return auditAttachments(db.conversations, storedKeys);
+}
+
+/** 冷启动：把上次进程死亡时仍在 streaming 的回答标成 interrupted，保留已写正文。 */
+export async function markInterruptedStreams(): Promise<number> {
+  const db = await loadDatabase();
+  const changed: UniversalConversation[] = [];
+  let interrupted = 0;
+  for (const conversation of db.conversations) {
+    interrupted += countStreamingMessages(conversation);
+    if (markConversationInterrupted(conversation)) changed.push(conversation);
+  }
+  for (const conversation of changed) await putConversation(conversation);
+  return interrupted;
 }
 
 /** 清理未引用图片，返回清理数量。 */

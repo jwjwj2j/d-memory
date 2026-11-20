@@ -1,5 +1,7 @@
-import type { ApiConfig, ToolStep, TokenUsage, WebSource } from "./types";
+import type { ApiConfig, MessageTerminal, ToolStep, TokenUsage, WebSource } from "./types";
 import { normalizeModelParameters } from "./types";
+import { safeExternalUrl } from "./external";
+import { codePointLength, sliceByCodePoints, truncateByCodePoints } from "./text-boundary";
 
 /** 文本片段或图像片段；兼容 OpenAI 多模态 content 数组。 */
 export type ChatContentPart =
@@ -64,9 +66,9 @@ function messageText(message: ChatMessage): string {
 function clipTextToTokens(text: string, maxTokens: number): string {
   if (maxTokens <= 0) return "";
   if (estimateTextTokens(text) <= maxTokens) return text;
-  let size = Math.max(1, text.length);
+  let size = Math.max(1, codePointLength(text));
   while (size > 1) {
-    const candidate = `${text.slice(0, size).trimEnd()}…`;
+    const candidate = `${sliceByCodePoints(text, size).trimEnd()}…`;
     if (estimateTextTokens(candidate) <= maxTokens) return candidate;
     size = Math.floor(size * 0.8);
   }
@@ -84,7 +86,7 @@ function buildEarlierDigest(messages: ChatMessage[], maxTokens: number): string 
     const text = messageText(message).replace(/\s+/g, " ").trim();
     if (!text) return "";
     const limit = message.role === "assistant" ? Math.min(120, perLine) : perLine;
-    return `${role}：${text.length > limit ? `${text.slice(0, limit)}…` : text}`;
+    return `${role}：${truncateByCodePoints(text, limit)}`;
   }).filter(Boolean);
   if (lines.length === 0) return "";
   return clipTextToTokens(lines.join("\n"), maxTokens);
@@ -257,6 +259,8 @@ export interface StreamChatResult {
   sources: WebSource[];
   toolSteps: ToolStep[];
   usage?: TokenUsage;
+  /** 服务端给出的结束原因；正常 stop 为 "stop"。 */
+  finishReason?: string;
 }
 
 /** 一帧 SSE 归一化结果；纯函数，方便用探针存档做单测。 */
@@ -269,6 +273,10 @@ export interface ParsedStreamEvent {
   /** 本帧出现的工具事件条数（深度搜索时间线用）。 */
   toolEventCount: number;
   usage?: TokenUsage;
+  /** 本帧给出的结束原因；没有该字段时为空。 */
+  finishReason?: string;
+  /** HTTP 200 流里的无名错误帧：只保留服务端原文，交给调用方抛出。 */
+  errorMessage?: string;
   finished: boolean;
 }
 
@@ -279,16 +287,33 @@ const STREAM_IDLE_TIMEOUT_MS = 120_000;
 /** 非流式请求（摘要/搜索/测试连接）的整体超时。 */
 const REQUEST_TIMEOUT_MS = 90_000;
 
-function normalizeUsage(raw: unknown): TokenUsage | undefined {
+/** 解析服务端 usage；DeepSeek 会额外返回前缀缓存的命中/未命中 tokens。 */
+export function normalizeUsage(raw: unknown): TokenUsage | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const record = raw as { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  const record = raw as {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    prompt_cache_hit_tokens?: number;
+    prompt_cache_miss_tokens?: number;
+  };
+  const readCount = (value: unknown): number | undefined => {
+    if (typeof value !== "number" && typeof value !== "string") return undefined;
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0) return undefined;
+    return Math.round(number);
+  };
   const promptTokens = Math.max(0, Math.round(Number(record.prompt_tokens) || 0));
   const completionTokens = Math.max(0, Math.round(Number(record.completion_tokens) || 0));
   if (promptTokens + completionTokens === 0) return undefined;
+  const cacheHitTokens = readCount(record.prompt_cache_hit_tokens);
+  const cacheMissTokens = readCount(record.prompt_cache_miss_tokens);
   return {
     promptTokens,
     completionTokens,
     totalTokens: Math.max(0, Math.round(Number(record.total_tokens) || promptTokens + completionTokens)),
+    ...(cacheHitTokens === undefined ? {} : { cacheHitTokens }),
+    ...(cacheMissTokens === undefined ? {} : { cacheMissTokens }),
   };
 }
 
@@ -307,6 +332,10 @@ export function apiErrorText(error: unknown): string {
     if (error.status === 402) return "账户余额不足，请前往服务商控制台充值后重试。";
     if (error.status === 403) return "没有访问权限：Key 可能被禁用，或该模型不在当前套餐内。";
     if (error.status === 404) return "API 地址或模型名不存在，请检查设置里的 Base URL 与模型。";
+    if (error.status === 400) {
+      // 400 与 402 分开：400 是请求本身不被接受，重试同一请求不会好。
+      return `请求参数或模型名不被接受（HTTP 400）${error.message ? `：${error.message}` : "，请检查设置里的模型与参数。"}`;
+    }
     if (error.status === 429) return "请求过于频繁或超出限额，请稍后再试。";
     if (error.status >= 500) return `服务商暂时不可用（HTTP ${error.status}），请稍后重试。`;
     return error.message || `请求失败（HTTP ${error.status}）`;
@@ -374,6 +403,8 @@ interface RawAnnotationNode {
   description?: unknown;
   site?: unknown;
   site_name?: unknown;
+  /** 图标直链；只接受 http(s)，其他 scheme 丢弃。 */
+  site_icon?: unknown;
   published_at?: unknown;
   publishedAt?: unknown;
   start_index?: unknown;
@@ -400,7 +431,7 @@ interface RawToolCall {
   queries?: unknown;
   url?: unknown;
   title?: unknown;
-  page?: { url?: unknown; title?: unknown; published_at?: unknown };
+  page?: { url?: unknown; title?: unknown; published_at?: unknown; site_icon?: unknown };
   sources?: unknown;
   calls?: RawToolCall[];
   error?: unknown;
@@ -427,6 +458,8 @@ function normalizeSourceNode(raw: unknown): WebSource | null {
   const site = nonEmptyString(node.site_name) ?? nonEmptyString(node.site);
   const publishedAt = nonEmptyString(node.published_at) ?? nonEmptyString(node.publishedAt);
   const snippet = nonEmptyString(node.snippet) ?? nonEmptyString(node.description);
+  // 官方给的是 cdn.deepseek.com 直链；非 http(s)（含空串）一律不渲染图标。
+  const siteIcon = safeExternalUrl(nonEmptyString(node.site_icon) ?? "") ?? undefined;
   const start = Number(node.start_index);
   const end = Number(node.end_index);
   const hasRange = Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start;
@@ -434,6 +467,7 @@ function normalizeSourceNode(raw: unknown): WebSource | null {
     url,
     title,
     site,
+    siteIcon,
     publishedAt,
     snippet,
     startIndex: hasRange ? Math.round(start) : undefined,
@@ -553,6 +587,46 @@ export function finalizeSourceRanges(sources: WebSource[], contentLength: number
   });
 }
 
+/** 把各家结束原因收敛到本项目认识的几个值；未知值原样保留，不猜成功。 */
+export function normalizeFinishReason(raw: unknown): string | undefined {
+  if (typeof raw !== "string" || !raw.trim()) return undefined;
+  switch (raw.trim()) {
+    case "end_turn":
+    case "stop":
+      return "stop";
+    case "max_tokens":
+    case "length":
+      return "length";
+    case "refusal":
+      return "refusal";
+    case "content_filter":
+      return "content_filter";
+    default:
+      return raw.trim();
+  }
+}
+
+/** 服务端结束原因 + 实际正文 → 尾部提示类型；正常有正文的 stop 不写。 */
+export function messageTerminalFor(
+  finishReason: string | undefined,
+  content: string,
+): MessageTerminal | undefined {
+  if (finishReason === "refusal") return "refusal";
+  if (finishReason === "content_filter") return "content_filter";
+  if (finishReason === "length") return "length";
+  if (!content.trim()) return "empty";
+  return undefined;
+}
+
+/** 无名错误帧只认 error.message / error 字符串；普通 message 字段不当错误。 */
+function streamErrorMessage(record: { error?: unknown }): string | undefined {
+  const error = record.error;
+  if (typeof error === "string" && error.trim()) return error.trim();
+  if (!error || typeof error !== "object") return undefined;
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" && message.trim() ? message.trim() : undefined;
+}
+
 /** 归一化一帧 Chat Completions 数据；空帧也返回结构，方便调用方直接 spread。 */
 export function parseStreamEvent(data: unknown): ParsedStreamEvent {
   const record = data as {
@@ -563,9 +637,13 @@ export function parseStreamEvent(data: unknown): ParsedStreamEvent {
       finish_reason?: string;
     }>;
     usage?: unknown;
+    stop_reason?: unknown;
+    error?: unknown;
   };
   const choice = record.choices?.[0];
   const delta = choice?.delta ?? {};
+  // Anthropic 兼容接口把结束原因放在顶层 stop_reason；OpenAI 兼容放在 choice。
+  const finishReason = normalizeFinishReason(choice?.finish_reason ?? record.stop_reason);
   // 探针实测工具事件在 choice 级，不在 delta；delta 保留兼容旧样本。
   const events = toolEventsFrom(choice?.server_tool_event ?? delta.server_tool_event);
   const annotations = Array.isArray(delta.annotations)
@@ -583,6 +661,7 @@ export function parseStreamEvent(data: unknown): ParsedStreamEvent {
   const toolSteps = events
     .map((event) => parseToolCall(event))
     .filter((step): step is ToolStep => Boolean(step));
+  const errorMessage = streamErrorMessage(record);
   return {
     content: typeof delta.content === "string" ? delta.content : choice?.message?.content ?? "",
     thinking: typeof delta.reasoning_content === "string" ? delta.reasoning_content : "",
@@ -590,7 +669,13 @@ export function parseStreamEvent(data: unknown): ParsedStreamEvent {
     toolSteps,
     toolEventCount: events.length,
     usage: normalizeUsage(record.usage),
-    finished: choice?.finish_reason === "stop" || choice?.finish_reason === "length",
+    ...(finishReason === undefined ? {} : { finishReason }),
+    ...(errorMessage === undefined ? {} : { errorMessage }),
+    finished:
+      finishReason === "stop" ||
+      finishReason === "length" ||
+      finishReason === "refusal" ||
+      finishReason === "content_filter",
   };
 }
 
@@ -762,6 +847,7 @@ export async function streamChat(
     let full = "";
     let thinking = "";
     let usage: TokenUsage | undefined;
+    let finishReason: string | undefined;
     const seenUrls = new Set<string>();
     const sources: WebSource[] = [];
     let toolSteps: ToolStep[] = [];
@@ -782,6 +868,9 @@ export async function streamChat(
           if (!payload || payload === "[DONE]") continue;
           try {
             const parsed = parseStreamEvent(JSON.parse(payload));
+            // 无名错误帧：保留服务端原文，按失败结束，不产生成功块。
+            if (parsed.errorMessage) throw new ApiError(0, parsed.errorMessage);
+            if (parsed.finishReason) finishReason = parsed.finishReason;
             if (parsed.usage) usage = parsed.usage;
             if (parsed.thinking) {
               thinking += parsed.thinking;
@@ -806,7 +895,8 @@ export async function streamChat(
                 handlers.onSteps?.([...toolSteps]);
               }
             }
-          } catch {
+          } catch (error) {
+            if (error instanceof ApiError) throw error;
             // 忽略不完整/非 JSON 的 keep-alive 帧。
           }
         }
@@ -819,6 +909,7 @@ export async function streamChat(
       sources: finalizeSourceRanges(sources, full.length),
       toolSteps,
       usage,
+      ...(finishReason === undefined ? {} : { finishReason }),
     };
   } catch (error) {
     throw translateNetworkError(error, guard);

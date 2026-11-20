@@ -7,6 +7,8 @@ export interface MemoryReference {
   conversationId: string;
   title: string;
   snippet: string;
+  /** 搜索结果卡用的紧凑片段（240 码点、命中居中）；缺省时回退 snippet。 */
+  cardSnippet?: string;
   score: number;
   /** 片段里命中度最高的消息索引；用于精确跳转并高亮原消息。 */
   messageIndex?: number;
@@ -18,6 +20,10 @@ export interface TokenUsage {
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
+  /** 命中前缀缓存的输入 tokens；非 DeepSeek / 旧记录没有这个字段。 */
+  cacheHitTokens?: number;
+  /** 未命中缓存的输入 tokens；与 cacheHitTokens 一起构成命中率的分母。 */
+  cacheMissTokens?: number;
 }
 
 export interface UsageDay {
@@ -26,6 +32,9 @@ export interface UsageDay {
   completionTokens: number;
   requests: number;
   models: Record<string, number>;
+  /** 当天命中缓存的输入 tokens；旧文件没有时为 undefined，按 0 处理。 */
+  cacheHitTokens?: number;
+  cacheMissTokens?: number;
 }
 
 export interface UsageStats {
@@ -35,6 +44,8 @@ export interface UsageStats {
   daily: Record<string, UsageDay>;
   models: Record<string, number>;
   updatedAt: number;
+  cacheHitTokens?: number;
+  cacheMissTokens?: number;
 }
 
 export interface UniversalAttachment {
@@ -49,6 +60,12 @@ export interface UniversalAttachment {
   kind?: "image" | "document";
   /** 文档页数；非负整数，仅 kind=document 有意义。 */
   pages?: number;
+  /**
+   * 导出包内嵌的原图（data URL）。
+   * 只出现在导出 JSON 里：导入时解回字节写入附件库并换成 key，
+   * 不会以 base64 形态留在对话记录里。
+   */
+  dataUrl?: string;
 }
 
 /** 输入区待发送图片；只活在当前标签的草稿里，发送后转为 UniversalAttachment。 */
@@ -61,12 +78,42 @@ export interface PendingImage {
   dataUrl: string;
 }
 
+/** 一条消息里带过的文本文件；不含正文（正文在 content 里，供重说与导出复现）。 */
+export interface MessageFile {
+  name: string;
+  size?: number;
+  chars?: number;
+  clipped?: boolean;
+}
+
+/** 输入区待发送的文本文件；正文只在发送时拼进请求，界面只显示一条文件条。 */
+export interface PendingFile {
+  key: string;
+  name: string;
+  size: number;
+  /** 本地解析出的正文（可能被截断）。 */
+  text: string;
+  /** 原文超过单文件上限时为 true。 */
+  clipped: boolean;
+  /** 解析出的字符数（截断前）。 */
+  chars: number;
+}
+
+/** 生成中排队的一条消息；不落库，发送时才变成 UniversalMessage。 */
+export interface QueuedSend {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
 /** 一条联网来源。startIndex / endIndex 指向正文的字符区间，角标插在段尾。 */
 export interface WebSource {
   url: string;
   title: string;
   /** 站点名；官方载荷只给 URL 时由渲染层回退成域名。 */
   site?: string;
+  /** 站点图标直链（官方 `site_icon`，通常是 cdn.deepseek.com）；缺失时渲染层用首字占位。 */
+  siteIcon?: string;
   /** 发布时间（ISO 字符串）。 */
   publishedAt?: string;
   /** 搜索结果的正文摘要；官方载荷没给时不显示。 */
@@ -101,6 +148,8 @@ export interface UniversalMessage {
   toolSteps?: ToolStep[];
   /** 官方导出里的附件元数据；二进制原文件不会随导出包导入。 */
   attachments?: UniversalAttachment[];
+  /** 本地文本附件元数据；正文已拼在 content 里，界面只显示文件条。 */
+  files?: MessageFile[];
   /** 这条消息是否由 V4 的 API 对话生成。 */
   source?: "import" | "api";
   /** 非对话生成的消息类型；界面据此标注 OCR / 语音转写。 */
@@ -128,7 +177,20 @@ export interface UniversalMessage {
   alternatives?: MessageAlternative[];
   /** 当前展示 alternatives 里的第几个（0 基）。 */
   activeVariant?: number;
+  /**
+   * 回合以非正常方式结束时的原因；正常 stop 不写。
+   * 用于在气泡下方显示可解释的尾部提示，而不是把空答复伪装成成功。
+   */
+  terminal?: MessageTerminal;
+  /**
+   * 仅表示“这条回答还在写/上次写到一半”的持久化状态。
+   * 正常结束或主动停止后清空；冷启动发现 streaming 时改成 interrupted。
+   */
+  streamState?: MessageStreamState;
 }
+
+export type MessageTerminal = "length" | "refusal" | "content_filter" | "empty";
+export type MessageStreamState = "streaming" | "interrupted";
 
 export interface MessageAlternative {
   id: string;
@@ -141,6 +203,21 @@ export interface MessageAlternative {
  * V4 的唯一对话模型。API 生成与历史 JSON 导入都收敛到这里，
  * 存储和 UI 不再区分来源格式。
  */
+/** 一条滚动摘要：只覆盖到 `coveredThroughMessageId`，之后的原文仍会随请求发送。 */
+export interface ConversationSummary {
+  id: string;
+  text: string;
+  /** 覆盖范围的最后一条消息 id；该消息被删除则摘要失效。 */
+  coveredThroughMessageId: string;
+  /** 覆盖的对话消息条数（不含 system），用于展示。 */
+  coveredCount?: number;
+  createdAt: number;
+  /** 生成摘要用的模型名。 */
+  model?: string;
+  /** 用户手改过的时间；自动摘要不得覆盖带该字段的摘要。 */
+  editedAt?: number;
+}
+
 export interface UniversalConversation {
   id: string;
   title: string;
@@ -148,6 +225,8 @@ export interface UniversalConversation {
   source: "import" | "api";
   model?: string;
   messages: UniversalMessage[];
+  /** 较早对话的滚动摘要；按覆盖到的消息 id 锚定，旧对话没有该字段。 */
+  summaries?: ConversationSummary[];
   createdAt: number;
   updatedAt: number;
   category?: string;
@@ -341,6 +420,8 @@ export interface CapabilitySettings {
   asr: boolean;
   voiceId: "stella" | "tide";
   autoRead: boolean;
+  /** 较早对话自动滚动摘要；按次计费，默认关闭。 */
+  autoSummary: boolean;
 }
 
 export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
@@ -352,6 +433,7 @@ export const DEFAULT_CAPABILITY_SETTINGS: CapabilitySettings = {
   asr: false,
   voiceId: "stella",
   autoRead: false,
+  autoSummary: false,
 };
 
 /** 只认白名单字段：旧配置缺字段时补默认值，未知字段直接忽略。 */
@@ -366,6 +448,7 @@ export function normalizeCapabilitySettings(raw?: Partial<CapabilitySettings> | 
     asr: source.asr === true,
     voiceId: source.voiceId === "tide" ? "tide" : "stella",
     autoRead: source.autoRead === true,
+    autoSummary: source.autoSummary === true,
   };
 }
 
@@ -388,6 +471,10 @@ export interface TabState {
   draft?: boolean;
   /** 每标签独立草稿，切换标签不丢失。 */
   inputDraft?: string;
+  /** 生成中排队的消息；只在内存里，真正发送时才落库。 */
+  queue?: QueuedSend[];
+  /** 待随下一条消息发出的引用块；只活在标签草稿里，发送后清空。 */
+  quote?: { text: string; messageId: string; title?: string };
   /** KeepAlive 滚动位置。 */
   scrollTop?: number;
   /** 是否挂载本地历史记忆，默认开启。 */
@@ -398,6 +485,8 @@ export interface TabState {
   thinking?: boolean;
   /** 待发送图片；发送成功或清空草稿时移除。 */
   pendingImages?: PendingImage[];
+  /** 待发送文本文件；发送成功或清空草稿时移除。 */
+  pendingFiles?: PendingFile[];
   /** 意图搜索标签的查询词。 */
   searchQuery?: string;
   /** 已生成摘要对应的查询词；用于命中缓存、避免切回标签重复付费。 */
@@ -408,6 +497,8 @@ export interface TabState {
   searchCachedHtml?: string;
   /** 筛选变过但摘要未重跑：切回标签时也只提示，不自动产生模型费用。 */
   searchSummaryDirty?: boolean;
+  /** 上次成功摘要对应的对话数据版本；用于识别「记忆已更新但摘要还是旧的」。 */
+  searchCachedRevision?: string;
   /** 网页检索结果缓存；与 searchWebQuery 一起避免重复付费。 */
   searchWebQuery?: string;
   searchWebHits?: SearchHit[];
@@ -487,5 +578,7 @@ export function emptyUsageStats(): UsageStats {
     daily: {},
     models: {},
     updatedAt: 0,
+    cacheHitTokens: 0,
+    cacheMissTokens: 0,
   };
 }

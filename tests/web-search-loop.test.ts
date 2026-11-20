@@ -95,6 +95,7 @@ describe("parseStreamEvent", () => {
                   title: "Python 教程",
                   snippet: "官方教程摘要",
                   site_name: "Python documentation",
+                  site_icon: "https://cdn.deepseek.com/site-icons/python.org",
                   published_at: "2025-09-16T16:0:00+00:00",
                 },
               ],
@@ -109,9 +110,25 @@ describe("parseStreamEvent", () => {
     expect(parsed.sources[0]).toMatchObject({
       url: "https://docs.python.org/",
       site: "Python documentation",
+      siteIcon: "https://cdn.deepseek.com/site-icons/python.org",
       snippet: "官方教程摘要",
       publishedAt: "2025-09-16T16:0:00+00:00",
     });
+  });
+
+  it("非 http(s) 的 site_icon 直接丢弃，不交给渲染层", () => {
+    const parsed = parseStreamEvent({
+      choices: [
+        {
+          delta: {
+            annotations: [
+              { type: "url_citation", url_citation: { url: "https://d.example/4", site_icon: "javascript:alert(1)" } },
+            ],
+          },
+        },
+      ],
+    });
+    expect(parsed.sources[0].siteIcon).toBeUndefined();
   });
 
   it("缺步骤号或 URL 的工具事件跳过，来源仍按 URL 去重", () => {
@@ -198,6 +215,7 @@ describe("normalizeCapabilitySettings", () => {
       asr: false,
       voiceId: "stella",
       autoRead: false,
+      autoSummary: false,
     });
   });
 

@@ -1,7 +1,8 @@
 import { getOutputDir, writeOutputZip } from "../native-storage";
 import { openLocalPath } from "../tauri";
 import { isTauriRuntime } from "./data";
-import type { UniversalConversation, UniversalMessage } from "./types";
+import { sliceByCodePoints } from "./text-boundary";
+import type { UniversalAttachment, UniversalConversation, UniversalMessage } from "./types";
 
 /** 单篇导出支持的三种格式。 */
 export type ExportFormat = "json" | "markdown" | "word";
@@ -52,6 +53,83 @@ export function buildJson(conversation: UniversalConversation): string {
   return `${JSON.stringify(conversation, null, 2)}\n`;
 }
 
+/** 单张图片内联上限：超过就不塞进 JSON（避免导出文件无上限膨胀）。 */
+const MAX_INLINE_BYTES = 12 * 1024 * 1024;
+
+/** Blob → base64（不依赖 FileReader，Node 单测与浏览器都能用）。 */
+async function blobToBase64Bytes(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const chunk = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunk));
+  }
+  return btoa(binary);
+}
+
+/**
+ * 导出 JSON 时把图片原图内联进附件（`dataUrl`）。
+ * 只带 `key` 的导出换设备后就是死链接——这正是「导出再导入图片空白」的根因。
+ * 取不到字节（附件库已清、key 失效）或体积超限时保持原样，导入侧会显示为「原图未随包」。
+ */
+export async function buildJsonWithAttachments(
+  conversation: UniversalConversation,
+  load: (key: string) => Promise<Blob | undefined>,
+): Promise<string> {
+  const messages: typeof conversation.messages = [];
+  for (const message of conversation.messages) {
+    if (!message.attachments?.length) {
+      messages.push(message);
+      continue;
+    }
+    const attachments: UniversalAttachment[] = [];
+    for (const attachment of message.attachments) {
+      if (attachment.dataUrl || !attachment.key) {
+        attachments.push(attachment);
+        continue;
+      }
+      const blob = await load(attachment.key).catch(() => undefined);
+      if (!blob || blob.size === 0 || blob.size > MAX_INLINE_BYTES) {
+        attachments.push(attachment);
+        continue;
+      }
+      const mime = blob.type || attachment.mime || "application/octet-stream";
+      const dataUrl = `data:${mime};base64,${await blobToBase64Bytes(blob)}`;
+      attachments.push({ ...attachment, mime, size: attachment.size ?? blob.size, dataUrl });
+    }
+    messages.push({ ...message, attachments });
+  }
+  return `${JSON.stringify({ ...conversation, messages }, null, 2)}\n`;
+}
+
+/** 附件体积：导出里没有格式化函数可用，避免 0 B / NaN。 */
+function formatAttachmentSize(bytes?: number): string {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/**
+ * 导出时的附件说明行。此前导出的 Markdown/Word 只有正文，
+ * 图片、上传的文件、联网来源全部消失，导出再导入就变成「什么都没有」——
+ * 这里至少把「有哪些附件、有没有原图」写进文件，让导出件可读、可核对。
+ */
+function attachmentLines(message: UniversalMessage): string[] {
+  return (message.attachments ?? []).map((attachment) => {
+    const size = formatAttachmentSize(attachment.size);
+    const state = attachment.key ? "原图可显示" : "原图未随导出包保存";
+    return `附件：${attachment.name}${size ? ` · ${size}` : ""} · ${state}`;
+  });
+}
+
+function sourceLines(message: UniversalMessage): string[] {
+  return (message.sources ?? []).map((source) => {
+    const site = source.site ? `${source.site} — ` : "";
+    return `来源：${site}${source.url}`;
+  });
+}
+
 export function buildMarkdown(conversation: UniversalConversation): string {
   const title = conversation.title.trim() || "未命名对话";
   const blocks: string[] = [`# ${title}`];
@@ -59,6 +137,11 @@ export function buildMarkdown(conversation: UniversalConversation): string {
     const label =
       message.role === "user" ? "**User**" : message.role === "assistant" ? "**Assistant**" : "**System**";
     blocks.push(label, "", message.content.trim());
+    const thinking = message.thinking?.trim();
+    if (thinking) blocks.push("", "> 思考过程", "", ...thinking.split(/\n/).map((line) => `> ${line}`));
+    for (const line of [...attachmentLines(message), ...sourceLines(message)]) {
+      blocks.push("", `> ${line}`);
+    }
   }
   return `${blocks.join("\n\n").trimEnd()}\n`;
 }
@@ -133,6 +216,34 @@ async function buildDocxBlob(conversation: UniversalConversation): Promise<Blob>
         );
       }
     }
+    const thinking = message.thinking?.trim();
+    if (thinking) {
+      paragraphs.push(
+        new Paragraph({
+          spacing: { before: 120, after: 40 },
+          children: [new TextRun({ text: "思考过程", bold: true, size: 18 })],
+        }),
+      );
+      for (const line of thinking.split(/\n{2,}/)) {
+        const text = line.trim();
+        if (!text) continue;
+        paragraphs.push(
+          new Paragraph({
+            spacing: { after: 60 },
+            children: [new TextRun({ text, italics: true, size: 18 })],
+          }),
+        );
+      }
+    }
+    // 附件与来源同样写进 Word，否则导出的文档读不出「这条回答参考了什么、带没带图」。
+    for (const line of [...attachmentLines(message), ...sourceLines(message)]) {
+      paragraphs.push(
+        new Paragraph({
+          spacing: { after: 40 },
+          children: [new TextRun({ text: line, size: 18, color: "6B7280" })],
+        }),
+      );
+    }
   }
 
   const doc = new Document({ sections: [{ children: paragraphs }] });
@@ -149,7 +260,12 @@ export async function buildExportBlob(
   conversation: UniversalConversation,
   format: ExportFormat,
 ): Promise<Blob> {
-  if (format === "json") return new Blob([buildJson(conversation)], { type: mimeOf(format) });
+  if (format === "json") {
+    const { getAttachment } = await import("./db");
+    return new Blob([await buildJsonWithAttachments(conversation, async (key) => (await getAttachment(key))?.blob)], {
+      type: mimeOf(format),
+    });
+  }
   if (format === "markdown") return new Blob([buildMarkdown(conversation)], { type: mimeOf(format) });
   return buildDocxBlob(conversation);
 }
@@ -328,5 +444,5 @@ export function summarizeExportResult(result: ExportResult): string {
 
 /** 消息正文按行截断，给 manifest/摘要用。 */
 export function firstLinePreview(message: UniversalMessage, limit = 60): string {
-  return message.content.replace(/\s+/g, " ").trim().slice(0, limit);
+  return sliceByCodePoints(message.content.replace(/\s+/g, " ").trim(), limit);
 }

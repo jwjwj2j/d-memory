@@ -1,4 +1,5 @@
 import type { UniversalConversation, UniversalMessage } from "./types";
+import { remapSummariesForBranch } from "./summary";
 
 /** 分支要携带的上下文范围：最近 10 条（默认，省 Token）/ 全部历史。 */
 export type BranchMode = "recent10" | "all";
@@ -51,11 +52,13 @@ export function buildBranchConversation(
     forkId,
     forkFromMessageId: message.id,
   }));
+  const summaries = remapSummariesForBranch(source.summaries, messages);
   return {
     ...cloneMessages(source),
     id: `branch-${forkId}`,
     title: branchTitle(source),
     messages,
+    summaries: summaries.length ? summaries : undefined,
     createdAt: now,
     updatedAt: now,
     pinned: false,

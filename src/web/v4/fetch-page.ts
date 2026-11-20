@@ -1,4 +1,5 @@
 import { getFetch, parseApiError, toolEndpoint } from "./api";
+import { truncateByCodePoints } from "./text-boundary";
 import type { ApiConfig } from "./types";
 
 export type FetchPageReason = "timeout" | "unavailable" | "too-large" | "login" | "invalid" | "network";
@@ -43,7 +44,7 @@ export function summarizePage(content: string, max = 700): string {
     .replace(/^[#>*\-+]+\s*/gm, "")
     .replace(/\s+/g, " ")
     .trim();
-  return plain.length > max ? `${plain.slice(0, max)}…` : plain;
+  return truncateByCodePoints(plain, max);
 }
 
 /** 取回正文；同一 URL 命中缓存，不重复计费。 */

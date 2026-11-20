@@ -17,3 +17,19 @@ export function buildSearchSummaryContext(query: string, refs: readonly MemoryRe
     .join("\n\n");
   return `搜索意图：${query}\n\n本地记忆：\n${material || "（无匹配）"}`;
 }
+
+/**
+ * 对话数据的轻量版本：条数 + 最大更新时间 + 消息总数。
+ * 只用于判断摘要是否过期，不序列化全文，也不替代权限/删除检查。
+ */
+export function conversationRevision(
+  conversations: readonly { updatedAt: number; messages: readonly unknown[] }[],
+): string {
+  let maxUpdatedAt = 0;
+  let messageCount = 0;
+  for (const conversation of conversations) {
+    maxUpdatedAt = Math.max(maxUpdatedAt, Number(conversation.updatedAt) || 0);
+    messageCount += conversation.messages.length;
+  }
+  return `${conversations.length}:${maxUpdatedAt}:${messageCount}`;
+}

@@ -20,7 +20,7 @@
 - **超长上下文防爆**：当前对话超过 8000 字时，输入框上方出现“是否先提炼摘要以节省 API 费？”；确认后先摘要再回答，回答仍追加到旧记录。
 - **挂载历史记忆（RAG）**：输入框上方 `🧠 挂载历史记忆` 默认开启；发送时在本地用 TF-IDF 检索最相关的 2 篇旧对话，把摘要拼入 System Prompt；回答下方显示 `📎 已参考 N 篇本地记忆`，点击即可在当前标签打开旧记录。
 - **提示词模板**：悬停 AI 回复可 `💡 提取为模板`，调用 API 生成通用 System Prompt 并存入 `database.json`（浏览器回退 IndexedDB）；输入框上方 `⚡ 模板` 可一键填入。
-- **新手与防呆**：空库洞察页提供「导入历史 / 加载内置示例记忆」引导；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
+- **新手与防呆**：空库洞察页只提供「导入历史」引导，不写入任何示例对话；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
 - **IDE 工作台**：顶部可拖拽窗口；左侧 `+ 新建对话`、搜索、时间折叠历史、底栏导入/设置，支持侧边栏折叠为 56px 图标栏；右侧多标签页，支持关闭、拖拽排序和 KeepAlive 状态保留。
 - **原生数据层**：`database.json` 保存全部对话与模板，`config.json` 保存 AES-256-GCM 加密的 API Key 与设置，`usage_stats.json` 保存每日 Token/模型频次；Rust 端原子写入。
 - **数据安全**：设置页显示当前数据目录，桌面端可通过系统目录选择器更换；更换时询问是否迁移三个数据文件。
@@ -124,7 +124,6 @@ src/web/v4/
 ├── api.ts        OpenAI-compatible streaming + usage parsing
 ├── import.ts     JSON / ZIP → UniversalConversation
 ├── memory.ts     本地分词 + TF-IDF 记忆检索
-├── demo.ts       内置示例记忆
 ├── main.ts       terminal UI, tabs, RAG, templates, undo, auto-save
 └── styles.css    #0d1117 极客暗色 IDE 视觉
 ```
@@ -171,7 +170,7 @@ V4 仍是 **vanilla TypeScript + DOM**，不是 React/Vue。为避免引入新�
 - `npm run typecheck` 通过；
 - `npm test`：17 个测试文件 / 112 个用例通过；
 - `npm run build:web`：单文件网页，约 5.06 MB（gzip 1.80 MB）；
-- 浏览器 CDP 验收：空库 onboarding、加载内置示例记忆、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
+- 浏览器 CDP 验收：空库 onboarding（仅导入入口）、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
 - 原生层已验证 `cargo check` 0 warning；浏览器回退路径验证了置顶、完整继承 Token 提示、内部工具栏与双主题。
 - 本地 OpenAI 兼容测试服务验证：流式发送 → 自动保存 → 刷新页面后数据仍在；
 - CDP 验收：亮色 Toast 白底黑字、暗色 Toast `rgb(31,41,55)` 白字带图标；记忆开关切换与“已关闭/已开启”提示；左侧历史无继承下拉；

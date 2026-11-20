@@ -93,12 +93,53 @@ export function resetMemoryIndexCache(): void {
   cachedTokenCount = 0;
 }
 
+/** 卡片片段的默认长度（按 Unicode 码点计）。 */
+export const CARD_SNIPPET_CODE_POINTS = 240;
+
+/**
+ * 生成「命中居中」的紧凑片段：空白折叠、按码点截断、只有真的截断才加省略号。
+ * 用于搜索卡片与记忆来源卡；注入模型的材料仍用 excerptFor 的长片段。
+ */
+export function compactSnippet(
+  text: string,
+  queryTokens: Iterable<string>,
+  maxCodePoints = CARD_SNIPPET_CODE_POINTS,
+): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (!normalized || maxCodePoints <= 0) return "";
+  const chars = Array.from(normalized);
+  if (chars.length <= maxCodePoints) return normalized;
+
+  const lower = normalized.toLowerCase();
+  let marker = -1;
+  for (const token of queryTokens) {
+    const needle = token.toLowerCase();
+    if (!needle) continue;
+    const at = lower.indexOf(needle);
+    if (at < 0) continue;
+    const codepointIndex = Array.from(normalized.slice(0, at)).length;
+    if (marker < 0 || codepointIndex < marker) marker = codepointIndex;
+  }
+
+  // 先按近似位置开窗，再按「省略号也占位」收紧；上限极小时放弃省略号，避免超长。
+  const headWindow = Math.floor(maxCodePoints / 3);
+  let start = marker > 0 ? Math.max(0, Math.min(marker - headWindow, chars.length - 1)) : 0;
+  let end = Math.min(chars.length, start + maxCodePoints);
+  const head = start > 0 ? "…" : "";
+  const tail = end < chars.length ? "…" : "";
+  const bodyBudget = maxCodePoints - head.length - tail.length;
+  if (bodyBudget < 1) return chars.slice(0, maxCodePoints).join("");
+  end = Math.min(chars.length, start + bodyBudget);
+  const body = chars.slice(start, end).join("");
+  return `${start > 0 ? "…" : ""}${body}${end < chars.length ? "…" : ""}`;
+}
+
 function excerptFor(
   conversation: UniversalConversation,
   queryTokens: Set<string>,
   index: DocumentIndex,
   maxChars = 3000,
-): { snippet: string; messageIndex: number } {
+): { snippet: string; cardSnippet: string; messageIndex: number } {
   const messages = conversation.messages;
   let bestIndex = 0;
   let bestScore = -1;
@@ -130,7 +171,11 @@ function excerptFor(
     parts.push(piece);
     total += piece.length + 2;
   }
-  return { snippet: parts.join("\n").slice(0, maxChars), messageIndex: bestIndex };
+  return {
+    snippet: parts.join("\n").slice(0, maxChars),
+    cardSnippet: compactSnippet(messages[bestIndex]?.content ?? "", queryTokens),
+    messageIndex: bestIndex,
+  };
 }
 
 /** 提问里的“功能词”，出现在每句话里却对检索没有区分度。 */
@@ -238,7 +283,7 @@ export function retrieveMemory(
     .filter((doc) => doc.weight >= MIN_ABSOLUTE_WEIGHT)
     // 准入闸门：3 字词命中不够就整篇丢弃，绝不凑数。
     .filter((doc) => specificTokens.length === 0 || doc.specificHits >= requiredSpecific)
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.score - a.score || a.conversation.id.localeCompare(b.conversation.id));
   if (ranked.length === 0) return [];
   const bestScore = ranked[0].score;
   return ranked
@@ -251,6 +296,7 @@ export function retrieveMemory(
         conversationId: doc.conversation.id,
         title: doc.conversation.title,
         snippet: excerpt.snippet,
+        cardSnippet: excerpt.cardSnippet,
         messageIndex: excerpt.messageIndex,
         score: Number(doc.score.toFixed(3)),
       };

@@ -42,11 +42,31 @@ export function toolStepCounts(steps: ToolStep[]): { searches: number; reads: nu
   return { searches, reads };
 }
 
+/**
+ * 摘要口径：真实载荷常常只给 `call_completed.sources`，没有独立的「打开页面」步骤，
+ * 于是旧口径会显示「1 次检索 · 0 个页面」，而下面明明摆着 14 张来源卡（用户看到的
+ * 就是「0 次检索 · 2 个页面」这种自相矛盾）。这里以「来源数」为网页数，
+ * 检索次数取去重后的 query 数；只有来源而没有任何 search 步骤时按 1 次算。
+ */
+export function toolStepSummary(steps: ToolStep[], sourceCount = 0): string {
+  const { searches: searchSteps } = toolStepCounts(steps);
+  const queries = new Set<string>();
+  for (const step of steps) {
+    if (step.kind !== "search") continue;
+    for (const query of step.queries ?? []) {
+      const trimmed = query.trim();
+      if (trimmed) queries.add(trimmed.toLowerCase());
+    }
+  }
+  const searchCount = Math.max(queries.size > 0 ? queries.size : searchSteps, sourceCount > 0 ? 1 : 0);
+  const pageCount = sourceCount > 0 ? sourceCount : toolStepCounts(steps).reads;
+  return `${searchCount} 次检索 · ${pageCount} 个网页`;
+}
+
 /** 收尾后只留一行折叠摘要；没有工具事件就不渲染。 */
-export function toolStepsCollapsedHtml(steps: ToolStep[]): string {
+export function toolStepsCollapsedHtml(steps: ToolStep[], sourceCount = 0): string {
   if (!steps.length) return "";
-  const { searches, reads } = toolStepCounts(steps);
-  const summary = `${searches} 次检索 · ${reads} 个页面`;
+  const summary = toolStepSummary(steps, sourceCount);
   return `<details class="message-tool-steps is-collapsed">
     <summary><span class="tool-steps-summary">${summary}</span></summary>
     <div class="tool-step-list">${steps.map((step) => stepRow(step)).join("")}</div>

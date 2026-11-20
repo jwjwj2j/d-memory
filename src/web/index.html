@@ -195,6 +195,10 @@
             <h2 id="settings-title">设置</h2>
             <p>账户、数据、模型接入与外观偏好。</p>
           </div>
+          <div class="settings-search" id="settings-search">
+            <input id="settings-search-input" class="field-input" type="search" placeholder="搜索设置：缓存、回收、密钥…" autocomplete="off" aria-label="搜索设置" />
+            <div id="settings-search-results" class="settings-search-results" role="listbox" aria-label="设置搜索结果" hidden></div>
+          </div>
           <button id="settings-close" class="icon-button" type="button" aria-label="关闭">×</button>
         </header>
 
@@ -208,7 +212,7 @@
 
           <div class="settings-content">
             <section class="settings-section" data-settings-section="account" hidden>
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-license">
                 <h3>授权状态</h3>
                 <p class="settings-card-desc">一机一码，激活后永久有效。</p>
                 <div class="settings-kv"><span>当前状态</span><strong id="settings-license-status">校验中…</strong></div>
@@ -222,7 +226,7 @@
             </section>
 
             <section class="settings-section" data-settings-section="data" hidden>
-              <details class="settings-card-block settings-disclosure" open>
+              <details class="settings-card-block settings-disclosure" id="settings-storage-section" open>
                 <summary class="settings-disclosure-head">
                   <span class="settings-disclosure-title">本机存储</span>
                   <span class="settings-disclosure-meta">目录、备份与恢复</span>
@@ -238,14 +242,14 @@
                   </div>
                   <span id="storage-path-hint" class="field-hint"></span>
                   <p class="backup-meta">上次备份：<span id="last-backup-time">从未备份</span></p>
-                  <div class="settings-row">
+                  <div class="settings-row" id="settings-backup">
                     <button id="btn-backup-now" class="button primary" type="button">一键备份</button>
                     <button id="btn-backup-export" class="button secondary" type="button">导出备份</button>
                     <button id="btn-backup-restore" class="button secondary" type="button">从文件恢复</button>
                   </div>
                 </div>
               </details>
-              <details class="settings-card-block settings-disclosure">
+              <details class="settings-card-block settings-disclosure" id="settings-import-block">
                 <summary class="settings-disclosure-head">
                   <span class="settings-disclosure-title">迁移与同步</span>
                   <span class="settings-disclosure-meta">导入历史、手机扫码同步</span>
@@ -257,19 +261,19 @@
                     <button id="settings-info" class="button ghost" type="button">数据说明</button>
                   </div>
                   <p class="settings-card-desc">设置文件包含模型参数与外观，不含 API Key；换机后需重新填写 Key。</p>
-                  <div class="settings-row">
+                  <div class="settings-row" id="settings-transfer">
                     <button id="settings-export-json" class="button secondary" type="button">导出设置</button>
                     <button id="settings-import-json" class="button secondary" type="button">导入设置</button>
                     <input id="settings-import-file" type="file" accept="application/json,.json" hidden />
                   </div>
                   <p id="settings-storage" class="field-hint"></p>
                   <p class="settings-card-desc">在电脑端生成二维码，手机扫码后临时传输本地数据；传输结束服务立即关闭。</p>
-                  <div class="settings-row">
+                  <div class="settings-row" id="settings-lan-sync-block">
                     <button id="settings-lan-sync" class="button secondary" type="button">生成同步二维码</button>
                   </div>
                 </div>
               </details>
-              <details class="settings-card-block settings-disclosure">
+              <details class="settings-card-block settings-disclosure" id="settings-cleanup">
                 <summary class="settings-disclosure-head">
                   <span class="settings-disclosure-title">清理与回收</span>
                   <span class="settings-disclosure-meta">回收站、未引用附件</span>
@@ -280,23 +284,30 @@
                     <button id="open-trash" class="button secondary" type="button">打开回收站</button>
                     <span id="trash-count" class="field-hint"></span>
                   </div>
-                  <p class="settings-card-desc">重复导入或删除对话后，附件库可能残留已没有对话引用的旧图片。</p>
+                  <p class="settings-card-desc">重复导入或删除对话后，附件库可能残留已没有对话引用的旧文件。</p>
                   <div class="settings-row">
-                    <button id="cleanup-attachments" class="button secondary" type="button">清理未引用图片</button>
+                    <button id="cleanup-attachments" class="button secondary" type="button">清理未引用附件</button>
+                    <button id="copy-attachment-list" class="button ghost" type="button">复制清单</button>
                     <span id="attachment-stats" class="field-hint"></span>
+                  </div>
+                  <p class="settings-card-desc">只读扫描不会删除：分别列出未被引用、只被回收站引用、记录缺失的附件。</p>
+                  <div class="settings-row">
+                    <button id="scan-attachment-health" class="button secondary" type="button">扫描引用</button>
+                    <button id="copy-attachment-audit" class="button ghost" type="button" disabled>复制扫描清单</button>
+                    <span id="attachment-audit-stats" class="field-hint"></span>
                   </div>
                 </div>
               </details>
             </section>
 
             <section class="settings-section" data-settings-section="model" hidden>
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-providers">
                 <h3>模型提供商</h3>
                 <p class="settings-card-desc">多平台 API 直连：DeepSeek、Kimi，以及任意 OpenAI 兼容服务（通义、豆包、自建网关等）。</p>
                 <div id="provider-list" class="provider-list"></div>
                 <button id="provider-add" class="provider-add has-icon" type="button"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>添加模型提供商</button>
               </article>
-              <details class="settings-card-block settings-disclosure">
+              <details class="settings-card-block settings-disclosure" id="settings-usage-block">
                 <summary class="settings-disclosure-head">
                   <span class="settings-disclosure-title">Token 用量</span>
                   <span class="settings-disclosure-meta">仅本机统计，不上报</span>
@@ -305,9 +316,9 @@
                   <div id="settings-usage" class="settings-usage"></div>
                 </div>
               </details>
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-capabilities">
                 <h3>能力开关</h3>
-                <p class="settings-card-desc">按次计费的能力默认关闭；只对 DeepSeek 官方地址生效。网页检索、OCR 与语音输入各自独立开关（图片输入由模型决定，deepseek-flash 直接可用）。</p>
+                <p class="settings-card-desc">按次计费的能力默认关闭；只对 DeepSeek 官方地址生效。网页检索与 OCR 各自独立开关（图片输入由模型决定，deepseek-flash 直接可用）。</p>
                 <div class="settings-kv">
                   <span>官方网页检索</span>
                   <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="webSearch" role="switch" aria-checked="false">
@@ -322,15 +333,26 @@
                     <span data-capability-label>关闭</span>
                   </button>
                 </div>
-                <div class="settings-kv">
+                <div class="settings-kv" data-mobile-only>
                   <span>语音输入</span>
                   <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="asr" role="switch" aria-checked="false">
                     <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
                     <span data-capability-label>关闭</span>
                   </button>
                 </div>
+                <div class="settings-kv">
+                  <span>自动滚动摘要</span>
+                  <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="autoSummary" role="switch" aria-checked="false">
+                    <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                    <span data-capability-label>关闭</span>
+                  </button>
+                </div>
+                <div class="settings-row">
+                  <button id="summarize-now" class="button secondary" type="button" data-action="summarize-now">立即摘要</button>
+                  <span class="field-hint">最近 6 条始终保留原文；摘要只影响较早对话。</span>
+                </div>
               </article>
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-voice">
                 <h3>语音</h3>
                 <p class="settings-card-desc">朗读使用当前启用模型的 API Key；自动朗读只作用于当前会话的助手回复。</p>
                 <div class="settings-kv">
@@ -351,7 +373,7 @@
             </section>
 
             <section class="settings-section" data-settings-section="appearance">
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-theme">
                 <h3>主题模式</h3>
                 <p class="settings-card-desc">界面与图表随主题切换，也可以跟随系统。</p>
                 <div class="theme-switch" role="radiogroup" aria-label="主题模式">
@@ -360,7 +382,7 @@
                   <button type="button" data-theme-mode="system">跟随系统</button>
                 </div>
               </article>
-              <article class="settings-card-block">
+              <article class="settings-card-block" id="settings-accent">
                 <h3>主题配色</h3>
                 <p class="settings-card-desc">只改变强调色与交互色，不改主题明暗和壁纸。蔚蓝玫粉会同时用于主按钮、激活页签、开关与滑杆。</p>
                 <div class="theme-accent-grid" role="radiogroup" aria-label="主题配色">
@@ -381,7 +403,7 @@
                   </button>
                 </div>
               </article>
-              <article class="settings-card-block appearance-card" data-appearance-card>
+              <article class="settings-card-block appearance-card" id="settings-wallpaper" data-appearance-card>
                 <h3>壁纸</h3>
                 <p class="settings-card-desc">静态图片 only；内置 10 张，自定义可多张并存。播放队列只服务自定义图，图片仅在本机保存，不随备份或手机同步迁移。</p>
                 <div class="wallpaper-settings" data-wallpaper-settings="desktop"></div>
@@ -737,9 +759,16 @@
                 <span data-capability-label>关闭</span>
               </button>
             </div>
-            <div class="mobile-settings-row">
+            <div class="mobile-settings-row" data-mobile-only>
               <span class="mobile-row-copy"><strong>语音输入</strong><em>按住麦克风说话，转成可编辑文字</em></span>
               <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="asr" role="switch" aria-checked="false">
+                <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
+                <span data-capability-label>关闭</span>
+              </button>
+            </div>
+            <div class="mobile-settings-row">
+              <span class="mobile-row-copy"><strong>自动滚动摘要</strong><em>较早对话压成摘要，最近 6 条保留原文</em></span>
+              <button class="memory-toggle" type="button" data-action="toggle-capability" data-capability="autoSummary" role="switch" aria-checked="false">
                 <span class="memory-switch" aria-hidden="true"><span class="memory-thumb"></span></span>
                 <span data-capability-label>关闭</span>
               </button>
@@ -773,64 +802,59 @@
         <div class="mobile-settings-group" data-mobile-settings-group="data" hidden>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
-            <h3>本地数据存储</h3>
-            <span class="mobile-card-meta">LOCAL</span>
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
+            <h3>存储概览</h3>
+            <span class="mobile-card-meta">STORAGE</span>
           </header>
-          <div class="mobile-storage-path-row">
-            <code id="mobile-storage-path">IndexedDB · 本机</code>
-            <button class="mobile-icon-btn" id="mobile-copy-storage" type="button" aria-label="复制存储路径">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
-            </button>
+          <div class="mobile-stat-grid">
+            <div class="mobile-stat"><strong id="mobile-stat-conversations">0</strong><em>段记忆</em></div>
+            <div class="mobile-stat"><strong id="mobile-index-count">0</strong><em>条消息</em></div>
+            <div class="mobile-stat"><strong id="mobile-attachment-size">0 KB</strong><em>图片占用</em></div>
+            <div class="mobile-stat"><strong id="mobile-last-backup-time">未备份</strong><em>上次备份</em></div>
           </div>
-          <div class="mobile-storage-status">
-            <span class="mobile-status-dot" aria-hidden="true"></span>
-            <strong>当前状态良好</strong>
-            <em id="mobile-index-count">已索引 0 条交互记忆节点</em>
+          <div class="mobile-storage-foot">
+            <span id="mobile-attachment-stats">正在统计图片附件…</span>
+            <button class="mobile-inline-action" id="mobile-cleanup-attachments" type="button">清理未引用</button>
           </div>
-          <p class="mobile-last-backup">上次备份：<span id="mobile-last-backup-time">从未备份</span></p>
-          <div class="mobile-attachment-row">
-            <span class="mobile-attachment-copy">
-              <strong>图片附件 <em id="mobile-attachment-size">0 KB</em></strong>
-              <em id="mobile-attachment-stats">正在统计…</em>
-            </span>
-            <button class="mobile-attachment-clean" id="mobile-cleanup-attachments" type="button">清理未引用</button>
-          </div>
+          <p class="mobile-storage-note">数据只保存在手机本地，不会上传云端。</p>
         </section>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
-            <h3>数据与安全</h3>
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></span>
+            <h3>同步与备份</h3>
             <span class="mobile-card-meta">SYNC</span>
           </header>
           <div class="mobile-settings-rows">
             <button class="mobile-settings-row" id="mobile-scan-btn" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="3" height="3"/><rect x="14" y="7" width="3" height="3"/><rect x="7" y="14" width="3" height="3"/><path d="M14 14h3v3"/></svg></span>
-              <span class="mobile-row-copy"><strong>扫码同步</strong><em>连接电脑端，导入记忆与授权</em></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="3" height="3"/><rect x="14" y="7" width="3" height="3"/><rect x="7" y="14" width="3" height="3"/><path d="M14 14h3v3"/></svg></span>
+              <span class="mobile-row-copy"><strong>扫码同步电脑端</strong><em>连接电脑端，导入记忆与授权</em></span>
               <span class="mobile-row-value" id="mobile-sync-status">未同步</span>
             </button>
             <button class="mobile-settings-row" id="mobile-backup-btn" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
-              <span class="mobile-row-copy"><strong>备份到本机</strong><em>完整快照归档到本地文档</em></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
+              <span class="mobile-row-copy"><strong>备份到本机</strong><em>完整快照归档到手机本地</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
             <button class="mobile-settings-row" id="mobile-backup-share-btn" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></svg></span>
-              <span class="mobile-row-copy"><strong>导出备份文件</strong><em>系统分享，可发微信 / QQ</em></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></svg></span>
+              <span class="mobile-row-copy"><strong>分享备份文件</strong><em>发到微信 / QQ 或存到网盘</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
             <button class="mobile-settings-row" id="mobile-restore-btn" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
-              <span class="mobile-row-copy"><strong>从文件恢复</strong><em>从备份文件覆盖当前记忆</em></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
+              <span class="mobile-row-copy"><strong>从文件恢复</strong><em>用备份文件覆盖当前记忆</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
+          </div>
+          <p class="mobile-rows-caption">设置迁移</p>
+          <div class="mobile-settings-rows">
             <button class="mobile-settings-row" id="mobile-settings-export-json" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg></span>
               <span class="mobile-row-copy"><strong>导出设置</strong><em>模型参数与外观，不含 API Key</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
             <button class="mobile-settings-row" id="mobile-settings-import-json" type="button">
-              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
+              <span class="mobile-row-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/></svg></span>
               <span class="mobile-row-copy"><strong>导入设置</strong><em>恢复模型参数；Key 需重新填写</em></span>
               <span class="mobile-row-chevron" aria-hidden="true">›</span>
             </button>
@@ -838,8 +862,8 @@
         </section>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></span>
-            <h3>数据与记忆导出</h3>
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg></span>
+            <h3>导出记忆</h3>
             <span class="mobile-card-meta">EXPORT</span>
           </header>
           <div class="mobile-export-grid">
@@ -859,7 +883,7 @@
         </section>
         <section class="mobile-settings-card">
           <header class="mobile-card-head">
-            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
+            <span class="mobile-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg></span>
             <h3>会话回收站</h3>
             <span class="mobile-card-meta" id="mobile-trash-count">0 条待清理</span>
           </header>
