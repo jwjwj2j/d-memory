@@ -1,0 +1,136 @@
+name: preflight
+
+# 本项目 d-memory 的 pre-flight 检查。
+# 来源：jwjwj2j/deeperror 的 ci/preflight-template.yml，只改了两处：
+#   1. 错误索引只认 docs/agents/project-memory.md（本仓库 README 不收录 E 系列）
+#   2. 顶部的说明改成项目口径
+#
+# 覆盖的坑（对应 docs/agents/errors/）：
+#   E3   所有 *.ps1 必须是纯 ASCII
+#   E1   构建目录 target 必须被忽略
+#   E2   移动端 .tauri 目录必须被忽略
+#   未编号  版本号三处一致（package.json / tauri.conf.json / Cargo.toml）
+#   E4/未编号  构建产物不得入库（.exe/.apk/.msi）
+#   E7-E10 无法在 CI 检查（回收站、权限、长路径），仍靠 docs/agents/error-prompts.md 的本地清单
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      ERROR_INDEX_FILES: docs/agents/project-memory.md
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: G3 PowerShell scripts must be ASCII
+        run: |
+          set -euo pipefail
+          fail=0
+          while IFS= read -r f; do
+            if LC_ALL=C grep -qP '[^\x00-\x7F]' "$f"; then
+              echo "FAIL: non-ASCII characters in $f (PowerShell 5.1 will mis-decode it)"
+              fail=1
+            fi
+          done < <(git ls-files '*.ps1' || true)
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "OK: all .ps1 files are ASCII"
+
+      - name: Version triple consistency
+        run: |
+          set -euo pipefail
+          if [ -f package.json ] && [ -f src-tauri/tauri.conf.json ] && [ -f src-tauri/Cargo.toml ]; then
+            python3 - <<'PY'
+          import json, re, sys
+          from pathlib import Path
+
+          def cargo_version(p):
+              m = re.search(r'^\s*version\s*=\s*"([^"]+)"', Path(p).read_text(encoding='utf-8'), re.M)
+              return m.group(1) if m else None
+
+          v_pkg = json.loads(Path('package.json').read_text(encoding='utf-8')).get('version')
+          v_tauri = json.loads(Path('src-tauri/tauri.conf.json').read_text(encoding='utf-8')).get('version')
+          v_cargo = cargo_version('src-tauri/Cargo.toml')
+          print(f'package.json={v_pkg}  tauri.conf.json={v_tauri}  Cargo.toml={v_cargo}')
+          if None in (v_pkg, v_tauri, v_cargo) or len({v_pkg, v_tauri, v_cargo}) != 1:
+              print('FAIL: version triple mismatch')
+              sys.exit(1)
+          print('OK: version triple consistent')
+          PY
+          else
+            echo "SKIP: version files not all present"
+          fi
+
+      - name: G1/G2 build directories must be ignored
+        run: |
+          set -euo pipefail
+          fail=0
+
+          tracked=$(git ls-files | grep -E '(^|/)(target|\.tauri)/' || true)
+          if [ -n "$tracked" ]; then
+            echo "FAIL: build directories are tracked:"
+            echo "$tracked" | head -20
+            fail=1
+          fi
+
+          for d in target src-tauri/target; do
+            if [ -d "$d" ] && ! grep -q 'target' .gitignore 2>/dev/null; then
+              echo "FAIL: $d exists but .gitignore does not ignore target"
+              fail=1
+            fi
+          done
+          for d in .tauri src-tauri/.tauri; do
+            if [ -d "$d" ] && ! grep -q '\.tauri' .gitignore 2>/dev/null; then
+              echo "FAIL: $d exists but .gitignore does not ignore .tauri"
+              fail=1
+            fi
+          done
+
+          if [ -d dist-release ] && ! grep -q 'dist-release' .gitignore 2>/dev/null; then
+            echo "WARN: dist-release/ exists but is not ignored"
+          fi
+
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "OK: build directories ignored"
+
+      - name: No build artifacts tracked
+        run: |
+          set -euo pipefail
+          bad=$(git ls-files | grep -Ei '\.(exe|apk|msi|dmg)$' || true)
+          if [ -n "$bad" ]; then
+            echo "FAIL: build artifacts are tracked:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "OK: no build artifacts tracked"
+
+      - name: Error index in sync
+        run: |
+          set -euo pipefail
+          files="${ERROR_INDEX_FILES:-docs/agents/project-memory.md}"
+          fail=0
+          for idx in $files; do
+            if [ ! -f "$idx" ]; then
+              echo "FAIL: index file missing: $idx"
+              fail=1
+              continue
+            fi
+            for f in docs/agents/errors/E[0-9][0-9]-*.md; do
+              [ -e "$f" ] || continue
+              base=$(basename "$f")
+              id=${base%%-*}
+              if ! grep -q "$base" "$idx"; then
+                echo "FAIL: $id not listed in $idx"
+                fail=1
+              fi
+            done
+          done
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "OK: error index in sync"

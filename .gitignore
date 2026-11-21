@@ -29,6 +29,7 @@ src-tauri/target/
 src-tauri/gen/android/app/build/
 src-tauri/gen/android/.gradle/
 src-tauri/gen/android/build/
+src-tauri/.tauri/
 
 # 过程记录、截图与一次性脚本（票据也在这里）
 .scratch/
