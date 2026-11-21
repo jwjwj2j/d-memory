@@ -114,6 +114,7 @@ $bt = (Get-ChildItem 'E:\Sdk\build-tools' -Directory | Sort-Object Name -Descend
 | E8 | 删了但空间没涨 | 进了回收站 → 真删并核对 `Get-PSDrive` | [E08](errors/E08-recycle-bin-space.md) |
 | E9 | 删除 `访问被拒绝` | 完整性级别/占用 → 提权或 `robocopy /MIR` | [E09](errors/E09-access-denied-delete.md) |
 | E10 | `未能找到路径…的一部分` | 超长路径 → `robocopy` 清空再删 | [E10](errors/E10-long-path-delete.md) |
+| E11 | `frontendDist ... doesn't exist`、CI `rust` job 失败 | CI 构建的产物链与 `frontendDist` 不一致 → 改构建脚本 | [E11](errors/E11-frontenddist-mismatch.md) |
 
 新增错误时：按同一模板创建 `errors/E<NN>-<slug>.md`，并在此表补一行（编号只增不复用）。
 

@@ -35,6 +35,8 @@ src-tauri/.tauri/
 .scratch/
 # Trae IDE 的 spec / checklist 工作区
 .trae/
+# 设计预览产物（本地查看用，不入库）
+docs/license-gate-preview.html
 # 一次性营销产出，目录名即活动日期
 /2026-11-16/
 # APK 反编译产物（apktool / jadx）
