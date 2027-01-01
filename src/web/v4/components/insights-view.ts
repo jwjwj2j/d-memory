@@ -92,16 +92,16 @@ export function createInsightsView(host: InsightsViewHost): InsightsViewApi {
     const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback;
     return {
       light,
-      chartText: token("--text-muted", light ? "#565c59" : "#9aa19d"),
-      tooltipBg: token("--panel-soft", light ? "#fbfaf6" : "#1b2021"),
-      tooltipBorder: token("--border", light ? "#cfccc2" : "#262c2d"),
-      tooltipText: token("--text", light ? "#191b1b" : "#e7e5de"),
-      emptyCell: token("--panel", light ? "#f2f0e9" : "#15191a"),
-      cellBorder: token("--border", light ? "#cfccc2" : "#262c2d"),
-      emptyText: token("--text-muted", light ? "#565c59" : "#9aa19d"),
-      accent: token("--accent", light ? "#1e6b5a" : "#74c2ab"),
-      accentStrong: token("--accent-strong", light ? "#124a3e" : "#a9dccb"),
-      accentSoft: token("--accent-soft", light ? "#d8e7e1" : "#17322c"),
+      chartText: token("--text-muted", light ? "#5E5E63" : "#98989F"),
+      tooltipBg: token("--elevated", light ? "#FFFFFF" : "#262832"),
+      tooltipBorder: token("--border", light ? "#E5E7EB" : "#3A3C46"),
+      tooltipText: token("--text", light ? "#1D1D1F" : "#F5F5F7"),
+      emptyCell: token("--panel-soft", light ? "#F2F4F8" : "#242630"),
+      cellBorder: token("--border", light ? "#E5E7EB" : "#3A3C46"),
+      emptyText: token("--text-muted", light ? "#5E5E63" : "#98989F"),
+      accent: token("--accent", light ? "#007AFF" : "#0A84FF"),
+      accentStrong: token("--accent-strong", light ? "#0055CC" : "#5AC8FA"),
+      accentSoft: token("--accent-soft", light ? "#DCEBFF" : "#15325B"),
     };
   }
 

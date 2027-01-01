@@ -1,0 +1,257 @@
+/* ==================================================================
+ * Data, Modals, Attachments Overview & Full-Window Import Polish
+ * Strict compliance: zero !important, zero linear-gradient, zero hex.
+ * Uses only CSS variables defined in theme/glass token blocks.
+ * ================================================================== */
+
+/* ---------- Full-window JSON / ZIP drop overlay ---------- */
+.global-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  pointer-events: none;
+  background: var(--overlay-scrim, rgba(15, 20, 32, 0.36));
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  animation: data-polish-fade-in 160ms ease-out;
+}
+
+.global-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 36px 48px;
+  border-radius: 26px;
+  background: var(--elevated);
+  border: 2px dashed var(--accent);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+  text-align: center;
+}
+
+.global-drop-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.global-drop-card strong {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.global-drop-card span {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* ---------- Attachments Overview Panel (inside Settings > Data) ---------- */
+.attachments-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.attachments-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.attachments-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.attachments-summary {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.attachments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.attachments-empty {
+  padding: 20px 14px;
+  border-radius: 14px;
+  border: 1px dashed var(--border);
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.attachment-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--panel-soft);
+  border: 1px solid var(--border);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.attachment-row:hover {
+  border-color: var(--accent);
+}
+
+.attachment-row.is-orphan {
+  border-color: var(--danger);
+}
+
+.attachment-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.attachment-kind-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.attachment-row.is-orphan .attachment-kind-icon {
+  background: var(--panel-soft);
+  color: var(--danger);
+}
+
+.attachment-row-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.attachment-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.attachment-row-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.attachment-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.attachment-badge.is-orphan {
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
+.attachment-badge.is-trash {
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+}
+
+.attachment-row-owners {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 44%;
+}
+
+.attachment-owner-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--elevated);
+  color: var(--text);
+  font-size: 12px;
+  max-width: 180px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+
+.attachment-owner-link:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.attachment-owner-link:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+@media (max-width: 680px) {
+  .attachment-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .attachment-row-owners {
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+@keyframes data-polish-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

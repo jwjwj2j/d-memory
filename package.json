@@ -28,6 +28,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "^3.15.5",
     "@tauri-apps/api": "^2.12.4",
     "@tauri-apps/plugin-barcode-scanner": "^2.5.3",
     "@tauri-apps/plugin-dialog": "^2.8.3",
@@ -35,6 +36,7 @@
     "@tauri-apps/plugin-http": "^2.8.3",
     "@tauri-apps/plugin-notification": "^2.7.0",
     "@tauri-apps/plugin-shell": "^2.5.0",
+    "dexie": "^4.4.7",
     "docx": "^9.5.1",
     "dompurify": "^3.4.17",
     "echarts": "^5.6.0",
@@ -42,14 +44,20 @@
     "jszip": "^3.10.1",
     "marked": "^18.1.1",
     "qrcode": "^1.5.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "segmentit": "^2.0.3",
-    "webextension-polyfill": "^0.12.0"
+    "webextension-polyfill": "^0.12.0",
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.12.5",
     "@types/chrome": "^0.0.270",
     "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "@types/webextension-polyfill": "^0.10.7",
+    "@vitejs/plugin-react": "^6.4.0",
     "autoprefixer": "^10.4.20",
     "cross-env": "^7.0.3",
     "fake-indexeddb": "^6.2.6",

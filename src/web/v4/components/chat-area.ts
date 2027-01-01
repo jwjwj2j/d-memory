@@ -103,6 +103,10 @@ export interface ChatAreaOptions {
   onStopSpeech(): void;
   /** 只重试失败的那一段朗读。 */
   onRetrySpeech(index: number): void;
+  /** 切换单条消息星标收藏（精选摘录）。 */
+  onToggleStar?(index: number): void;
+  /** 点击空对话快捷提示词，自动填入输入框。 */
+  onQuickPrompt?(text: string): void;
 }
 
 export interface ChatAreaApi {
@@ -147,6 +151,12 @@ const EMPTY_HTML = `<div class="conversation-empty relative mx-auto flex w-full 
       <span class="empty-orbit relative z-[1]">◎</span>
       <h2 class="relative z-[1] mb-2 mt-0 text-[19px] font-semibold text-foreground">把一个问题留给记忆</h2>
       <p class="relative z-[1] mx-auto max-w-[440px] text-xs leading-[1.7] text-muted-foreground">回答会与当前对话的历史上下文一起发给模型；结束后自动写入本地记忆库。</p>
+      <div class="quick-prompts" role="group" aria-label="快捷开场提示">
+        <button type="button" class="quick-prompt-chip" data-quick-prompt="帮我梳理最近讨论过的核心要点和待办事项">梳理最近要点与待办</button>
+        <button type="button" class="quick-prompt-chip" data-quick-prompt="把下面这段内容改写得更简洁、有条理：\n\n">精简与润色文本</button>
+        <button type="button" class="quick-prompt-chip" data-quick-prompt="请从架构、边界和风险三个角度帮我评估这个方案：\n\n">技术方案评审</button>
+        <button type="button" class="quick-prompt-chip" data-quick-prompt="/search ">/search 检索历史记忆</button>
+      </div>
     </div>`;
 
 /** token 计量统一千分位，避免页眉数字跳动时宽度突变。 */
@@ -173,6 +183,7 @@ const ICONS = {
   select: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/><path d="m11 13 2 2 4-4"/></svg>`,
   speaker: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>`,
   stop: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>`,
+  star: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`,
 };
 
 export function createChatArea(host: ChatAreaHost, options: ChatAreaOptions): ChatAreaApi {
@@ -436,7 +447,9 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
     // 桌面悬停消息时淡入；移动端由长按给 .message 加 .is-actions-open 后显示。
     let actions = "";
     if (!isUser && !isSystem) {
+      const starred = message.starred === true;
       actions = `<div class="message-actions" data-message-index="${index}">
+        <button type="button" class="msg-action${starred ? " is-starred" : ""}" data-action="star-message" data-message-index="${index}" title="${starred ? "取消精选摘录" : "星标收藏到精选摘录"}" aria-label="${starred ? "取消星标" : "星标收藏"}" aria-pressed="${starred}">${ICONS.star}</button>
         <button type="button" class="msg-action" data-action="speak-message" data-message-index="${index}" title="朗读这条回复" aria-label="朗读" aria-pressed="false">${ICONS.speaker}</button>
         <button type="button" class="msg-action speech-stop" data-action="stop-speech" data-message-index="${index}" title="停止朗读" aria-label="停止朗读" hidden>${ICONS.stop}</button>
         <button type="button" class="msg-action speech-retry" data-action="retry-speech" data-message-index="${index}" title="重试失败段落" aria-label="重试失败段落" hidden>${ICONS.refresh}</button>
@@ -998,6 +1011,11 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
         scrollToTop(tabId);
         return;
       }
+      const quickPromptBtn = target.closest<HTMLElement>("[data-quick-prompt]");
+      if (quickPromptBtn?.dataset.quickPrompt) {
+        options.onQuickPrompt?.(quickPromptBtn.dataset.quickPrompt);
+        return;
+      }
       if (!target.closest("[data-messages]")) return;
       const article = target.closest<HTMLElement>("[data-message-index]");
       const index = Number(article?.dataset.messageIndex);
@@ -1025,6 +1043,9 @@ function messageHtml(message: UniversalMessage, index: number, tabId = host.getA
         return;
       }
       switch (actionEl.dataset.action) {
+        case "star-message":
+          options.onToggleStar?.(index);
+          break;
         case "speak-message":
           options.onSpeak(index);
           break;

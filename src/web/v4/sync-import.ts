@@ -13,7 +13,9 @@
  */
 import { isTauriRuntime, tauriInvoke } from "../tauri";
 import { loadDatabase } from "./data";
-import { conversationId, gunzip, parseSyncUrl, pickConversations, type SyncTarget } from "./sync-format";
+import { gunzip, parseSyncUrl, pickConversations, type SyncTarget } from "./sync-format";
+import { formatSyncDiffSummary, mergeIncrementalConversations } from "./sync-merge";
+import type { UniversalConversation } from "./types";
 
 const SYNC_TIMEOUT_MS = 30_000;
 
@@ -21,6 +23,10 @@ export interface SyncResult {
   licenseCode?: string;
   imported: number;
   total: number;
+  added: number;
+  updated: number;
+  pushed: number;
+  summary: string;
 }
 
 function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -60,11 +66,13 @@ export async function scanSyncQr(): Promise<string | null> {
   }
 }
 
-/** 下载同步数据并合并进本地数据库，返回导入条数。 */
+/** 下载同步数据并与本地增量合并（保护本机较新编辑，并将较新条目回推桌面端）。 */
 export async function importSyncData(target: SyncTarget): Promise<SyncResult> {
   const { fetch: tauriFetch } = await import("@tauri-apps/plugin-http");
+  const pullUrl = new URL(target.url);
+  pullUrl.searchParams.set("bidirectional", "1");
   const response = await withTimeout(
-    tauriFetch(target.url, { method: "GET", connectTimeout: SYNC_TIMEOUT_MS }),
+    tauriFetch(pullUrl.toString(), { method: "GET", connectTimeout: SYNC_TIMEOUT_MS }),
     SYNC_TIMEOUT_MS,
     "下载同步数据超时，请确认手机与电脑在同一 Wi-Fi",
   );
@@ -74,23 +82,44 @@ export async function importSyncData(target: SyncTarget): Promise<SyncResult> {
   }
   const raw = await withTimeout(response.arrayBuffer(), SYNC_TIMEOUT_MS, "下载同步数据超时");
   const text = await gunzip(raw);
-  const conversations = pickConversations(JSON.parse(text));
+  const remoteConversations = pickConversations(JSON.parse(text)) as UniversalConversation[];
 
   const local = await loadDatabase().catch(() => null);
-  const merged = new Map<string, unknown>();
-  for (const item of local?.conversations ?? []) {
-    const id = conversationId(item);
-    if (id) merged.set(id, item);
+  const localConversations = (local?.conversations ?? []) as UniversalConversation[];
+  const { merged, diff } = mergeIncrementalConversations(localConversations, remoteConversations);
+  await tauriInvoke("save_conversations", { conversations: merged });
+
+  let pushed = 0;
+  if (diff.localNewer.length > 0) {
+    try {
+      const pushUrl = new URL(target.url);
+      pushUrl.pathname = "/api/sync/push";
+      pushUrl.search = `?token=${encodeURIComponent(target.token)}`;
+      const pushResp = await withTimeout(
+        tauriFetch(pushUrl.toString(), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ conversations: diff.localNewer }),
+          connectTimeout: 10_000,
+        }),
+        10_000,
+        "回推本地更新超时",
+      );
+      if (pushResp.ok) pushed = diff.localNewer.length;
+    } catch {
+      /* 旧版桌面端不支持回推时静默降级为单向增量合并，不阻断本次同步。 */
+    }
   }
-  let imported = 0;
-  for (const item of conversations) {
-    const id = conversationId(item);
-    if (!id) continue;
-    merged.set(id, item);
-    imported += 1;
-  }
-  await tauriInvoke("save_conversations", { conversations: [...merged.values()] });
-  return { licenseCode: target.licenseCode, imported, total: conversations.length };
+
+  return {
+    licenseCode: target.licenseCode,
+    imported: diff.added.length + diff.updated.length,
+    total: remoteConversations.length,
+    added: diff.added.length,
+    updated: diff.updated.length,
+    pushed,
+    summary: formatSyncDiffSummary(diff),
+  };
 }
 
 /** 扫码 → 保存授权码 → 下载并合并数据。取消扫码返回 null。 */

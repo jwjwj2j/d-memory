@@ -9,14 +9,25 @@ import { deleteAttachment, deleteAttachments, getAttachment, listAttachmentKeys 
 import { auditAttachments, type AttachmentAudit } from "./attachment-audit";
 import { countStreamingMessages, markConversationInterrupted } from "./stream-recovery";
 import { parseJsonOffMainThread } from "../off-main-thread";
+import {
+  createDefaultStorageRepository,
+  SaveFailedError,
+  type ConversationSummaryRow,
+  type DatabaseFile,
+  type FullTextSearchHit,
+  type ListSummariesOptions,
+  type StorageRepository,
+} from "./storage";
 
-export interface DatabaseFile {
-  version: number;
-  conversations: UniversalConversation[];
-  templates: PromptTemplate[];
-}
+export {
+  SaveFailedError,
+  type ConversationSummaryRow,
+  type DatabaseFile,
+  type FullTextSearchHit,
+  type ListSummariesOptions,
+  type StorageRepository,
+};
 
-const DB_FALLBACK = "ai-memory-v4-database";
 const CONFIG_FALLBACK = "ai-memory-v4-settings";
 const USAGE_FALLBACK = "ai-memory-v4-usage";
 
@@ -27,14 +38,6 @@ export function isTauriRuntime(): boolean {
 async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(command, args);
-}
-
-/** 落盘失败必须让调用方感知：不再吞异常，界面据此提示“保存失败”。 */
-export class SaveFailedError extends Error {
-  constructor(message = "保存失败，请检查数据目录权限或磁盘空间") {
-    super(message);
-    this.name = "SaveFailedError";
-  }
 }
 
 function readLocal<T>(key: string, fallback: T): T {
@@ -56,15 +59,32 @@ function writeLocal(key: string, value: unknown): void {
 
 /* 40MB 级 JSON 在 Worker 中解析，避免冻结主线程；实现见 ../off-main-thread。 */
 
-function normalizeDatabase(value: Partial<DatabaseFile> | null | undefined): DatabaseFile {
-  return {
-    version: 4,
-    conversations: Array.isArray(value?.conversations) ? value.conversations : [],
-    templates: Array.isArray(value?.templates) ? value.templates : [],
-  };
+let cache: DatabaseFile | null = null;
+let activeRepository: StorageRepository | null = null;
+let customRepository: StorageRepository | null = null;
+let repositoryMode: "tauri" | "web" | "fallback" | null = null;
+
+export function getStorageRepository(): StorageRepository {
+  if (customRepository) return customRepository;
+  const tauri = isTauriRuntime();
+  const desiredMode: "tauri" | "web" | "fallback" = tauri
+    ? "tauri"
+    : typeof indexedDB !== "undefined"
+      ? "web"
+      : "fallback";
+  if (!activeRepository || repositoryMode !== desiredMode) {
+    activeRepository = createDefaultStorageRepository(tauri);
+    repositoryMode = desiredMode;
+  }
+  return activeRepository;
 }
 
-let cache: DatabaseFile | null = null;
+/** 测试或定制宿主注入自定义 StorageRepository；传入 null 恢复默认实现。 */
+export function setStorageRepository(repository: StorageRepository | null): void {
+  customRepository = repository;
+  cache = null;
+}
+
 export interface LegacyNativeSnapshot {
   conversations: UniversalConversation[];
   templates: PromptTemplate[];
@@ -94,37 +114,30 @@ export async function loadLegacyNativeSnapshot(): Promise<LegacyNativeSnapshot |
 
 export async function loadDatabase(): Promise<DatabaseFile> {
   if (cache) return cache;
-  if (!isTauriRuntime()) {
-    cache = normalizeDatabase(readLocal<Partial<DatabaseFile>>(DB_FALLBACK, { version: 4 }));
-    return cache;
-  }
-  const raw = await tauriInvoke<string | null>("load_database");
-  cache = raw ? normalizeDatabase(await parseJsonOffMainThread<Partial<DatabaseFile>>(raw)) : normalizeDatabase(null);
+  const repo = getStorageRepository();
+  cache = await repo.loadDatabase();
   return cache;
 }
 
-/**
- * 先落盘、成功后才更新内存缓存。失败时抛出 SaveFailedError，
- * 保证界面不会出现「显示已保存、其实没写进磁盘」的假象。
- */
-async function commitConversations(
-  nextConversations: UniversalConversation[],
-  command: "save_conversation" | "save_conversations",
-  single?: UniversalConversation,
-): Promise<void> {
-  const db = await loadDatabase();
-  if (isTauriRuntime()) {
-    if (command === "save_conversation" && single) {
-      await tauriInvoke("save_conversation", { conversation: single });
-    } else {
-      await tauriInvoke("save_conversations", { conversations: nextConversations });
-    }
-    cache = { ...db, conversations: nextConversations };
-    return;
+export async function listConversationSummaries(
+  options?: ListSummariesOptions,
+): Promise<ConversationSummaryRow[]> {
+  return getStorageRepository().listSummaries(options);
+}
+
+export async function getConversationById(id: string): Promise<UniversalConversation | undefined> {
+  if (cache) {
+    const hit = cache.conversations.find((item) => item.id === id);
+    if (hit) return hit;
   }
-  const next: DatabaseFile = { ...db, conversations: nextConversations };
-  writeLocal(DB_FALLBACK, next);
-  cache = next;
+  return getStorageRepository().getConversation(id);
+}
+
+export async function searchConversationsFullText(
+  query: string,
+  limit = 20,
+): Promise<FullTextSearchHit[]> {
+  return getStorageRepository().searchFullText(query, limit);
 }
 
 export async function listConversations(): Promise<UniversalConversation[]> {
@@ -312,15 +325,8 @@ export async function purgeConversation(id: string): Promise<void> {
   const db = await loadDatabase();
   const target = db.conversations.find((item) => item.id === id);
   const attachmentKeys = target ? collectAttachmentKeys(target) : [];
-  const next = db.conversations.filter((item) => item.id !== id);
-  if (isTauriRuntime()) {
-    await tauriInvoke("delete_conversation", { id });
-    cache = { ...db, conversations: next };
-  } else {
-    const nextDb: DatabaseFile = { ...db, conversations: next };
-    writeLocal(DB_FALLBACK, nextDb);
-    cache = nextDb;
-  }
+  await getStorageRepository().deleteConversation(id);
+  cache = { ...db, conversations: db.conversations.filter((item) => item.id !== id) };
   // 回收站清空后图片 Blob 不应继续占空间；失败不影响对话本身的删除。
   for (const key of attachmentKeys) {
     try {
@@ -348,34 +354,33 @@ export async function purgeExpiredDeleted(olderThanMs: number = 3 * 24 * 60 * 60
   return expired.length;
 }
 
+/**
+ * 先落盘、成功后才更新内存缓存。失败时抛出 SaveFailedError，
+ * 保证界面不会出现「显示已保存、其实没写进磁盘」的假象。
+ */
 export async function putConversation(conversation: UniversalConversation): Promise<void> {
   const db = await loadDatabase();
+  await getStorageRepository().putConversation(conversation);
   const next = db.conversations.slice();
   const index = next.findIndex((item) => item.id === conversation.id);
   if (index >= 0) next[index] = conversation;
   else next.push(conversation);
-  await commitConversations(next, "save_conversation", conversation);
+  cache = { ...db, conversations: next };
 }
 
 export async function putConversations(items: UniversalConversation[]): Promise<void> {
   if (items.length === 0) return;
   const db = await loadDatabase();
+  await getStorageRepository().putConversations(items);
   const byId = new Map(db.conversations.map((item) => [item.id, item]));
   for (const item of items) byId.set(item.id, item);
-  await commitConversations([...byId.values()], "save_conversations");
+  cache = { ...db, conversations: [...byId.values()] };
 }
 
 export async function deleteConversation(id: string): Promise<void> {
   const db = await loadDatabase();
-  const next = db.conversations.filter((item) => item.id !== id);
-  if (isTauriRuntime()) {
-    await tauriInvoke("delete_conversation", { id });
-    cache = { ...db, conversations: next };
-    return;
-  }
-  const nextDb: DatabaseFile = { ...db, conversations: next };
-  writeLocal(DB_FALLBACK, nextDb);
-  cache = nextDb;
+  await getStorageRepository().deleteConversation(id);
+  cache = { ...db, conversations: db.conversations.filter((item) => item.id !== id) };
 }
 
 export async function listPromptTemplates(): Promise<PromptTemplate[]> {
@@ -383,30 +388,20 @@ export async function listPromptTemplates(): Promise<PromptTemplate[]> {
   return [...db.templates].sort((a, b) => b.createdAt - a.createdAt);
 }
 
-async function persistTemplates(nextTemplates: PromptTemplate[]): Promise<void> {
-  const db = await loadDatabase();
-  if (isTauriRuntime()) {
-    await tauriInvoke("save_templates", { templates: nextTemplates });
-    cache = { ...db, templates: nextTemplates };
-    return;
-  }
-  const next: DatabaseFile = { ...db, templates: nextTemplates };
-  writeLocal(DB_FALLBACK, next);
-  cache = next;
-}
-
 export async function putPromptTemplate(template: PromptTemplate): Promise<void> {
   const db = await loadDatabase();
+  await getStorageRepository().putTemplate(template);
   const next = db.templates.slice();
   const index = next.findIndex((item) => item.id === template.id);
   if (index >= 0) next[index] = template;
   else next.push(template);
-  await persistTemplates(next);
+  cache = { ...db, templates: next };
 }
 
 export async function deletePromptTemplate(id: string): Promise<void> {
   const db = await loadDatabase();
-  await persistTemplates(db.templates.filter((item) => item.id !== id));
+  await getStorageRepository().deleteTemplate(id);
+  cache = { ...db, templates: db.templates.filter((item) => item.id !== id) };
 }
 
 /* ------------------------------- 设置 ------------------------------- */
@@ -441,7 +436,6 @@ export async function saveUsageStats(stats: UsageStats): Promise<void> {
   if (isTauriRuntime()) await tauriInvoke("save_usage_stats", { content: JSON.stringify(stats) });
   else writeLocal(USAGE_FALLBACK, stats);
 }
-
 
 export async function removeLegacyNativeSnapshot(): Promise<void> {
   if (!isTauriRuntime()) return;

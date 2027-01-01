@@ -1,0 +1,418 @@
+/* ==================================================================
+ * Shared UI Primitives & Chrome Polish (Liquid Glass)
+ *
+ * 样式覆盖：IconButton / Modal / Popover / ContextMenu / 窗口控制按钮 /
+ * 侧栏右键菜单与键盘焦点态 / 命令面板键位提示。
+ * 严格遵循 design-token 规范：
+ * - 零 !important
+ * - 零 linear-gradient
+ * - 零 token 块之外的硬编码 hex 色值
+ * ================================================================== */
+
+/* ---------- 图标统一 ---------- */
+.icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+/* ---------- IconButton ---------- */
+.ui-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-spring),
+    border-color 140ms var(--ease-spring),
+    color 140ms var(--ease-spring),
+    transform 140ms var(--ease-spring);
+}
+
+.ui-icon-btn.is-sm {
+  width: 26px;
+  height: 26px;
+}
+
+.ui-icon-btn.is-md {
+  width: 32px;
+  height: 32px;
+}
+
+.ui-icon-btn.is-lg {
+  width: 38px;
+  height: 38px;
+}
+
+.ui-icon-btn.is-subtle {
+  background: var(--glass-pill);
+  border-color: var(--glass-border-soft);
+}
+
+.ui-icon-btn:hover:not(:disabled) {
+  background: var(--glass-pill-active);
+  border-color: var(--glass-border-soft);
+  color: var(--text);
+}
+
+.ui-icon-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.ui-icon-btn.is-active {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 42%, transparent);
+  color: var(--accent);
+}
+
+.ui-icon-btn.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 36%, transparent);
+  color: var(--danger-text);
+}
+
+.ui-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ---------- Modal (Liquid Glass) ---------- */
+.ui-modal-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: var(--overlay);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.ui-modal-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-height: min(86vh, 760px);
+  border-radius: var(--radius-lg);
+  background: var(--glass-modal);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  color: var(--text);
+  overflow: hidden;
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+.ui-modal-card.is-size-sm {
+  max-width: 400px;
+}
+
+.ui-modal-card.is-size-md {
+  max-width: 540px;
+}
+
+.ui-modal-card.is-size-lg {
+  max-width: 720px;
+}
+
+.ui-modal-card.is-size-wide {
+  max-width: 880px;
+}
+
+.ui-modal-card:focus {
+  outline: none;
+}
+
+.ui-modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid var(--glass-border-soft);
+}
+
+.ui-modal-titles {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ui-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+
+.ui-modal-subtitle {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.ui-modal-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--glass-pill);
+  color: var(--text-dim);
+  cursor: pointer;
+  transition:
+    background-color 140ms var(--ease-spring),
+    color 140ms var(--ease-spring),
+    transform 140ms var(--ease-spring);
+}
+
+.ui-modal-close:hover {
+  background: var(--glass-pill-active);
+  color: var(--text);
+  transform: scale(1.05);
+}
+
+.ui-modal-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 16px 20px;
+}
+
+.ui-modal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px 16px;
+  border-top: 1px solid var(--glass-border-soft);
+  background: color-mix(in srgb, var(--glass-surface-subtle) 65%, transparent);
+}
+
+/* ---------- Popover (Liquid Glass) ---------- */
+.ui-popover {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ui-popover-content {
+  position: absolute;
+  z-index: 160;
+  min-width: 180px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--glass-modal);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+.ui-popover-content.is-bottom-start {
+  top: calc(100% + 6px);
+  left: 0;
+}
+
+.ui-popover-content.is-bottom-end {
+  top: calc(100% + 6px);
+  right: 0;
+}
+
+.ui-popover-content.is-top-start {
+  bottom: calc(100% + 6px);
+  left: 0;
+}
+
+.ui-popover-content.is-top-end {
+  bottom: calc(100% + 6px);
+  right: 0;
+}
+
+/* ---------- ContextMenu (Liquid Glass) ---------- */
+.ui-context-menu {
+  position: fixed;
+  z-index: 260;
+  min-width: 196px;
+  max-width: 260px;
+  padding: 6px;
+  border-radius: var(--radius);
+  background: var(--glass-modal);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow:
+    inset 0 1px 0 var(--glass-specular),
+    var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+.ui-context-menu-divider {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--glass-border-soft);
+}
+
+.ui-context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--ease-spring),
+    color 120ms var(--ease-spring);
+}
+
+.ui-context-menu-item:hover:not(:disabled),
+.ui-context-menu-item:focus-visible:not(:disabled) {
+  outline: none;
+  background: var(--glass-pill-active);
+  color: var(--text);
+}
+
+.ui-context-menu-item.is-danger {
+  color: var(--danger-text);
+}
+
+.ui-context-menu-item.is-danger:hover:not(:disabled),
+.ui-context-menu-item.is-danger:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger-text);
+}
+
+.ui-context-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ui-context-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--text-dim);
+}
+
+.ui-context-menu-item.is-danger .ui-context-menu-icon {
+  color: var(--danger-text);
+}
+
+.ui-context-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ui-context-menu-shortcut {
+  flex-shrink: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* ---------- Chrome 窗口控制 & 标签关闭按钮 ---------- */
+.window-hint button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+}
+
+.window-hint button[data-window-action="close"]:hover {
+  background: color-mix(in srgb, var(--danger) 24%, transparent);
+  border-color: color-mix(in srgb, var(--danger) 48%, transparent);
+  color: var(--danger-text);
+}
+
+.tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 1;
+}
+
+/* ---------- Sidebar 历史列表键盘态与快捷键提示 ---------- */
+.search-shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.search-shortcut kbd {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1;
+}
+
+.history-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tree-toggle .icon {
+  transition: transform 160ms var(--ease-spring);
+}
+
+.tree-toggle .icon.is-open {
+  transform: rotate(90deg);
+}
+
+.history-entry:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, transparent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.sidebar-rename-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border-strong);
+  background: var(--input-bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.sidebar-rename-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+/* ---------- CommandPalette 页脚图标排版 ---------- */
+.cmd-palette-foot span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}

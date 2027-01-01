@@ -1,6 +1,7 @@
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { escapeHtml, escapeRegExp } from "./html";
+import { preprocessOfflineMath } from "./math-render";
 
 marked.setOptions({
   gfm: true,
@@ -22,13 +23,34 @@ marked.use({
   },
 });
 
+const CALLOUT_META: Record<string, { cls: string; title: string }> = {
+  NOTE: { cls: "md-callout-note", title: "说明" },
+  TIP: { cls: "md-callout-tip", title: "提示" },
+  IMPORTANT: { cls: "md-callout-important", title: "重要" },
+  WARNING: { cls: "md-callout-warning", title: "注意" },
+  CAUTION: { cls: "md-callout-caution", title: "警告" },
+};
+
+/** 把 GitHub 风格 `<blockquote><p>[!NOTE]...` 转为液态玻璃 Callout 提示块。 */
+function transformCallouts(html: string): string {
+  return html.replace(
+    /<blockquote>\s*<p>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:<br\s*\/?>|\s*)([\s\S]*?)<\/blockquote>/gi,
+    (_match, rawType: string, rest: string) => {
+      const meta = CALLOUT_META[rawType.toUpperCase()] ?? CALLOUT_META.NOTE;
+      return `<div class="md-callout ${meta.cls}"><div class="md-callout-title">${meta.title}</div><div class="md-callout-body"><p>${rest}</div></div>`;
+    },
+  );
+}
+
 /** Markdown → 安全 HTML。模型输出按不可信内容处理。 */
 export function renderMarkdown(text: string): string {
   if (!text) return "";
-  const html = marked.parse(text, { async: false }) as string;
-  return DOMPurify.sanitize(html, {
+  const prepared = preprocessOfflineMath(text);
+  const rawHtml = marked.parse(prepared, { async: false }) as string;
+  const withCallouts = transformCallouts(rawHtml);
+  return DOMPurify.sanitize(withCallouts, {
     USE_PROFILES: { html: true },
-    ADD_ATTR: ["target", "rel"],
+    ADD_ATTR: ["target", "rel", "class"],
   });
 }
 
@@ -104,16 +126,48 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-/** 给每个代码块右上角加“复制”按钮，并确保存在语言标签。 */
+/** 给每个代码块右上角加“行号 / 换行 / 复制”工具栏，并确保存在语言标签。 */
 export function hardenCodeBlocks(root: ParentNode): void {
   root.querySelectorAll<HTMLElement>("pre").forEach((pre) => {
     if (pre.querySelector(".code-copy")) return;
     pre.classList.add("code-block");
+    const codeEl = pre.querySelector("code");
     if (!pre.dataset.lang) {
-      const className = pre.querySelector("code")?.className ?? "";
+      const className = codeEl?.className ?? "";
       const language = /language-([a-z0-9+#._-]+)/i.exec(className)?.[1];
       pre.dataset.lang = language ? language.toUpperCase() : "TEXT";
     }
+    const rawCode = codeEl?.textContent ?? pre.textContent ?? "";
+    const toolbar = document.createElement("div");
+    toolbar.className = "code-toolbar";
+
+    const lineBtn = document.createElement("button");
+    lineBtn.type = "button";
+    lineBtn.className = "code-tool-btn";
+    lineBtn.textContent = "行号";
+    lineBtn.setAttribute("aria-label", "切换代码行号");
+    lineBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const on = pre.classList.toggle("is-numbered");
+      lineBtn.classList.toggle("is-active", on);
+      if (on && codeEl && !codeEl.dataset.linesWrapped) {
+        const lines = rawCode.replace(/\n$/, "").split("\n");
+        codeEl.innerHTML = lines.map((line) => `<span class="code-line">${escapeHtml(line) || " "}</span>`).join("");
+        codeEl.dataset.linesWrapped = "1";
+      }
+    });
+
+    const wrapBtn = document.createElement("button");
+    wrapBtn.type = "button";
+    wrapBtn.className = "code-tool-btn";
+    wrapBtn.textContent = "换行";
+    wrapBtn.setAttribute("aria-label", "切换自动换行");
+    wrapBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      const on = pre.classList.toggle("is-wrap");
+      wrapBtn.classList.toggle("is-active", on);
+    });
+
     const button = document.createElement("button");
     button.type = "button";
     button.className = "code-copy";
@@ -121,14 +175,14 @@ export function hardenCodeBlocks(root: ParentNode): void {
     button.setAttribute("aria-label", "复制代码");
     button.addEventListener("click", async (event) => {
       event.stopPropagation();
-      const code = pre.querySelector("code")?.textContent ?? pre.textContent ?? "";
-      const ok = await copyText(code);
+      const ok = await copyText(rawCode);
       button.textContent = ok ? "已复制" : "复制失败";
       window.setTimeout(() => {
         button.textContent = "复制";
       }, 1600);
     });
-    pre.append(button);
+    toolbar.append(lineBtn, wrapBtn, button);
+    pre.append(toolbar);
   });
 }
 

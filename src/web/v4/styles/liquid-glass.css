@@ -1,0 +1,845 @@
+/* ==================================================================
+ * Apple Liquid Glass Visual System (v4.3)
+ *
+ * 统一默认视觉层：更通透的液态玻璃材质、高光折射描边、连续大圆角、
+ * 分层微景深与 Apple SF 字体排版。所有颜色均走 token 变量，
+ * 零 !important、零 linear-gradient、零硬编码 hex，全量满足 WCAG AA。
+ * ================================================================== */
+
+/* ---------- 液态玻璃主题配色扩展（在 [data-theme] token 块内声明） ---------- */
+html[data-theme="light"][data-accent="appleBlue"] {
+  --accent: #007AFF;
+  --accent-strong: #0055CC;
+  --accent-soft: rgba(0, 122, 255, 0.12);
+  --primary-soft: rgba(0, 122, 255, 0.12);
+  --primary-rgb: 0 122 255;
+  --bubble-user: #0062CC;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="dark"][data-accent="appleBlue"] {
+  --accent: #0A84FF;
+  --accent-strong: #5AC8FA;
+  --accent-soft: rgba(10, 132, 255, 0.18);
+  --primary-soft: rgba(10, 132, 255, 0.18);
+  --primary-rgb: 10 132 255;
+  --bubble-user: #0066D6;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="light"][data-accent="verdigris"] {
+  --accent: #0D8A72;
+  --accent-strong: #086655;
+  --accent-soft: rgba(13, 138, 114, 0.13);
+  --primary-soft: rgba(13, 138, 114, 0.13);
+  --primary-rgb: 13 138 114;
+  --bubble-user: #0B7A65;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="dark"][data-accent="verdigris"] {
+  --accent: #30D5B5;
+  --accent-strong: #72EAD3;
+  --accent-soft: rgba(48, 213, 181, 0.16);
+  --primary-soft: rgba(48, 213, 181, 0.16);
+  --primary-rgb: 48 213 181;
+  --bubble-user: #0E7B67;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="light"][data-accent="rust"] {
+  --accent: #C94A2A;
+  --accent-strong: #9E341A;
+  --accent-soft: rgba(201, 74, 42, 0.12);
+  --primary-soft: rgba(201, 74, 42, 0.12);
+  --primary-rgb: 201 74 42;
+  --bubble-user: #B83E20;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="dark"][data-accent="rust"] {
+  --accent: #FF6B4A;
+  --accent-strong: #FF9C85;
+  --accent-soft: rgba(255, 107, 74, 0.18);
+  --primary-soft: rgba(255, 107, 74, 0.18);
+  --primary-rgb: 255 107 74;
+  --bubble-user: #B84226;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="light"][data-accent="indigo"] {
+  --accent: #4F46E5;
+  --accent-strong: #3730A3;
+  --accent-soft: rgba(79, 70, 229, 0.12);
+  --primary-soft: rgba(79, 70, 229, 0.12);
+  --primary-rgb: 79 70 229;
+  --bubble-user: #4338CA;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="dark"][data-accent="indigo"] {
+  --accent: #6E7BFF;
+  --accent-strong: #A5AEFF;
+  --accent-soft: rgba(110, 123, 255, 0.18);
+  --primary-soft: rgba(110, 123, 255, 0.18);
+  --primary-rgb: 110 123 255;
+  --bubble-user: #4349C8;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="light"][data-accent="ochre"] {
+  --accent: #9A6700;
+  --accent-strong: #734C00;
+  --accent-soft: rgba(154, 103, 0, 0.13);
+  --primary-soft: rgba(154, 103, 0, 0.13);
+  --primary-rgb: 154 103 0;
+  --bubble-user: #8A5B00;
+  --bubble-user-text: #FFFFFF;
+}
+html[data-theme="dark"][data-accent="ochre"] {
+  --accent: #FFB340;
+  --accent-strong: #FFD28A;
+  --accent-soft: rgba(255, 179, 64, 0.18);
+  --primary-soft: rgba(255, 179, 64, 0.18);
+  --primary-rgb: 255 179 64;
+  --bubble-user: #9C6500;
+  --bubble-user-text: #FFFFFF;
+}
+
+.theme-accent-swatch.is-appleBlue { background: var(--chip-apple-blue); }
+
+/* ---------- 环境光底画布（无壁纸时也呈现液态玻璃通透折射感） ---------- */
+html[data-visual="apple"] body {
+  font-family: var(--sans);
+  letter-spacing: -0.008em;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(62% 52% at 12% 8%, var(--glass-ambient-a), transparent 72%),
+    radial-gradient(54% 48% at 88% 16%, var(--glass-ambient-b), transparent 70%),
+    radial-gradient(60% 54% at 52% 94%, var(--glass-ambient-c), transparent 74%);
+  background-attachment: fixed;
+}
+
+html[data-visual="apple"][data-wallpaper="soft"] body,
+html[data-visual="apple"][data-wallpaper="native"] body {
+  background-image: none;
+  background-color: transparent;
+}
+
+html[data-visual="apple"] ::selection {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  color: var(--text);
+}
+
+html[data-visual="apple"] :focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 76%, transparent);
+  outline-offset: 2px;
+}
+
+html[data-visual="apple"][data-motion="reduced"] *,
+html[data-visual="apple"][data-motion="reduced"] *::before,
+html[data-visual="apple"][data-motion="reduced"] *::after {
+  transition-duration: 0s;
+  animation-duration: 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-visual="apple"] *,
+  html[data-visual="apple"] *::before,
+  html[data-visual="apple"] *::after {
+    transition-duration: 0s;
+    animation-duration: 0s;
+  }
+}
+
+/* ---------- 桌面三栏与悬浮液态玻璃侧栏 ---------- */
+html[data-visual="apple"] #app:not(.is-sidebar-collapsed) {
+  --sidebar-width: 264px;
+}
+
+html[data-visual="apple"] .sidebar {
+  background: var(--glass-sidebar);
+  border-right: 1px solid var(--glass-border);
+  box-shadow: inset -1px 0 0 var(--glass-specular-soft);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .brand-label {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--text);
+}
+
+html[data-visual="apple"] .brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  color: var(--accent);
+}
+
+html[data-visual="apple"] .sidebar-toggle,
+html[data-visual="apple"] .rail-button,
+html[data-visual="apple"] .icon-button,
+html[data-visual="apple"] .footer-button {
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  transition: background-color 180ms var(--ease-spring), border-color 180ms var(--ease-spring), color 180ms var(--ease-spring), transform 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .sidebar-toggle:hover,
+html[data-visual="apple"] .rail-button:hover,
+html[data-visual="apple"] .icon-button:hover,
+html[data-visual="apple"] .footer-button:hover {
+  background: var(--glass-pill);
+  border-color: var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .sidebar-new .new-chat {
+  min-height: 38px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--glass-specular));
+  background: color-mix(in srgb, var(--accent) 88%, var(--glass-tint));
+  color: var(--text-on-accent);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 6px 18px color-mix(in srgb, var(--accent) 26%, transparent);
+  transition: transform 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring), background-color 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .sidebar-new .new-chat:hover {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--accent) 96%, var(--glass-tint));
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 8px 22px color-mix(in srgb, var(--accent) 34%, transparent);
+}
+
+html[data-visual="apple"] .sidebar-new .new-chat-icon {
+  color: currentColor;
+}
+
+/* 搜索框：液态玻璃胶囊 */
+html[data-visual="apple"] .search-wrap {
+  border-bottom: 0;
+  padding-bottom: 6px;
+}
+
+html[data-visual="apple"] .search-input {
+  height: 34px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-input);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+  color: var(--text);
+  transition: border-color 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring), background-color 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .search-input:focus {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--glass-border));
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--focus-ring);
+  background: var(--glass-surface-strong);
+}
+
+/* 侧栏四视图导航：macOS Sidebar Pill */
+html[data-visual="apple"] .side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 12px 8px;
+  flex: 0 0 auto;
+}
+
+html[data-visual="apple"] .side-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 11px;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 180ms var(--ease-spring), border-color 180ms var(--ease-spring), color 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .side-nav-item:hover {
+  background: var(--glass-pill);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .side-nav-item.is-active {
+  background: var(--glass-pill-active);
+  border-color: var(--glass-border-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .side-nav-item svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+
+html[data-visual="apple"] .side-nav-item.is-active svg {
+  color: var(--accent);
+}
+
+html[data-visual="apple"] .side-nav-label { flex: 1; }
+html[data-visual="apple"] .side-nav-dot { display: none; }
+
+/* 侧栏历史卡片：去除生硬左侧竖条，改用圆润液态玻璃高亮块 */
+html[data-visual="apple"] .history-card {
+  border-radius: 12px;
+  border: 1px solid transparent;
+  padding: 8px 10px;
+  transition: background-color 160ms var(--ease-spring), border-color 160ms var(--ease-spring), box-shadow 160ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .history-entry:hover > .history-card {
+  background: var(--glass-pill);
+  border-color: var(--glass-border-soft);
+}
+
+html[data-visual="apple"] .history-entry.is-current > .history-card {
+  background: var(--glass-pill-active);
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--glass-border-strong));
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+}
+
+html[data-visual="apple"] .history-entry.is-current > .history-card::before {
+  display: none;
+}
+
+html[data-visual="apple"] .history-source {
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border-soft);
+}
+
+html[data-visual="apple"] .sidebar-footer {
+  border-top: 1px solid var(--glass-border-soft);
+  background: color-mix(in srgb, var(--glass-sidebar) 76%, transparent);
+}
+
+html[data-visual="apple"] .model-badge {
+  border-radius: 999px;
+  padding: 3px 10px;
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border-soft);
+  font-size: 11px;
+}
+
+/* ---------- 顶部 Unified Glass Toolbar 与浮动标签 ---------- */
+html[data-visual="apple"] #app[data-view-kind="search"] #tabs,
+html[data-visual="apple"] #app[data-view-kind="dashboard"] #tabs,
+html[data-visual="apple"] #app[data-view-kind="settings"] #tabs {
+  display: none;
+}
+
+html[data-visual="apple"] .tabs {
+  height: 46px;
+  padding: 6px 12px;
+  gap: 6px;
+  background: var(--glass-toolbar);
+  border-bottom: 1px solid var(--glass-border-soft);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .tab {
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  padding: 0 12px;
+  color: var(--text-dim);
+  background: transparent;
+  transition: background-color 180ms var(--ease-spring), border-color 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring), color 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .tab:hover {
+  background: var(--glass-pill);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .tab.is-active {
+  background: var(--glass-surface-strong);
+  border-color: var(--glass-border-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .tab.is-active::after {
+  display: none;
+}
+
+html[data-visual="apple"] .window-hint {
+  gap: 6px;
+  top: 9px;
+  right: 12px;
+}
+
+html[data-visual="apple"] .window-hint button {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--glass-pill);
+  border: 1px solid var(--glass-border-soft);
+  color: var(--text-dim);
+  transition: background-color 150ms var(--ease-spring), color 150ms var(--ease-spring), transform 150ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .window-hint button:hover {
+  background: var(--glass-surface-strong);
+  color: var(--text);
+  transform: scale(1.06);
+}
+
+/* ---------- 主工作区与对话顶栏 ---------- */
+html[data-visual="apple"] .tab-panel {
+  background: transparent;
+}
+
+html[data-visual="apple"] .conversation-head,
+html[data-visual="apple"] .search-panel-head,
+html[data-visual="apple"] .dashboard-head,
+html[data-visual="apple"] .settings-head {
+  background: var(--glass-toolbar);
+  border-bottom: 1px solid var(--glass-border-soft);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .conversation-head h1,
+html[data-visual="apple"] .dashboard-head h1,
+html[data-visual="apple"] .settings-head h2 {
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* ---------- 聊天气泡与液态玻璃阅读卡片 ---------- */
+html[data-visual="apple"] .message-index {
+  display: none;
+}
+
+html[data-visual="apple"] .conversation-panel .message.is-assistant .message-body {
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  border-radius: 20px;
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  backdrop-filter: blur(var(--glass-blur-light)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-light)) saturate(var(--glass-saturate));
+  padding: 16px 20px;
+}
+
+@media (min-width: 769px) {
+  html[data-visual="apple"] .conversation-panel .message.is-user .message-content {
+    background: var(--glass-user-bubble);
+    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--glass-specular));
+    border-right: 1px solid color-mix(in srgb, var(--accent) 34%, var(--glass-specular));
+    border-radius: 20px 20px 6px 20px;
+    box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 6px 18px color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--bubble-user-text);
+    padding: 12px 18px;
+  }
+
+  html[data-visual="apple"] .conversation-panel .message.is-user .message-content p,
+  html[data-visual="apple"] .conversation-panel .message.is-user .message-content a,
+  html[data-visual="apple"] .conversation-panel .message.is-user .message-content code {
+    color: var(--bubble-user-text);
+  }
+}
+
+html[data-visual="apple"] .message-content {
+  font-size: 15.5px;
+  line-height: 1.78;
+}
+
+html[data-visual="apple"] .message-content pre.code-block {
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+}
+
+html[data-visual="apple"] .message-thinking {
+  border-radius: 14px;
+  border: 1px solid var(--glass-border-soft);
+  background: var(--glass-surface-subtle);
+}
+
+html[data-visual="apple"] .message-source-card {
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface-subtle);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+  transition: transform 160ms var(--ease-spring), border-color 160ms var(--ease-spring), background-color 160ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .message-source-card:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--glass-border));
+  background: var(--glass-surface-strong);
+}
+
+html[data-visual="apple"] .message-ref-pill {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+}
+
+/* 右侧大纲：通透悬浮玻璃栏 */
+html[data-visual="apple"] .conv-outline {
+  background: var(--glass-surface-subtle);
+  border-left: 1px solid var(--glass-border-soft);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .outline-item {
+  border-radius: 10px;
+}
+
+html[data-visual="apple"] .outline-item.is-active {
+  background: var(--glass-pill-active);
+  color: var(--accent-strong);
+}
+
+/* ---------- 底部悬浮液态玻璃胶囊 Composer ---------- */
+html[data-visual="apple"] .composer-wrap,
+html[data-visual="apple"] .composer-shell {
+  background: transparent;
+}
+
+html[data-visual="apple"] .composer {
+  border-radius: 26px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-composer);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  transition: border-color 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .composer:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--glass-specular-strong));
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated), 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+html[data-visual="apple"] .send-button,
+html[data-visual="apple"] .composer-toolbar .send-button {
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--glass-specular));
+  background: var(--accent);
+  color: var(--text-on-accent);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 4px 12px color-mix(in srgb, var(--accent) 32%, transparent);
+  transition: transform 180ms var(--ease-spring), filter 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .send-button:hover:not(:disabled) {
+  transform: scale(1.06);
+}
+
+html[data-visual="apple"] .send-button.is-stop {
+  background: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 50%, var(--glass-specular));
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 4px 12px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+
+/* 工具栏胶囊控件 */
+html[data-visual="apple"] .web-toggle,
+html[data-visual="apple"] .think-toggle,
+html[data-visual="apple"] .attach-toggle,
+html[data-visual="apple"] .memory-toggle,
+html[data-visual="apple"] .template-button {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+}
+
+html[data-visual="apple"] .attach-menu,
+html[data-visual="apple"] .export-menu,
+html[data-visual="apple"] .template-popover {
+  border-radius: 16px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-surface-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+/* ---------- 洞察页 Apple Bento Grid ---------- */
+html[data-visual="apple"] .dashboard-recall {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-surface-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-sm);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .platform-pill,
+html[data-visual="apple"] .range-pill {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+  transition: background-color 160ms var(--ease-spring), border-color 160ms var(--ease-spring), color 160ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .platform-pill.is-active,
+html[data-visual="apple"] .range-pill.is-active {
+  background: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--glass-specular));
+  color: var(--text-on-accent);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 4px 12px color-mix(in srgb, var(--accent) 26%, transparent);
+}
+
+html[data-visual="apple"] .stat-card,
+html[data-visual="apple"] .chart-card,
+html[data-visual="apple"] .onboarding-card {
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .stat-card strong {
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- 检索结果页：液态玻璃卡片 ---------- */
+html[data-visual="apple"] .search-hit,
+html[data-visual="apple"] .search-result-block .search-summary,
+html[data-visual="apple"] .search-empty-block {
+  border-radius: 16px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  backdrop-filter: blur(var(--glass-blur-light)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-light)) saturate(var(--glass-saturate));
+  transition: transform 160ms var(--ease-spring), border-color 160ms var(--ease-spring), background-color 160ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .search-hit:hover {
+  transform: translateY(-1px);
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--glass-border));
+  background: var(--glass-surface-strong);
+}
+
+/* ---------- 设置页（macOS System Settings / iOS Inset Grouped） ---------- */
+html[data-visual="apple"] .settings-menu-item {
+  border-radius: 11px;
+  border: 1px solid transparent;
+  font-weight: 500;
+}
+
+html[data-visual="apple"] .settings-menu-item.is-active {
+  background: var(--glass-pill-active);
+  border-color: var(--glass-border-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .settings-card-block,
+html[data-visual="apple"] .provider-card,
+html[data-visual="apple"] .mobile-settings-card {
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-surface);
+  box-shadow: inset 0 1px 0 var(--glass-specular), var(--glass-shadow-sm);
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
+}
+
+/* 按钮与分段控制器 */
+html[data-visual="apple"] .button {
+  border-radius: 999px;
+  font-weight: 500;
+  transition: transform 160ms var(--ease-spring), background-color 160ms var(--ease-spring), border-color 160ms var(--ease-spring), box-shadow 160ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .button.primary {
+  border: 1px solid color-mix(in srgb, var(--accent) 44%, var(--glass-specular));
+  background: var(--accent);
+  color: var(--text-on-accent);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), 0 4px 14px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+html[data-visual="apple"] .button.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 92%, var(--text));
+  transform: translateY(-0.5px);
+}
+
+html[data-visual="apple"] .button.secondary {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft);
+  color: var(--text);
+}
+
+html[data-visual="apple"] .button.secondary:hover:not(:disabled) {
+  background: var(--glass-surface-strong);
+  border-color: var(--glass-border-strong);
+}
+
+html[data-visual="apple"] .theme-switch,
+html[data-visual="apple"] .appearance-segment {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  box-shadow: inset 0 1px 2px color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+html[data-visual="apple"] .theme-switch button,
+html[data-visual="apple"] .appearance-segment button {
+  border-radius: 999px;
+  font-weight: 500;
+  color: var(--text-dim);
+  transition: background-color 180ms var(--ease-spring), color 180ms var(--ease-spring), box-shadow 180ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .theme-switch button.is-active,
+html[data-visual="apple"] .appearance-segment button.is-active {
+  background: var(--glass-surface-strong);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-sm);
+}
+
+/* iOS Switch */
+html[data-visual="apple"] .memory-switch,
+html[data-visual="apple"] .appearance-switch-track {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill);
+  transition: background-color 200ms var(--ease-spring), border-color 200ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .memory-thumb,
+html[data-visual="apple"] .appearance-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--switch-thumb);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition: transform 220ms var(--ease-spring);
+}
+
+html[data-visual="apple"] .memory-toggle.is-on .memory-switch,
+html[data-visual="apple"] .appearance-switch.is-on .appearance-switch-track {
+  background: var(--green);
+  border-color: color-mix(in srgb, var(--green) 60%, var(--glass-specular));
+}
+
+html[data-visual="apple"] .memory-toggle.is-on .memory-thumb,
+html[data-visual="apple"] .appearance-switch.is-on .appearance-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* 弹窗、Toast 与浮层：高折射玻璃态 */
+html[data-visual="apple"] .modal {
+  background: var(--overlay);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+html[data-visual="apple"] .modal-card,
+html[data-visual="apple"] .license-card,
+html[data-visual="apple"] .action-sheet {
+  border-radius: 24px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-modal);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+html[data-visual="apple"] .toast {
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-surface-strong);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+/* ---------- 移动端 iOS 悬浮液态玻璃底栏与卡片 ---------- */
+:where(html[data-shell="mobile"]) .mobile-tabbar {
+  left: 14px;
+  right: 14px;
+  bottom: calc(10px + max(env(safe-area-inset-bottom, 0px), var(--safe-bottom, 0px)));
+  height: 58px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-composer);
+  box-shadow: inset 0 1px 0 var(--glass-specular-strong), var(--glass-shadow-elevated);
+  backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-blur-heavy)) saturate(var(--glass-saturate));
+}
+
+:where(html[data-shell="mobile"]) .mobile-tab {
+  border-radius: 999px;
+  transition: background-color 180ms var(--ease-spring), color 180ms var(--ease-spring);
+}
+
+:where(html[data-shell="mobile"]) .mobile-tab.is-active {
+  background: var(--glass-pill-active);
+  color: var(--accent);
+}
+
+/* Android/移动端长列表防掉帧：列表内卡片使用轻量通透底，避免大面积模糊 */
+:where(html[data-shell="mobile"]) .conversation-panel .message.is-assistant .message-body,
+:where(html[data-shell="mobile"]) .stat-card,
+:where(html[data-shell="mobile"]) .chart-card,
+:where(html[data-shell="mobile"]) .mobile-settings-card {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* 紧凑密度 */
+html[data-visual="apple"][data-density="compact"] #app { font-size: 14px; }
+html[data-visual="apple"][data-density="compact"] .message-content { line-height: 1.65; }
+
+/* 壁纸协同：轻透模式与原生模式保持液态玻璃通透度与可读性 */
+html[data-wallpaper="soft"][data-visual="apple"] {
+  --glass-sidebar: color-mix(in srgb, var(--wallpaper-sidebar) 46%, transparent);
+  --glass-surface: color-mix(in srgb, var(--wallpaper-base) 54%, transparent);
+  --glass-surface-strong: color-mix(in srgb, var(--wallpaper-base) 74%, transparent);
+  --glass-composer: color-mix(in srgb, var(--wallpaper-base) 68%, transparent);
+}
+
+html[data-wallpaper="native"][data-visual="apple"] {
+  --glass-sidebar: color-mix(in srgb, var(--wallpaper-sidebar) var(--native-sidebar-alpha), transparent);
+  --glass-surface: color-mix(in srgb, var(--wallpaper-base) var(--native-card-alpha), transparent);
+  --glass-surface-strong: color-mix(in srgb, var(--wallpaper-base) 76%, transparent);
+  --glass-composer: color-mix(in srgb, var(--wallpaper-base) 74%, transparent);
+}
+
+html[data-visual="apple"] .heat-cell.is-empty { background: var(--glass-pill); border-color: var(--glass-border-soft); }
+html[data-visual="apple"] .heat-cell.is-l1 { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+html[data-visual="apple"] .heat-cell.is-l2 { background: color-mix(in srgb, var(--accent) 36%, transparent); }
+html[data-visual="apple"] .heat-cell.is-l3 { background: color-mix(in srgb, var(--accent) 60%, transparent); }
+html[data-visual="apple"] .heat-cell.is-l4 { background: color-mix(in srgb, var(--accent) 88%, transparent); }

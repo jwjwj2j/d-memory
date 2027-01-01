@@ -9,8 +9,8 @@ import {
   settingsGroupLabel,
 } from "../src/web/v4/settings-index";
 
-const html = readFileSync(
-  fileURLToPath(new URL("../src/web/index.html", import.meta.url)),
+const settingsSource = readFileSync(
+  fileURLToPath(new URL("../src/web/v4/app/views/SettingsView.tsx", import.meta.url)),
   "utf8",
 );
 
@@ -62,7 +62,7 @@ describe("settings index integrity", () => {
 
   it("每个锚点都真实存在于设置页，防止跳转漂移", () => {
     for (const entry of SETTINGS_INDEX) {
-      expect(html).toContain(`id="${entry.anchorId}"`);
+      expect(settingsSource).toContain(`id="${entry.anchorId}"`);
     }
   });
 

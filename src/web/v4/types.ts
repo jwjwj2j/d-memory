@@ -214,6 +214,8 @@ export interface UniversalMessage {
    * 正常结束或主动停止后清空；冷启动发现 streaming 时改成 interrupted。
    */
   streamState?: MessageStreamState;
+  /** 消息级星标收藏（精选摘录），可选字段，旧数据无损兼容。 */
+  starred?: boolean;
 }
 
 export type MessageTerminal = "length" | "refusal" | "content_filter" | "empty";
@@ -437,8 +439,8 @@ export interface WallpaperSettings {
   headerQuickToggle: boolean;
 }
 
-export type VisualSystem = "index" | "legacy";
-export type AccentTone = "verdigris" | "rust" | "indigo" | "ochre" | "azureRose";
+export type VisualSystem = "apple";
+export type AccentTone = "appleBlue" | "verdigris" | "rust" | "indigo" | "ochre" | "azureRose";
 export type PaperTexture = "grain" | "plain";
 export type DensityMode = "comfortable" | "compact";
 export type CornerStyle = "sharp" | "soft";
@@ -503,12 +505,14 @@ export interface AppSettings {
   providers: ProviderConfig[];
   activeProviderId: string | null;
   theme: ThemeMode;
-  /** 视觉体系：INDEX 为默认；legacy 仅旧配置兼容层，不提供 UI 回退入口。 */
+  /** 视觉体系：统一为 Apple Liquid Glass（旧配置中的 index / legacy 自动迁移）。 */
   visual: VisualSystem;
   appearance: AppearanceSettings;
   capabilities: CapabilitySettings;
   /** 用户手工维护的长期记忆条目；旧配置没有时为空数组。 */
   memoryEntries: MemoryEntry[];
+  /** 桌面端定时自动备份间隔（分钟），0 表示关闭。 */
+  autoBackupIntervalMin?: number;
 }
 
 export interface TabState {
@@ -603,10 +607,10 @@ export const DEFAULT_WALLPAPER_SETTINGS: WallpaperSettings = {
 
 export const DEFAULT_APPEARANCE_SETTINGS: AppearanceSettings = {
   wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS },
-  accent: "azureRose",
-  paper: "grain",
+  accent: "appleBlue",
+  paper: "plain",
   density: "comfortable",
-  corners: "sharp",
+  corners: "soft",
   motion: "full",
 };
 
@@ -614,10 +618,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   providers: [],
   activeProviderId: null,
   theme: "system",
-  visual: "index",
+  visual: "apple",
   appearance: { ...DEFAULT_APPEARANCE_SETTINGS, wallpaper: { ...DEFAULT_WALLPAPER_SETTINGS } },
   capabilities: { ...DEFAULT_CAPABILITY_SETTINGS },
   memoryEntries: [],
+  autoBackupIntervalMin: 0,
 };
 
 export function emptyUsageStats(): UsageStats {

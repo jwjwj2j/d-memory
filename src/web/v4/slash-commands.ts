@@ -74,3 +74,20 @@ export function slashHelpText(): string {
     return `/${command.name}${args}${alias} — ${command.description}`;
   }).join("\n");
 }
+
+/**
+ * 输入框斜杠命令可视化补全过滤：
+ * 仅在单行 `/` 开头、尚未输入空格参数时返回候选命令列表。
+ */
+export function filterSlashCommands(input: string): SlashCommandInfo[] {
+  const trimmed = input.trimStart();
+  if (!trimmed.startsWith("/") || trimmed.includes("\n") || trimmed.includes(" ")) return [];
+  const prefix = trimmed.slice(1).toLowerCase();
+  if (!prefix) return [...SLASH_COMMANDS];
+  return SLASH_COMMANDS.filter(
+    (cmd) =>
+      cmd.name.toLowerCase().startsWith(prefix) ||
+      cmd.aliases.some((alias) => alias.toLowerCase().includes(prefix)) ||
+      cmd.description.toLowerCase().includes(prefix),
+  );
+}

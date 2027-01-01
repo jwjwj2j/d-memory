@@ -9,7 +9,7 @@ import stylelint from "stylelint";
  * 这里用 `stylelint-baseline.json` 冻结基线：只拦「新增」，不要求一次性清完。
  * 修掉一批后跑 `npm run lint:css:update` 收紧基线，债务只减不增。
  */
-const FILES = ["src/web/v4/styles.css", "src/web/styles.css"];
+const FILES = ["src/web/v4/styles.css", "src/web/v4/styles/*.css", "src/web/styles.css"];
 const BASELINE = "stylelint-baseline.json";
 const update = process.argv.includes("--update");
 

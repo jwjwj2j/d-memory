@@ -43,3 +43,7 @@ docs/license-gate-preview.html
 decompiled/
 # 本地发布包（二进制应放 GitHub Release）
 dist-release/
+artifacts/*.apk
+artifacts/*.exe
+artifacts/*.aab
+artifacts/*.msi

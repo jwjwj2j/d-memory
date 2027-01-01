@@ -1,5 +1,6 @@
 import { escapeHtml } from "../../html";
 import { icon } from "../../icons";
+import type { SessionStatusInfo } from "../session-status";
 import type { TabState, UniversalConversation } from "../types";
 
 /** 侧边栏只通过这组能力读取应用状态，模块内不持有全局变量。 */
@@ -9,6 +10,8 @@ export interface SidebarHost {
   conversationTitle(conversation: UniversalConversation): string;
   formatDate(timestamp: number): string;
   isMobileLayout(): boolean;
+  /** 返回会话当前的并行状态（生成中 / 中断 / 异常），可选。 */
+  conversationStatus?(conversation: UniversalConversation): SessionStatusInfo;
 }
 
 export interface SidebarOptions {
@@ -202,6 +205,11 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
       ? children.map((child) => itemHtml(child, childMap, depth + 1)).join("")
       : "";
     const source = conversation.source === "api" ? "API" : "IMPORT";
+    const statusInfo = host.conversationStatus?.(conversation);
+    const statusDot =
+      statusInfo && statusInfo.status !== "idle"
+        ? `<span class="session-status-dot is-${statusInfo.status}" title="${escapeHtml(statusInfo.label)}" aria-label="${escapeHtml(statusInfo.label)}"></span>`
+        : "";
     const stateClasses = [
       "history-entry",
       depth > 0 ? "is-child" : "",
@@ -216,7 +224,7 @@ export function createSidebar(host: SidebarHost, options: SidebarOptions): Sideb
         <div class="history-card-top">
           ${checkbox}${expandArrow}
           <button class="history-open" type="button" data-open-conversation="${escapeHtml(conversation.id)}" title="${escapeHtml(host.conversationTitle(conversation))}">
-            <span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
+            ${statusDot}<span class="history-item-title">${escapeHtml(host.conversationTitle(conversation))}</span>
           </button>
           ${hasChildren ? `<span class="history-branch-count">${children.length} 分支</span>` : ""}
           <span class="history-actions">

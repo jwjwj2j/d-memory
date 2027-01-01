@@ -29,7 +29,7 @@ import {
 } from "../summary";
 import { asrErrorText, AsrError, transcribeAudio } from "../asr";
 import { buildOcrContent } from "../ocr-layout";
-import { parseSlashCommand, slashHelpText } from "../slash-commands";
+import { filterSlashCommands, parseSlashCommand, slashHelpText, type SlashCommandInfo } from "../slash-commands";
 import { dequeueSend, enqueueSend, promoteQueuedSend, removeQueuedSend } from "../queue";
 import {
   normalizeRecording,
@@ -200,6 +200,51 @@ export function createComposer(host: ComposerHost): ComposerApi {
   let asrAbort: AbortController | null = null;
   let budgetTimer: number | null = null;
   const voiceTimers = new Map<string, number>();
+  let slashCandidates: SlashCommandInfo[] = [];
+  let slashSelectedIndex = 0;
+
+  function hideSlashPopover(section?: HTMLElement | null): void {
+    slashCandidates = [];
+    slashSelectedIndex = 0;
+    const popover = section?.querySelector<HTMLElement>("[data-slash-popover]");
+    if (popover) {
+      popover.hidden = true;
+      popover.innerHTML = "";
+    }
+  }
+
+  function renderSlashPopover(section: HTMLElement, value: string): void {
+    const popover = section.querySelector<HTMLElement>("[data-slash-popover]");
+    if (!popover) return;
+    slashCandidates = filterSlashCommands(value);
+    if (slashCandidates.length === 0) {
+      hideSlashPopover(section);
+      return;
+    }
+    if (slashSelectedIndex >= slashCandidates.length) slashSelectedIndex = 0;
+    popover.hidden = false;
+    popover.innerHTML = slashCandidates
+      .map((cmd, idx) => {
+        const selected = idx === slashSelectedIndex;
+        const hint = cmd.argsHint ? ` ${cmd.argsHint}` : "";
+        return `<button type="button" class="slash-popover-item${selected ? " is-selected" : ""}" role="option" aria-selected="${selected}" data-slash-cmd="${escapeHtml(cmd.name)}">
+          <span class="slash-popover-cmd">/${escapeHtml(cmd.name)}${escapeHtml(hint)}</span>
+          <span class="slash-popover-desc">${escapeHtml(cmd.description)}</span>
+        </button>`;
+      })
+      .join("");
+  }
+
+  function applySlashCandidate(section: HTMLElement, input: HTMLTextAreaElement, cmd: SlashCommandInfo): void {
+    const tab = host.getActiveTab();
+    const needsArgs = Boolean(cmd.argsHint && !cmd.argsHint.startsWith("["));
+    const nextValue = needsArgs ? `/${cmd.name} ` : `/${cmd.name}`;
+    input.value = nextValue;
+    tab.inputDraft = nextValue;
+    autoGrow(input);
+    hideSlashPopover(section);
+    input.focus();
+  }
 
   function autoGrow(input: HTMLTextAreaElement): void {
     input.style.height = "auto";
@@ -217,6 +262,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       <div class="api-error" data-api-error hidden></div>
       <div class="composer-queue" data-composer-queue hidden></div>
       <div class="composer-shell">
+        <div class="slash-popover" data-slash-popover role="listbox" aria-label="斜杠命令补全" hidden></div>
         <div class="composer">
         <div class="composer-quote" data-composer-quote hidden>
           <div class="composer-quote-head"><span>引用</span><button type="button" class="text-button" data-action="clear-quote">移除</button></div>
@@ -1268,9 +1314,47 @@ export function createComposer(host: ComposerHost): ComposerApi {
     root.addEventListener("keydown", (event) => {
       const target = event.target as HTMLElement;
       if (!target.matches("[data-composer]")) return;
+      const input = target as HTMLTextAreaElement;
+      const active = host.getActiveTab();
+      const section = host.getPanel(active.id);
+      if (section && slashCandidates.length > 0) {
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          slashSelectedIndex = (slashSelectedIndex + 1) % slashCandidates.length;
+          renderSlashPopover(section, input.value);
+          return;
+        }
+        if (event.key === "ArrowUp") {
+          event.preventDefault();
+          slashSelectedIndex = (slashSelectedIndex - 1 + slashCandidates.length) % slashCandidates.length;
+          renderSlashPopover(section, input.value);
+          return;
+        }
+        if (event.key === "Tab") {
+          event.preventDefault();
+          const chosen = slashCandidates[slashSelectedIndex];
+          if (chosen) applySlashCandidate(section, input, chosen);
+          return;
+        }
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          hideSlashPopover(section);
+          return;
+        }
+        if (event.key === "Enter" && !event.shiftKey) {
+          const chosen = slashCandidates[slashSelectedIndex];
+          const exact = parseSlashCommand(input.value);
+          if (chosen && exact.kind !== "command") {
+            event.preventDefault();
+            applySlashCandidate(section, input, chosen);
+            return;
+          }
+          hideSlashPopover(section);
+        }
+      }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
-        const active = host.getActiveTab();
         if (host.streamingTabId() === active.id) {
           if (event.ctrlKey || event.metaKey) interruptWithMessage(active.id);
           else queueMessage(active.id);
@@ -1278,7 +1362,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
           void send(active.id);
         }
       }
-      host.getActiveTab().inputDraft = (target as HTMLTextAreaElement).value;
+      active.inputDraft = input.value;
     });
 
     root.addEventListener("input", (event) => {
@@ -1291,6 +1375,7 @@ export function createComposer(host: ComposerHost): ComposerApi {
       autoGrow(input);
       const section = host.getPanel(tab.id);
       if (section) {
+        renderSlashPopover(section, input.value);
         // 组装 + token 估算比单纯重绘贵；输入时合并到 120ms 一次。
         if (budgetTimer !== null) window.clearTimeout(budgetTimer);
         budgetTimer = window.setTimeout(() => {
@@ -1301,6 +1386,15 @@ export function createComposer(host: ComposerHost): ComposerApi {
     });
 
     root.addEventListener("click", (event) => {
+      const slashBtn = (event.target as HTMLElement).closest<HTMLElement>("[data-slash-cmd]");
+      if (slashBtn?.dataset.slashCmd) {
+        const tab = host.getActiveTab();
+        const section = host.getPanel(tab.id);
+        const input = section?.querySelector<HTMLTextAreaElement>("[data-composer]");
+        const cmd = slashCandidates.find((item) => item.name === slashBtn.dataset.slashCmd);
+        if (section && input && cmd) applySlashCandidate(section, input, cmd);
+        return;
+      }
       const element = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
       const action = element?.dataset.action;
       if (!action) return;

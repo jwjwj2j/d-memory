@@ -51,7 +51,7 @@ function migrateSettings(settings: AppSettings): AppSettings {
     ...settings,
     providers,
     theme: settings.theme ?? "system",
-    visual: settings.visual ?? "index",
+    visual: "apple",
     appearance,
     capabilities,
     memoryEntries: Array.isArray(settings.memoryEntries) ? settings.memoryEntries : [],

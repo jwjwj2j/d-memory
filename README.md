@@ -1,183 +1,137 @@
-# AI 记忆中枢 · Memory Terminal V4.0
+# AI 记忆中枢 · Memory Terminal
 
-> **v4.1.0-ui 覆盖说明（2026-11-02）**：本文是 v4.0 功能与历史说明。视觉与交互以 `REQUIREMENTS.md`、`IMPLEMENTATION.md`、`stitch/` 为准；文中「侧栏折叠 56px」「聊天气泡」「侧栏底部手机同步」「底栏导入/设置」均为 v4.0 历史描述，现行口径为折叠 64px、桌面阅读无气泡、手机同步入口在设置与移动抽屉、侧栏 Primary 新建。
+**本地优先、隐私安全的跨平台 AI 生产力与长期记忆终端。**
 
-**拥有个人深度记忆的 AI 生产力终端。**
+把多平台导出的历史对话与 API 直连对话收敛进同一个本地记忆库，基于 **SQLite（WAL + FTS5）/ Dexie.js** 毫秒级检索，在对话时静默挂载上下文与长期记忆条目，并在回答结束后自动沉淀为可检索、可星标、可反链的个人知识资产。
 
-它不做花哨 Agent。它只做一件事：把 API 对话与导入的全部历史放在同一个本地记忆库里，在聊天时静默调用最近上下文，在回答结束后自动沉淀为新资产。
+> **默认私有**：桌面/Android 端数据存于本机 **SQLite (`memory.db`)**，API Key 经 **AES-256-GCM** 加密写入 `config.json`；Web 单文件版数据存于 **Dexie.js (IndexedDB)**，API Key 加密写入独立 `ai-memory-v4-secure` 密文仓（不可导出主密钥）。不经过任何第三方中转；局域网同步仅在用户主动打开时临时启动，结束即优雅停机。
 
-> 默认私有：桌面端主数据写入本机 `database.json`，API Key 加密写入 `config.json`；不经过任何中转服务。手机同步只在用户主动打开时临时启动局域网 HTTP，关闭弹窗或传输结束立即停止。
+---
 
-![全局洞察](docs/v4-dashboard.png)
+## 核心能力（v4.2.1 · React 19 + Liquid Glass + SQLite/Axum）
 
-![继续追问](docs/v4-chat.png)
+### 1. Apple Liquid Glass 液态玻璃界面 & 统一组件体系
+- **全端液态玻璃视觉**：暗色 / 亮色 / 跟随系统三态切换，默认液态蓝（`#007AFF` / `#0A84FF`），支持多强调色、静态壁纸（关闭 / 轻透 / 原生 + 内置图 + 自定义图库播放队列）、`prefers-reduced-motion`；Android WebView 下自动关闭列表卡片模糊防掉帧。
+- **统一 `<Icon />` 与共享 UI 原语**：全应用零外部图标字体/图标包依赖，统一 `strokeWidth=1.75` 内联 Lucide 风格 `<Icon />`、`IconButton`、`Modal`（焦点锁定/`Esc`/遮罩关闭）、`Popover`、`ContextMenu`；桌面无边框窗口支持原生拖拽与精致控制键。
+- **严格样式门禁**：Stylelint 零容忍基线（`{}`）—— 零 `!important`、零 `linear-gradient`、Token 块外零硬编码十六进制色。
 
-## 核心能力
+### 2. 高效对话与知识沉淀
+- **虚拟滚动长对话**：基于 `@tanstack/react-virtual` 渲染千条级消息流畅不卡顿，恢复 **150ms / 块边界流式渲染节流** 与代码块「行号 / 换行」状态保留，附件图片 URL 采用 64 条上限 LRU 自动回收防内存泄漏。
+- **全链路对话控制**：
+  - **AI 回复**：星标收藏（精选摘录）、朗读/停止（TTS）、复制、码点安全选中引用追问（`clipQuoteText`）、快捷微调重说（更简短 / 更详细 / 换成列表 / 翻译成英文）、多版本候选切换（`< 1/2 >`）、创建分支、多选批量操作、删除。
+  - **用户提问**：复制、行内**编辑并重发**、从此处分叉。
+  - **流式可靠性**：草稿按秒落库、冷启动中断恢复提示、输出触顶（`length`）一键「继续生成」、队列排队与插话。
+- **Spotlight 全局命令面板（`⌘/Ctrl + K`）**：一键检索历史对话、精选摘录、长期记忆条目、切换模型/主题或触发常用操作；配合 `⌘/Ctrl + N`（新建）、`⌘/Ctrl + ,`（设置）、`⌘/Ctrl + \`（折叠侧栏）、`⌘/Ctrl + F`（对话内查找高亮跳转）。
+- **知识关联**：
+  - **精选摘录（书签）**：洞察页集中展示所有星标回答，支持一键跳回原消息与导出 Markdown。
+  - **本地双向反链**：基于 `parentSessionId` 与 `memoryRefs` 纯本地派生「父对话 / 派生分支 / 被引用」，嵌入右侧大纲面板（支持滚动自动高亮联动）。
+  - **记忆来源悬停预览**：悬停 `来自《标题》` 即可预览命中片段与相关度分值。
+- **富文本阅读增强**：GitHub 风格 Callouts（`NOTE` / `TIP` / `IMPORTANT` / `WARNING` / `CAUTION`）、零依赖离线数学公式（`$...$` / `$$...$$`，跳过代码块与货币价格）、`<details>` 折叠块、代码行号与自动换行开关。
+- **Composer 增强**：斜杠命令可视化补全（`/compact`、`/export`、`/model`、`/new`、`/search`、`/tpl`）、提示词模板快捷胶囊、**拖拽上传图片/文档/PDF**（含全窗口拖入历史 JSON / ZIP 导入）、**语音输入（ASR）** 实时声波/倒计时浮层与一键整理成要点。
 
-- **统一数据流**：API 生成与 JSON/ZIP 导入的对话统一为 `UniversalConversation`，桌面端写入原生 `database.json`（浏览器回退 IndexedDB/localStorage）。
-- **无感入库**：流式回答结束即保存；自动刷新对话列表、全局洞察的统计、热力图和关键词云。
-- **无感上下文继承**：继续一段旧对话时默认带最后 10 条消息，输入框上方显示“上下文已连接（最近 N 条）”。
-- **超长上下文防爆**：当前对话超过 8000 字时，输入框上方出现“是否先提炼摘要以节省 API 费？”；确认后先摘要再回答，回答仍追加到旧记录。
-- **挂载历史记忆（RAG）**：输入框上方 `🧠 挂载历史记忆` 默认开启；发送时在本地用 TF-IDF 检索最相关的 2 篇旧对话，把摘要拼入 System Prompt；回答下方显示 `📎 已参考 N 篇本地记忆`，点击即可在当前标签打开旧记录。
-- **提示词模板**：悬停 AI 回复可 `💡 提取为模板`，调用 API 生成通用 System Prompt 并存入 `database.json`（浏览器回退 IndexedDB）；输入框上方 `⚡ 模板` 可一键填入。
-- **新手与防呆**：空库洞察页只提供「导入历史」引导，不写入任何示例对话；401/429 显示明确错误与官方充值链接；删除对话二次确认并支持 10 秒撤销；切换标签保留输入草稿。
-- **IDE 工作台**：顶部可拖拽窗口；左侧 `+ 新建对话`、搜索、时间折叠历史、底栏导入/设置，支持侧边栏折叠为 56px 图标栏；右侧多标签页，支持关闭、拖拽排序和 KeepAlive 状态保留。
-- **原生数据层**：`database.json` 保存全部对话与模板，`config.json` 保存 AES-256-GCM 加密的 API Key 与设置，`usage_stats.json` 保存每日 Token/模型频次；Rust 端原子写入。
-- **数据安全**：设置页显示当前数据目录，桌面端可通过系统目录选择器更换；更换时询问是否迁移三个数据文件。
-- **置顶与双继承**：对话可置顶为独立分组；继续旧对话默认带最近 10 条，也可切换“完整继承”，输入框会提示上下文长度与 Token 消耗。左侧历史只保留标题、时间与图钉，不放置继承下拉。
-- **双主题**：暗色/亮色/跟随系统，聊天、侧栏、设置、热力图与词云同步换肤；Toast 统一变量（暗色 `#1f2937/白字/浅边框`，亮色白底黑字/细阴影），开关使用蓝/灰轨道。
-- **手机同步**：侧栏「手机同步」生成局域网二维码，电脑与手机在同一 Wi-Fi 下下载 `data.json`；仅在会话期间临时监听，关闭即停。
-- **意图搜索**：在左侧搜索框输入较长问题，自动开「AI 搜索」标签，先检索本地记忆片段，再交给当前 Provider 总结。
-- **长输入体验**：输入框最小高度 100px、可垂直拖拽；流式生成时按钮变为红色「停止生成」。
-- **聊天气泡**：用户消息靠右蓝紫气泡，AI 靠左深色/浅色气泡，旁边显示 You/AI 标识。
-- **两类标签**：标签 A 固定为“全局洞察”；标签 B+ 为对话/阅读。
-- **本地洞察**：365 天热力图、TF-IDF 关键词云、消息/字符/活跃天统计。
-- **历史导入**：支持 DeepSeek 等平台官方 JSON、本工具导出 ZIP；旧数据只需导入一次。
-- **没有扩展中转**：V4 不启动 `127.0.0.1:34567`，不依赖 Chrome 扩展；此前扩展产物仅作为历史兼容代码保留，不参与运行。
+### 3. 本地优先多模态与长期记忆
+- **统一 9 平台导入**：支持 DeepSeek、ChatGPT、Claude、Gemini、Kimi、豆包、元宝、通义千问、GLM 官方导出 JSON / ZIP，稳定去重键保证重复导入幂等。
+- **长期记忆条目 + TF-IDF / FTS5 融合检索**：支持常驻设定与主/次关键词触发条目；检索页结合本地 TF-IDF 与 SQLite FTS5，支持时间 / 模型 / 来源 / 分类标签筛选及手动 AI 总结。
+- **DeepSeek 官方全家桶能力（按需开启）**：联网搜索与来源卡（正文不混联网角标）、深度搜索工具时间线、图片理解（≤4 张）、文档 OCR（页级进度）、TTS 自动/分段朗读与 ASR 语音识别。
+- **洞察与数据安全**：365 天活跃度热力图、TF-IDF 关键词云与 Top 8 分布、数据源占比（ECharts 按需懒加载）、本地附件总览（`AttachmentsPanel`，支持排序/筛选/跳回所属对话/孤儿清理）、3 天回收站、设置导入预览（v1–v2，不含 Key）、定时本机自动备份与 `VACUUM INTO` SQLite 一致性快照。
 
-![阅读与上下文](docs/v4-conversation.png)
+### 4. 局域网双向增量同步
+- 基于 **Axum + Tokio** 异步 HTTP 服务（支持 `GET /api/sync/export?token=...&since=...&bidirectional=1` 与 `POST /api/sync/push?token=...`），保护本机较新编辑、支持 gzip 压缩传输、恒定时间 Token 校验、8 次/60 秒限流与优雅 `oneshot` 停机，兼容旧版单向客户端。
 
-![终端设置](docs/v4-settings-final.png)
+---
 
-![意图搜索](docs/v4-search.png)
+## 技术栈
 
-![亮色主题](docs/v4-light.png)
+| 层级 | 技术选型 |
+| --- | --- |
+| **前端框架** | React 19、TypeScript 5、Zustand 5、`@tanstack/react-virtual` 3 |
+| **样式与图标** | Tailwind CSS 3（utilities）、模块化 Apple Liquid Glass CSS、统一自研 `<Icon />` |
+| **富文本与图表** | `marked`、`dompurify`、离线 LaTeX 渲染器、ECharts 5 + `echarts-wordcloud`（动态分包） |
+| **Web 存储** | **Dexie.js 4**（IndexedDB `ai-memory-v5-dexie`，兼容 `file://`，自动迁移旧 `localStorage`/IDB）+ Web Crypto AES-GCM 密钥仓 |
+| **桌面 & Android 后端** | **Tauri v2** + **Rust**（edition 2021）、**Axum 0.8** + **Tokio 1**（异步局域网同步）、**rusqlite 0.32**（SQLite `bundled` + WAL + FTS5 trigram） |
+| **安全与工具** | `aes-gcm`、`hmac`、`sha2`、`mid`（桌面一机一码）、`jszip`、`docx`、`qrcode`、`segmentit` |
+| **构建与测试** | Vite 8（`singlefile` 单文件网页版 + 多 chunk Tauri 版 + Chrome/Firefox 扩展）、Vitest 5（85 文件 / 563 用例）、Rust `cargo test`（11 用例）、Stylelint 16 |
+
+---
+
+## 目录结构
+
+```text
+src/web/
+├── icons.ts                 # 统一 SVG 图标注册表（向后兼容 icon()/categoryIcon()）
+├── markdown.ts              # marked + DOMPurify + Callouts + 代码行号/换行/复制
+├── math-render.ts           # 零依赖离线 LaTeX 数学公式渲染
+└── v4/
+    ├── app/
+    │   ├── App.tsx          # React 19 根应用壳（双 Shell、全局快捷键、全局拖入导入）
+    │   ├── components/      # 共享 UI 原语（Icon/IconButton/Modal/Popover/ContextMenu）
+    │   ├── chrome/          # Sidebar / TopTabs / CommandPalette / MobileNav / Toast / WallpaperLayer / LicenseGate
+    │   ├── store/           # Zustand useAppStore 与 slices/polish-helpers
+    │   └── views/           # ChatView / MessageItem / ChatFindBar / Composer / VoiceOverlay / InsightsView / SearchView / SettingsView / AttachmentsPanel / Modals
+    ├── storage/             # 统一 StorageRepository（Dexie + Tauri SQLite + 自动迁移）
+    ├── styles/              # liquid-glass.css / features.css / polish.css / chat-polish.css / composer-polish.css / data-polish.css
+    └── *.ts                 # 领域纯模块（api / memory / memory-entries / bookmarks / backlinks / command-palette / session-status / sync-merge / import / export / tts / asr / ocr / key-vault / license …）
+
+src-tauri/src/
+├── lib.rs                   # Tauri v2 入口与命令注册
+├── storage.rs               # 存储路径、AES-256-GCM 加密配置、备份与恢复
+├── license.rs               # 一机一码机器码与激活校验
+├── db/mod.rs                # SQLite WAL + FTS5 + 自动迁移 + VACUUM INTO 热快照
+└── sync/mod.rs              # Axum + Tokio 异步双向增量局域网同步
+```
+
+---
 
 ## 快速开始
+
+### 1. 安装依赖与开发预览（Web）
 
 ```bash
 npm install
 npm run dev:web
 ```
 
-打开终端输出的本地地址。生产构建：
+### 2. 质量门禁与测试
 
 ```bash
-npm run build:web
+npm run typecheck      # TypeScript 类型检查
+npm run lint:css       # Stylelint 严格设计 Token 检查（基线 0）
+npm test               # Vitest 单元测试（85 文件 / 563 用例）
+cargo test --lib --manifest-path src-tauri/Cargo.toml   # Rust 后端单元测试
 ```
 
-直接双击 `dist-web/index.html` 即可使用；也可以运行 `start-web.bat`。
-
-### 配置模型（多 Provider）
-
-1. 左下角 `设置` →「模型提供商」→ `+ 添加模型提供商`；
-2. 选择 DeepSeek / Kimi / 自定义预设，填写别名、API Key 和默认模型；测试连接后保存；
-3. 可重复添加多套配置。聊天输入框上方的下拉框可随时切换，当前会话后续请求立即使用新模型；
-4. AI 消息头会显示生成它的 Provider，例如 `[DeepSeek 主力]`。
-
-配置只保存在本机。桌面端将 API Key 加密后写入 `config.json`；浏览器回退到 `localStorage` 的 `ai-memory-v4-settings` 键（明文，仅用于浏览器演示）。结构如下：
-
-```json
-{
-  "providers": [
-    {
-      "id": "provider-...",
-      "preset": "deepseek",
-      "alias": "DeepSeek 主力",
-      "baseUrl": "https://api.deepseek.com",
-      "apiKey": "sk-...",
-      "model": "deepseek-flash",
-      "status": "ok",
-      "lastTestedAt": 1730000000000
-    }
-  ],
-  "activeProviderId": "provider-...",
-  "theme": "dark"
-}
-```
-
-任何 OpenAI 兼容的 `/chat/completions` 服务都可以作为自定义 Provider。
-
-### 导入旧历史
-
-在左下角「导入历史」、设置里的「导入历史 JSON / ZIP」，或直接把文件拖到窗口里。支持 DeepSeek 官方导出、旧版 AI 记忆中枢的 `data.json`/ZIP。
-
-## Tauri 桌面端
+### 3. 构建产物
 
 ```bash
-npm run tauri dev
-# 或发布构建
-npm run tauri build
+npm run build:web        # dist-web/index.html（单文件离线网页版，可直接双击打开）
+npm run build:tauri-web  # dist-tauri/（多 chunk 懒加载，供 Tauri 使用）
+npm run build:chrome     # dist/chrome/（伴生浏览器扩展）
+npm run build:firefox    # dist/firefox/（Firefox 伴生扩展）
 ```
 
-Windows 若遇到 `ring`/`cl.exe` 长路径编译失败，使用短 target 目录：
+### 4. Tauri 桌面端与 Android 打包
+
+详见 [docs/agents/project-memory.md](docs/agents/project-memory.md) §3：
 
 ```powershell
-$env:CARGO_TARGET_DIR="E:\t"; npm run tauri build -- --bundles nsis
+# 建议将 target 移出工作区并统一 TMP
+$env:TMP              = "<repo>\.tmp\build-tmp"
+$env:TEMP             = $env:TMP
+$env:TMPDIR           = $env:TMP
+$env:CARGO_TARGET_DIR = "$env:LOCALAPPDATA\Temp\ds-build\target-4.2.1"
+$env:CARGO_BUILD_JOBS = "2"
+
+# Windows NSIS 安装包
+npm run tauri build
+
+# Android arm64 APK（JDK 21 + 可写 CARGO_HOME 副本）
+npx tauri android build --apk --target aarch64
 ```
 
-Tauri 桌面端保留本机文件能力（导入历史、导出备份）。V4 **不启动旧 companion HTTP 服务**：
+---
 
-- 没有 `/api/session`、`/api/import`、`/api/latest`；
-- 没有 Chrome 扩展到本地的数据中转；
-- 所有数据读写都走 Tauri 文件命令：`database.json`、`config.json`、`usage_stats.json`，均为原子写入；
-- 唯一临时 HTTP 是用户主动打开的「手机同步」，只监听局域网，关闭弹窗立即停止。
+## 数据与隐私边界
 
-Windows V4 发布物见 `release/`（portable + NSIS setup + SHA256SUMS）；V4 暂未发布 Android 端，旧 Android 1.13 UI 不属于本次交付。
-
-## 数据与架构
-
-```
-src/web/v4/
-├── types.ts      UniversalConversation / UniversalMessage / TabState / AppSettings
-├── data.ts       Tauri native files + browser fallback
-├── api.ts        OpenAI-compatible streaming + usage parsing
-├── import.ts     JSON / ZIP → UniversalConversation
-├── memory.ts     本地分词 + TF-IDF 记忆检索
-├── main.ts       terminal UI, tabs, RAG, templates, undo, auto-save
-└── styles.css    #0d1117 极客暗色 IDE 视觉
-```
-
-数据流：
-
-```
-API 流式回答 ──┐
-               ├── UniversalConversation ── database.json ── 历史/搜索/洞察
-导入 JSON/ZIP ─┘                                      │
-                                                      └─ 下次追问：最近 10 条 / 完整继承
-```
-
-## 手机同步
-
-侧栏底部「手机同步」按钮 → 生成带临时 token 的二维码。电脑端复用 `start_lan_sync` Rust 命令，在 8081–8091 中选取空闲端口监听 `0.0.0.0`；手机扫码下载 `data.json`，用于手机端接收/离线导入。
-
-- 必须同一 Wi-Fi；Windows 首次运行如被防火墙拦截，请允许专用网络；
-- 传输内容只包含当前本地 `UniversalConversation` 快照，不经过公网；
-- 关闭弹窗、点击停止或退出应用后服务停止。
-
-![手机同步](docs/v4-phone-sync.png)
-
-![Toast](docs/v4-toast.png)
-
-## Tailwind 与阅读模式
-
-V4 仍是 **vanilla TypeScript + DOM**，不是 React/Vue。为避免引入新的运行时，聊天区按原生 Tailwind utility 重构（`tailwind.config.cjs` + `postcss.config.cjs` + `@tailwind utilities`）：
-
-> **v4.1.0-ui 变更中（2026-11-02）**：以下为 v4.0 的历史写法，已不再作为视觉规范。v4.1.0-ui 起以 `REQUIREMENTS.md` + `stitch/design-systems/` 为准：用户气泡 `#4D6BFE` 底 / `#EEF2FF` 字 / 12px 圆角右下直角；AI 气泡 `#161B22`（亮色 `#FFFFFF`）/ `#E6EDF3` 字 / 1px 边框 / 12px 圆角左下直角；禁止 `rounded-2xl`、`bg-blue-600`、Emoji 标签与 `🍴` 字样。
-
-- 聊天 AI 气泡：`bg-[#161b22] border border-[#30363d] text-[#c9d1d9] rounded-2xl rounded-tl-sm p-4 max-w-[85%]`；
-- 用户气泡：`bg-blue-600 text-white rounded-2xl rounded-tr-sm p-4 max-w-[85%] self-end`；
-- 消息外层 `flex items-start gap-3`，用户 `flex-row-reverse`，头像 `w-8 h-8 shrink-0`；代码/引用块统一 `#0b0f19`。
-
-标签标题在 v4.0 用 Emoji 前缀区分阅读 / 对话，v4.1.0-ui 起改为 SVG 图标 + 文字。阅读模式下头部显示「创建继承分支」：可选最近 10 条或完整历史，克隆到新的 `[继承]` 标签，原对话不变。消息数超过 10 条时右侧出现用户消息大纲，点击滚动并用 `IntersectionObserver` 高亮当前条目。输入框保持 100–260px 自动增高，底部工具栏为模型 / 记忆 / 模板 / 发送。
-
-> 由于现有项目没有 React/Vue 运行时，无法直接接入 Vue/React SFC/TSX。以上是同一结构与行为的 vanilla DOM 等价实现；若必须使用 React/Vue 组件，需要先做框架迁移，而不是只替换样式。
-
-![继承分支](docs/v4-branch.png)
-
-## 验证
-
-- `npm run typecheck` 通过；
-- `npm test`：17 个测试文件 / 112 个用例通过；
-- `npm run build:web`：单文件网页，约 5.06 MB（gzip 1.80 MB）；
-- 浏览器 CDP 验收：空库 onboarding（仅导入入口）、新建对话、RAG 引用卡、模板提取/调用、删除 + 撤销、标签切换均通过；
-- 原生层已验证 `cargo check` 0 warning；浏览器回退路径验证了置顶、完整继承 Token 提示、内部工具栏与双主题。
-- 本地 OpenAI 兼容测试服务验证：流式发送 → 自动保存 → 刷新页面后数据仍在；
-- CDP 验收：亮色 Toast 白底黑字、暗色 Toast `rgb(31,41,55)` 白字带图标；记忆开关切换与“已关闭/已开启”提示；左侧历史无继承下拉；
-- 手机同步弹窗二维码与状态 UI 已验证（截图见 `docs/v4-phone-sync.png`）。
-
-## 边界
-
-- 桌面端 API Key 加密保存在本机 `config.json`；浏览器回退为 `localStorage` 明文。请使用自己的设备与账号。
-- 本工具不代理、不转发、不上传任何对话。
-- 旧版扩展与 companion 代码不再由 V4 启动；如需从浏览器采集历史，先导出为 JSON 再导入。
+- 桌面/Android 端：主库为本机 `memory.db`（WAL 模式，自动保留旧 `database.json` 作为回退副本）；API Key 加密保存在 `config.json`。
+- Web 端：对话与模板保存在 IndexedDB `ai-memory-v5-dexie`；API Key 保存在独立 AES-GCM 密文仓 `ai-memory-v4-secure`。
+- 二进制安装包与临时构建产物不入库（发布包统一放置于 GitHub Releases 或本地 `dist-release/`）。

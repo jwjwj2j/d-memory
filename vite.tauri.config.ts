@@ -1,4 +1,5 @@
 import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
 
 /**
  * Tauri 桌面端专用构建配置。
@@ -10,6 +11,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   root: "src/web",
   base: "./",
+  plugins: [react()],
   build: {
     outDir: "../../dist-tauri",
     emptyOutDir: true,

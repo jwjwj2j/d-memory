@@ -43,7 +43,7 @@ const LEGACY_BUILTIN_IDS: Record<string, BuiltinWallpaperId> = {
   grid: "builtin-2",
   grain: "builtin-3",
 };
-const ACCENTS: readonly AccentTone[] = ["verdigris", "rust", "indigo", "ochre", "azureRose"];
+const ACCENTS: readonly AccentTone[] = ["appleBlue", "verdigris", "rust", "indigo", "ochre", "azureRose"];
 const PAPERS: readonly PaperTexture[] = ["grain", "plain"];
 const DENSITIES: readonly DensityMode[] = ["comfortable", "compact"];
 const CORNERS: readonly CornerStyle[] = ["sharp", "soft"];
